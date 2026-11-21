@@ -431,10 +431,16 @@ void Scope::addMembers(const SyntaxNode& syntax) {
                 addMember(*subroutine);
             break;
         }
-        case SyntaxKind::ClassMethodPrototype:
-            addMember(
-                MethodPrototypeSymbol::fromSyntax(*this, syntax.as<ClassMethodPrototypeSyntax>()));
+        case SyntaxKind::ClassMethodPrototype: {
+            // Constructor prototypes are deferred for the same reason
+            // as constructor declarations above.
+            auto& proto = syntax.as<ClassMethodPrototypeSyntax>();
+            if (proto.prototype->name->getLastToken().kind == TokenKind::NewKeyword)
+                addDeferredMembers(syntax);
+            else
+                addMember(MethodPrototypeSymbol::fromSyntax(*this, proto));
             break;
+        }
         case SyntaxKind::ElabSystemTask:
             addMember(
                 ElabSystemTaskSymbol::fromSyntax(compilation, syntax.as<ElabSystemTaskSyntax>()));
@@ -1126,6 +1132,12 @@ void Scope::elaborate() const {
                     insertMember(subroutine, symbol, true);
                 break;
             }
+            case SyntaxKind::ClassMethodPrototype: {
+                auto& proto = MethodPrototypeSymbol::fromSyntax(
+                    *this, member.node.as<ClassMethodPrototypeSyntax>());
+                insertMember(&proto, symbol, true);
+                break;
+            }
             case SyntaxKind::EnumType:
             case SyntaxKind::UserDefinedNetDeclaration:
             case SyntaxKind::DataDeclaration:
@@ -1533,6 +1545,7 @@ static size_t countMembers(const SyntaxNode& syntax) {
         case SyntaxKind::ProgramDeclaration:
         case SyntaxKind::ClassMethodDeclaration:
         case SyntaxKind::EnumType:
+        case SyntaxKind::ClassMethodPrototype:
         case SyntaxKind::ClockingDeclaration:
             return 1;
         case SyntaxKind::SpecifyBlock:
