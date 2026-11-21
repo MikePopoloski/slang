@@ -613,6 +613,28 @@ Expression::EffectiveSign Expression::getEffectiveSign(bool isForConversion) con
     return visit(visitor);
 }
 
+bool Expression::isThisHandle() const {
+    if (kind != ExpressionKind::NamedValue)
+        return false;
+
+    auto& sym = as<NamedValueExpression>().symbol;
+    auto scope = sym.getParentScope();
+    if (sym.kind != SymbolKind::Variable || !scope)
+        return false;
+
+    auto& parent = scope->asSymbol();
+    switch (parent.kind) {
+        case SymbolKind::Subroutine:
+            return parent.as<SubroutineSymbol>().thisVar == &sym;
+        case SymbolKind::ConstraintBlock:
+            return parent.as<ConstraintBlockSymbol>().thisVar == &sym;
+        case SymbolKind::ClassType:
+            return parent.as<ClassType>().thisVar == &sym;
+        default:
+            return false;
+    }
+}
+
 const Symbol* Expression::getSymbolReference(bool allowPacked) const {
     switch (kind) {
         case ExpressionKind::NamedValue:

@@ -311,6 +311,10 @@ public:
     ///                    and arrays.
     const Symbol* getSymbolReference(bool allowPacked = true) const;
 
+    /// Returns true if this expression is a reference to the implicit 'this'
+    /// handle of a class method, constraint block, or property initializer.
+    bool isThisHandle() const;
+
     /// Visits all symbols referenced by this expression and all subexpressions.
     void visitSymbolReferences(function_ref<void(const Expression&, const Symbol&)> callback) const;
 
