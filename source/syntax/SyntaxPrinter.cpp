@@ -355,7 +355,18 @@ SyntaxPrinter& SyntaxPrinter::append(std::string_view text) {
 
         text = text.substr(i);
 
-        if (buffer.empty() || buffer.back() != '\n') {
+        // A blank line after a continued line ends its directive, so it has to be kept.
+        // Trailing space is allowed after the continuation by a compat option.
+        std::string_view lastLine = buffer;
+        bool continued = false;
+        if (lastLine.ends_with('\n')) {
+            lastLine.remove_suffix(lastLine.ends_with("\r\n") ? 2 : 1);
+            while (lastLine.ends_with(' ') || lastLine.ends_with('\t'))
+                lastLine.remove_suffix(1);
+            continued = lastLine.ends_with('\\');
+        }
+
+        if (buffer.empty() || buffer.back() != '\n' || continued) {
             if (carriage)
                 buffer.push_back('\r');
             if (newline)
