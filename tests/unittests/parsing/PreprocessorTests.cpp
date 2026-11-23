@@ -2337,6 +2337,46 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+
+    // The expanded definition has to print back out with valid line continuations.
+    auto printed = SyntaxPrinter(tree->sourceManager())
+                       .setIncludeDirectives(true)
+                       .setExpandMacros(true)
+                       .print(*tree)
+                       .str();
+    CHECK(contains(printed, "`define baz (1 ?\\\n        0 :\\\n        1)"));
+
+    // Usages are printed already expanded, so add one that uses the printed definition.
+    auto reparsed = SyntaxTree::fromText(printed + "\nmodule n;\n    int j = `baz;\nendmodule\n");
+    Compilation reparsedCompilation;
+    reparsedCompilation.addSyntaxTree(reparsed);
+    CHECK(reparsedCompilation.getAllDiagnostics().empty());
+}
+
+TEST_CASE("Macro defining new macro from argument with continued macro") {
+    auto& text = R"(
+`define MK(name, body) `define name body
+`define TWO 1 +\
+    1
+`MK(A,
+    `TWO +
+    2)
+)";
+
+    auto tree = SyntaxTree::fromText(text);
+    CHECK(tree->diagnostics().empty());
+
+    auto printed = SyntaxPrinter(tree->sourceManager())
+                       .setIncludeDirectives(true)
+                       .setExpandMacros(true)
+                       .print(*tree)
+                       .str();
+    CHECK(contains(printed, "`define A 1 +\\\n    1 +\\\n    2"));
+
+    auto reparsed = SyntaxTree::fromText(printed + "\nmodule m;\n    int i = `A;\nendmodule\n");
+    Compilation compilation;
+    compilation.addSyntaxTree(reparsed);
+    CHECK(compilation.getAllDiagnostics().empty());
 }
 
 TEST_CASE("Macro stringification with quotes regress") {
