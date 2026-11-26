@@ -610,7 +610,9 @@ static bool canLookupByName(SymbolKind kind) {
 }
 
 void Scope::insertMember(const Symbol* member, const Symbol* at, bool incrementIndex) const {
-    SLANG_ASSERT(!member->parentScope);
+    // The member may already have its parent set, e.g. generate blocks set it early
+    // so that their members can walk up to the containing instance.
+    SLANG_ASSERT(!member->parentScope || member->parentScope == this);
     SLANG_ASSERT(!member->nextInScope);
 
     if (!at) {
