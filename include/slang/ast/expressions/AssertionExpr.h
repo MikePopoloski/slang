@@ -95,9 +95,10 @@ struct SequenceRange {
     std::optional<uint32_t> max;
 
     static SequenceRange fromSyntax(const syntax::SelectorSyntax& syntax, const ASTContext& context,
-                                    bool allowUnbounded);
+                                    bool allowUnbounded, bool isCycleDelay = false);
     static SequenceRange fromSyntax(const syntax::RangeSelectSyntax& syntax,
-                                    const ASTContext& context, bool allowUnbounded);
+                                    const ASTContext& context, bool allowUnbounded,
+                                    bool isCycleDelay = false);
 
     bool isEquivalentTo(const SequenceRange& other) const {
         return min == other.min && max == other.max;

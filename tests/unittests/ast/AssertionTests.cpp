@@ -2427,3 +2427,31 @@ source:15:32: note: declared here
                                ^
 )");
 }
+
+TEST_CASE("Cycle delays can't contain min:typ:max expressions") {
+    // In a cycle_delay_range, a constant_primary can't contain a constant_mintypmax_expression
+    // that is not also a constant_expression [16.7]. Repetition ranges aren't restricted.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+    a1: assert property (a ##(1:2:3) b);
+    a2: assert property (##[(1:2:3):4] b);
+    a3: assert property (a ##[1:(2:3:4)] b);
+    a4: assert property (a ##[(1:1:1):$] b);
+    a5: assert property (a ##(1 + (1:2:3)) b);
+
+    // Legal.
+    b1: assert property (a ##(1+1) b);
+    b2: assert property (a ##[1:2] b[*(1:2:3)] ##1 b[*1:(2:3:4)]);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CycleDelayMinTypMax);
+}

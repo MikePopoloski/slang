@@ -453,11 +453,40 @@ void InvalidAssertionExpr::serializeTo(ASTSerializer& serializer) const {
         serializer.write("child", *child);
 }
 
+// In a cycle_delay_range, a constant_primary can't contain a constant_mintypmax_expression
+// that is not also a constant_expression [16.7].
+struct CycleDelayMinTypMaxVisitor {
+    const ASTContext& context;
+
+    template<typename T>
+    void visit(const T& expr) {
+        if constexpr (std::is_same_v<T, MinTypMaxExpression>) {
+            context.addDiag(diag::CycleDelayMinTypMax, expr.sourceRange);
+        }
+        else if constexpr (std::is_base_of_v<Expression, T> &&
+                           HasVisitExprs<T, CycleDelayMinTypMaxVisitor>) {
+            expr.visitExprs(*this);
+        }
+    }
+};
+
+static void checkCycleDelayMinTypMax(const Expression& expr, const ASTContext& context) {
+    CycleDelayMinTypMaxVisitor visitor{context};
+    expr.visit(visitor);
+}
+
+static std::optional<int32_t> evalDelayOrRepetition(const ExpressionSyntax& syntax,
+                                                    const ASTContext& context, bool isCycleDelay) {
+    auto& expr = Expression::bind(syntax, context, ASTFlags::AssertionDelayOrRepetition);
+    if (isCycleDelay)
+        checkCycleDelayMinTypMax(expr, context);
+    return context.evalInteger(expr);
+}
+
 SequenceRange SequenceRange::fromSyntax(const SelectorSyntax& syntax, const ASTContext& context,
-                                        bool allowUnbounded) {
+                                        bool allowUnbounded, bool isCycleDelay) {
     if (syntax.kind == SyntaxKind::BitSelect) {
-        auto val = context.evalInteger(*syntax.as<BitSelectSyntax>().expr,
-                                       ASTFlags::AssertionDelayOrRepetition);
+        auto val = evalDelayOrRepetition(*syntax.as<BitSelectSyntax>().expr, context, isCycleDelay);
 
         SequenceRange range;
         if (context.requirePositive(val, syntax.sourceRange()))
@@ -467,14 +496,14 @@ SequenceRange SequenceRange::fromSyntax(const SelectorSyntax& syntax, const ASTC
     }
     else {
         auto& rs = syntax.as<RangeSelectSyntax>();
-        return fromSyntax(rs, context, allowUnbounded);
+        return fromSyntax(rs, context, allowUnbounded, isCycleDelay);
     }
 }
 
 SequenceRange SequenceRange::fromSyntax(const RangeSelectSyntax& syntax, const ASTContext& context,
-                                        bool allowUnbounded) {
+                                        bool allowUnbounded, bool isCycleDelay) {
     SequenceRange range;
-    auto l = context.evalInteger(*syntax.left, ASTFlags::AssertionDelayOrRepetition);
+    auto l = evalDelayOrRepetition(*syntax.left, context, isCycleDelay);
     if (context.requirePositive(l, syntax.left->sourceRange()))
         range.min = uint32_t(*l);
 
@@ -484,6 +513,9 @@ SequenceRange SequenceRange::fromSyntax(const RangeSelectSyntax& syntax, const A
         flags |= ASTFlags::AllowUnboundedLiteral;
 
     auto& re = Expression::bind(*syntax.right, context, flags);
+    if (isCycleDelay)
+        checkCycleDelayMinTypMax(re, context);
+
     if (re.type->isUnbounded())
         return range;
 
@@ -723,7 +755,7 @@ AssertionExpr& SequenceConcatExpr::fromSyntax(const DelayedSequenceExprSyntax& s
         SourceRange delayRange;
         if (es->delayVal) {
             delayRange = es->delayVal->sourceRange();
-            auto val = context.evalInteger(*es->delayVal, ASTFlags::AssertionDelayOrRepetition);
+            auto val = evalDelayOrRepetition(*es->delayVal, context, /* isCycleDelay */ true);
             if (!context.requirePositive(val, es->delayVal->sourceRange()))
                 ok = false;
             else
@@ -732,7 +764,7 @@ AssertionExpr& SequenceConcatExpr::fromSyntax(const DelayedSequenceExprSyntax& s
         else if (es->range) {
             delayRange = es->range->sourceRange();
             delay = SequenceRange::fromSyntax(*es->range, context,
-                                              /* allowUnbounded */ true);
+                                              /* allowUnbounded */ true, /* isCycleDelay */ true);
         }
         else if (es->op.kind == TokenKind::Star) {
             delayRange = es->op.range();

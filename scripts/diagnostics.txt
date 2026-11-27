@@ -884,6 +884,7 @@ error BadProceduralAssign "lvalue of procedural assign/deassign must be a variab
 error TimingInFuncNotAllowed "statements that pass time are not allowed in this context"
 error AssertionExprType "expression of type {} is not valid in concurrent assertions; type must be cast compatible with an integral type"
 error SeqRangeMinMax "sequence range minimum '{}' is greater than specified maximum '{}'"
+error CycleDelayMinTypMax "min:typ:max expressions are not allowed in a cycle delay"
 error ClockingBlockEventEdge "cannot specify an edge when waiting on a clocking item"
 error NoDefaultClocking "cycle delay cannot be used because no default clocking has been specified"
 error WriteToInputClockVar "cannot write to input clocking signal '{}'"
