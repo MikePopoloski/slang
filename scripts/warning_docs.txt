@@ -1726,7 +1726,7 @@ typedef enum { A[i:3] } e_t;
 
 -Wnested-solve-before
 A `solve before` constraint is nested inside another constraint. This is not allowed in
-SystemVerilog but can be downgraded to a warning for compatibility with other tools.
+SystemVerilog but most tools allow it anyway, so this is only enabled by -Wpedantic.
 ```
 class A;
     int arr[3];

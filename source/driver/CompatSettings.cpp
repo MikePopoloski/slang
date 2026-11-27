@@ -133,7 +133,6 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::SplitDistWeightOp,
                  diag::DPIPureTask,
                  diag::SpecifyPathConditionExpr,
-                 diag::SolveBeforeDisallowed,
                  diag::ForeachCallExpr,
                  diag::DynamicNotProcedural,
                  diag::QualifiersOnOutOfBlock,
