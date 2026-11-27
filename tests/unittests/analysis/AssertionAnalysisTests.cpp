@@ -2610,3 +2610,29 @@ endmodule
     CHECK(diags[1].code == diag::SampledValueFuncClock);
     CHECK(diags[2].code == diag::SampledValueFuncClock);
 }
+
+TEST_CASE("Sampled value functions in assertion clocks must be explicitly clocked") {
+    // A sampled value function called in a clock expression of an assertion, sequence,
+    // or property shall be explicitly clocked, even with a default clocking [16.9.3].
+    auto& text = R"(
+module top;
+    logic clk, a, en;
+    default clocking @(posedge clk); endclocking
+
+    sequence s; @(posedge $rose(en)) a; endsequence
+
+    a1: assert property (@(posedge $rose(en)) a);
+    a2: assert property (s);
+    a3: assert property (@(posedge $rose(en, @(posedge clk))) a);
+    a4: assert property (a |-> $rose(en));
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SampledValueFuncClock);
+    CHECK(diags[1].code == diag::SampledValueFuncClock);
+}

@@ -323,8 +323,10 @@ void AnalysisManager::getTaskTimingControls(const CallExpression& expr,
 }
 
 void AnalysisManager::analyzeNonProceduralExprs(const TimingControl& timing,
-                                                const Symbol& containingSymbol) {
-    NonProceduralExprVisitor visitor(*this, containingSymbol);
+                                                const Symbol& containingSymbol,
+                                                bool isAssertionClock) {
+    NonProceduralExprVisitor visitor(*this, containingSymbol, /* isDisableCondition */ false,
+                                     isAssertionClock);
     timing.visit(visitor);
 }
 
@@ -779,7 +781,9 @@ void AnalysisManager::NonProceduralExprVisitor::visitCall(const CallExpression& 
     if (ClockInference::isSampledValueFuncCall(expr)) {
         // If we don't have a default clocking active in this scope then
         // we should check the call to be sure it has an explicit clock provided.
-        if (getDefaultClocking() == nullptr)
+        // Calls in the clocking event of an assertion must always be explicitly
+        // clocked [16.9.3].
+        if (isAssertionClock || getDefaultClocking() == nullptr)
             ClockInference::checkSampledValueFuncs(state.context, containingSymbol, expr);
     }
 

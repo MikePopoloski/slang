@@ -628,7 +628,8 @@ struct AssertionVisitor {
             // Our current clock doesn't flow into the event expression,
             // so check it separately for explicit clocking of sequence instances
             // and calls to sampled value functions.
-            context.manager->analyzeNonProceduralExprs(*clocking, *parent.containingSymbol);
+            context.manager->analyzeNonProceduralExprs(*clocking, *parent.containingSymbol,
+                                                       /* isAssertionClock */ true);
         }
 
         auto result = expr.expr.visit(*this, clocking, flags);

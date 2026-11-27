@@ -192,8 +192,11 @@ public:
     }
 
     /// Analyzes the non-procedural expressions in the given timing control.
+    /// If @a isAssertionClock is true, the timing control is the clocking event
+    /// of an assertion, sequence, or property.
     void analyzeNonProceduralExprs(const ast::TimingControl& timing,
-                                   const ast::Symbol& containingSymbol);
+                                   const ast::Symbol& containingSymbol,
+                                   bool isAssertionClock = false);
 
     /// Analyzes the given non-procedural expression.
     void analyzeNonProceduralExprs(const ast::Expression& expr, const ast::Symbol& containingSymbol,
@@ -286,9 +289,9 @@ private:
 
     struct NonProceduralExprVisitor {
         NonProceduralExprVisitor(AnalysisManager& manager, const ast::Symbol& containingSymbol,
-                                 bool isDisableCondition = false) :
+                                 bool isDisableCondition = false, bool isAssertionClock = false) :
             manager(manager), containingSymbol(containingSymbol),
-            isDisableCondition(isDisableCondition) {}
+            isDisableCondition(isDisableCondition), isAssertionClock(isAssertionClock) {}
 
         template<typename T>
         void visit(const T& expr) {
@@ -311,6 +314,7 @@ private:
         AnalysisManager& manager;
         const ast::Symbol& containingSymbol;
         bool isDisableCondition;
+        bool isAssertionClock;
 
         const ast::TimingControl* getDefaultClocking() const;
         void visitCall(const ast::CallExpression& expr);
