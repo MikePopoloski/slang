@@ -210,9 +210,12 @@ public:
                                    DiagCode outArgCode, DiagCode refArgCode, DiagCode nonVoidCode,
                                    SourceRange range, bool isInsideSequence);
 
+    /// Checks an expression whose sampled value is used, such as a sampled value function
+    /// argument or a disable condition. If @a futureGlobalCode is given, calls to global
+    /// clocking future sampled value functions are reported with that code.
     static void checkSampledValueExpr(const Expression& expr, const ASTContext& context,
-                                      bool isFutureGlobal, DiagCode localVarCode,
-                                      DiagCode matchedCode);
+                                      std::optional<DiagCode> futureGlobalCode,
+                                      DiagCode localVarCode, DiagCode matchedCode);
 
     /// @brief Casts this expression to the given concrete derived type.
     ///

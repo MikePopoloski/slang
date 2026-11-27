@@ -20,6 +20,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
 #include "slang/diagnostics/StatementsDiags.h"
+#include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/numeric/MathUtils.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -396,13 +397,13 @@ struct SampledValueExprVisitor {
     using KnownSystemName = parsing::KnownSystemName;
 
     const ASTContext& context;
-    bool isFutureGlobal;
+    std::optional<DiagCode> futureGlobalCode;
     DiagCode localVarCode;
     DiagCode matchedCode;
 
-    SampledValueExprVisitor(const ASTContext& context, bool isFutureGlobal, DiagCode localVarCode,
-                            DiagCode matchedCode) :
-        context(context), isFutureGlobal(isFutureGlobal), localVarCode(localVarCode),
+    SampledValueExprVisitor(const ASTContext& context, std::optional<DiagCode> futureGlobalCode,
+                            DiagCode localVarCode, DiagCode matchedCode) :
+        context(context), futureGlobalCode(futureGlobalCode), localVarCode(localVarCode),
         matchedCode(matchedCode) {}
 
     template<typename T>
@@ -427,8 +428,8 @@ struct SampledValueExprVisitor {
                             context.addDiag(matchedCode, expr.sourceRange);
                         }
 
-                        if (isFutureGlobal && SemanticFacts::isGlobalFutureSampledValueFunc(ksn))
-                            context.addDiag(diag::GlobalSampledValueNested, expr.sourceRange);
+                        if (futureGlobalCode && SemanticFacts::isGlobalFutureSampledValueFunc(ksn))
+                            context.addDiag(*futureGlobalCode, expr.sourceRange);
                     }
                     break;
                 }
@@ -442,9 +443,9 @@ struct SampledValueExprVisitor {
 };
 
 void AssertionExpr::checkSampledValueExpr(const Expression& expr, const ASTContext& context,
-                                          bool isFutureGlobal, DiagCode localVarCode,
-                                          DiagCode matchedCode) {
-    SampledValueExprVisitor visitor(context, isFutureGlobal, localVarCode, matchedCode);
+                                          std::optional<DiagCode> futureGlobalCode,
+                                          DiagCode localVarCode, DiagCode matchedCode) {
+    SampledValueExprVisitor visitor(context, futureGlobalCode, localVarCode, matchedCode);
     expr.visit(visitor);
 }
 
@@ -1630,7 +1631,7 @@ AssertionExpr& AbortAssertionExpr::fromSyntax(const AcceptOnPropertyExprSyntax& 
             SLANG_UNREACHABLE;
     }
 
-    checkSampledValueExpr(cond, context, false, diag::PropAbortLocalVar, diag::PropAbortMatched);
+    checkSampledValueExpr(cond, context, {}, diag::PropAbortLocalVar, diag::PropAbortMatched);
 
     return *comp.emplace<AbortAssertionExpr>(cond, expr, action, isSync);
 }
@@ -1798,7 +1799,10 @@ AssertionExpr& DisableIffAssertionExpr::fromSyntax(const DisableIffSyntax& synta
     auto& comp = context.getCompilation();
     auto& cond = bindExpr(*syntax.expr, context);
 
-    checkSampledValueExpr(cond, context, false, diag::DisableIffLocalVar, diag::DisableIffMatched);
+    // The disable condition isn't part of a sequence or property expression, so global
+    // clocking future sampled value functions can't be used in it [16.9.4].
+    checkSampledValueExpr(cond, context, diag::GlobalSampledValueAssertionExpr,
+                          diag::DisableIffLocalVar, diag::DisableIffMatched);
 
     if (context.assertionInstance && context.assertionInstance->isRecursive)
         context.addDiag(diag::RecursivePropDisableIff, syntax.sourceRange());
