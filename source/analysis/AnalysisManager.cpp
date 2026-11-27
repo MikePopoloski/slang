@@ -96,6 +96,8 @@ void AnalysisManager::analyze(const Compilation& compilation) {
         analyzeSymbolAsync(*instance);
     wait();
 
+    checkDefaultDisables(compilation);
+
     // Finalize all drivers that are applied through indirect drivers.
     auto& state = getState();
     driverTracker.propagateIndirectDrivers(state.context, state.driverAlloc);
@@ -110,6 +112,51 @@ void AnalysisManager::analyze(const Compilation& compilation) {
                 state.context.addDiag(*def, diag::UnusedDefinition) << def->getKindString();
             }
         }
+    }
+}
+
+void AnalysisManager::checkDefaultDisables(const Compilation& compilation) {
+    // Returns true if the given scope was visited during analysis. Generate blocks
+    // are flattened into their parent scopes, and procedural checkers are analyzed
+    // by the procedure that instantiates them.
+    auto wasAnalyzed = [&](const Scope& scope) {
+        auto curr = &scope;
+        while (curr) {
+            if (analyzedScopes.contains(curr))
+                return true;
+
+            auto& sym = curr->asSymbol();
+            switch (sym.kind) {
+                case SymbolKind::GenerateBlock:
+                    if (sym.as<GenerateBlockSymbol>().isUninstantiated)
+                        return false;
+                    break;
+                case SymbolKind::GenerateBlockArray:
+                case SymbolKind::StatementBlock:
+                    break;
+                case SymbolKind::CheckerInstanceBody: {
+                    auto& body = sym.as<CheckerInstanceBodySymbol>();
+                    if (!body.isProcedural || !body.parentInstance)
+                        return false;
+
+                    curr = body.parentInstance->getParentScope();
+                    continue;
+                }
+                default:
+                    return false;
+            }
+            curr = sym.getParentScope();
+        }
+        return false;
+    };
+
+    // The default disable condition of a scope doesn't get the clock of the
+    // assertions that use it, so check it like an explicit disable iff condition.
+    // Default disable declarations are rare, so rather than looking for one in
+    // every analyzed scope we check them all here at once.
+    for (auto& [scope, expr] : compilation.getDefaultDisableMap()) {
+        if (wasAnalyzed(*scope))
+            analyzeNonProceduralExprs(*expr, scope->asSymbol(), /* isDisableCondition */ true);
     }
 }
 

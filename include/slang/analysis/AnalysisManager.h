@@ -251,6 +251,7 @@ private:
                                SmallVectorBase<const ast::Statement*>& controls);
 
     void addScopeResult(const ast::Scope& scope, const AnalyzedScope& result);
+    void checkDefaultDisables(const ast::Compilation& compilation);
 
     void checkInstanceDrivers();
     void handleAssertion(std::unique_ptr<AnalyzedAssertion>&& assertion);
