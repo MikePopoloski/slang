@@ -13,6 +13,7 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/ast/symbols/BlockSymbols.h"
+#include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/diagnostics/AnalysisDiags.h"
 #include "slang/diagnostics/ConstEvalDiags.h"
@@ -240,6 +241,22 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     if (flags.has(ASTFlags::AssertionExpr) && value.getType().isCHandle()) {
         context.addDiag(diag::CHandleInAssertion, sourceRange);
         return badExpr(comp, nullptr);
+    }
+
+    // The sampled value of a clocking block input, as used by concurrent assertions and
+    // sampled value functions, requires that it be sampled with #1step [16.5.1].
+    if (flags.has(ASTFlags::AssertionExpr) && symbol.kind == SymbolKind::ClockVar) {
+        auto& block = symbol.getParentScope()->asSymbol().as<ClockingBlockSymbol>();
+        auto skew = symbol.as<ClockVarSymbol>().inputSkew;
+        if (!skew.hasValue())
+            skew = block.getDefaultInputSkew();
+
+        if (skew.hasValue() && (skew.edge != EdgeKind::None || !skew.delay ||
+                                skew.delay->kind != TimingControlKind::OneStepDelay)) {
+            auto& diag = context.addDiag(diag::ClockVarSkewInAssertion, sourceRange);
+            diag << symbol.name;
+            diag.addNote(diag::NoteDeclarationHere, symbol.location);
+        }
     }
 
     context.noteReference(value, /* isDottedAccess */ false);
