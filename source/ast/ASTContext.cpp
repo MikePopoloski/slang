@@ -633,7 +633,7 @@ ASTContext ASTContext::resetFlags(bitmask<ASTFlags> addedFlags) const {
         ASTFlags::InsideConcatenation | ASTFlags::AllowDataType | ASTFlags::AssignmentAllowed |
         ASTFlags::StreamingAllowed | ASTFlags::TopLevelStatement | ASTFlags::AllowUnboundedLiteral |
         ASTFlags::AllowTypeReferences | ASTFlags::AllowClockingBlock |
-        ASTFlags::AssertionDefaultArg;
+        ASTFlags::AssertionDefaultArg | ASTFlags::MatchItem;
 
     ASTContext result(*this);
     result.flags &= ~NonSticky;

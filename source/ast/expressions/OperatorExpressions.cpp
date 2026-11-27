@@ -304,9 +304,8 @@ Expression& UnaryExpression::fromSyntax(Compilation& compilation,
             break;
         case SyntaxKind::UnaryPreincrementExpression:
         case SyntaxKind::UnaryPredecrementExpression:
-            if ((context.flags.has(ASTFlags::NonProcedural) &&
-                 !context.flags.has(ASTFlags::AssignmentAllowed)) ||
-                context.flags.has(ASTFlags::AssignmentDisallowed)) {
+            if (!context.flags.has(ASTFlags::AssignmentAllowed) &&
+                context.flags.has(ASTFlags::NonProcedural | ASTFlags::AssignmentDisallowed)) {
                 context.addDiag(diag::IncDecNotAllowed, syntax.sourceRange());
                 return badExpr(compilation, result);
             }
@@ -358,9 +357,8 @@ Expression& UnaryExpression::fromSyntax(Compilation& compilation,
     if (operand.bad() || !operand.requireLValue(context, syntax.operatorToken.location()))
         return badExpr(compilation, result);
 
-    if ((context.flags.has(ASTFlags::NonProcedural) &&
-         !context.flags.has(ASTFlags::AssignmentAllowed)) ||
-        context.flags.has(ASTFlags::AssignmentDisallowed)) {
+    if (!context.flags.has(ASTFlags::AssignmentAllowed) &&
+        context.flags.has(ASTFlags::NonProcedural | ASTFlags::AssignmentDisallowed)) {
         context.addDiag(diag::IncDecNotAllowed, syntax.sourceRange());
         return badExpr(compilation, result);
     }

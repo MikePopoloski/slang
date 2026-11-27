@@ -2348,3 +2348,82 @@ endmodule
     for (auto& d : diags)
         CHECK(d.code == diag::ClockVarSkewInAssertion);
 }
+
+TEST_CASE("Sequence match items follow assertion expression restrictions") {
+    // Match item expressions can't reference non-static class members or chandles, and
+    // apart from the assignment or increment of a local variable, or a subroutine call,
+    // at the top level of the item they can't have side effects [16.6, 16.11].
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    int p;
+    function void m(); endfunction
+endclass
+
+module top;
+    logic clk;
+    bit a;
+    C c = new;
+    chandle ch;
+    int x;
+    function automatic int g(chandle h); return 1; endfunction
+    task automatic t(input chandle h); endtask
+    function void o(output int i); i = 1; endfunction
+
+    covergroup cg with function sample(int v);
+        coverpoint v;
+    endgroup
+    cg cg1 = new;
+
+    property p1; int l; @(posedge clk) (a, l = c.p) ##1 a; endproperty
+    property p2; int l; @(posedge clk) (a, l = g(ch)) ##1 a; endproperty
+    property p3; int l; @(posedge clk) (a, l = x++) ##1 a; endproperty
+    property p4; int l, k; @(posedge clk) (a, l = (k = 1)) ##1 a; endproperty
+    property p5; @(posedge clk) (a, t(ch)) ##1 a; endproperty
+    property p6; int l; @(posedge clk) (a, o(l)) ##1 a; endproperty
+
+    // Legal.
+    property q1; int l; @(posedge clk) (a, l = x, l++, l += 2) ##1 a; endproperty
+    property q2; int l; @(posedge clk) (a, l = x) ##1 (a, cg1.sample(l)); endproperty
+    property q3; @(posedge clk) (a, c.m()) ##1 a; endproperty
+
+    assert property (p1);
+    assert property (p2);
+    assert property (p3);
+    assert property (p4);
+    assert property (p5);
+    assert property (p6);
+    assert property (q1);
+    assert property (q2);
+    assert property (q3);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:22:48: error: cannot reference non-static class members in concurrent assertion expressions
+    property p1; int l; @(posedge clk) (a, l = c.p) ##1 a; endproperty
+                                               ^~~
+source:23:50: error: cannot reference variable of type 'chandle' in concurrent assertion expressions
+    property p2; int l; @(posedge clk) (a, l = g(ch)) ##1 a; endproperty
+                                                 ^~
+source:24:48: error: increment and decrement expressions are not allowed in this context
+    property p3; int l; @(posedge clk) (a, l = x++) ##1 a; endproperty
+                                               ^~~
+source:25:52: error: assignment expressions are not allowed in this context
+    property p4; int l, k; @(posedge clk) (a, l = (k = 1)) ##1 a; endproperty
+                                                   ^~~~~
+source:26:39: error: cannot reference variable of type 'chandle' in concurrent assertion expressions
+    property p5; @(posedge clk) (a, t(ch)) ##1 a; endproperty
+                                      ^~
+source:27:44: error: cannot invoke a subroutine with 'output' or 'inout' arguments from a sequence match item
+    property p6; int l; @(posedge clk) (a, o(l)) ##1 a; endproperty
+                                           ^~~~
+source:15:32: note: declared here
+    function void o(output int i); i = 1; endfunction
+                               ^
+)");
+}

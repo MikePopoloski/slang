@@ -55,6 +55,8 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
     /// Assignments are disallowed in this context. As opposed to the AssignmentAllowed
     /// flag, this is not cleared and overrides that fact even if we are in a
     /// procedural context and would otherwise be allowed to modify variables.
+    /// An expression bound with AssignmentAllowed may still be an assignment or
+    /// an increment or decrement, as at the top level of a sequence match item.
     AssignmentDisallowed = 1ull << 4,
 
     /// Expression is not inside a procedural context.
@@ -213,8 +215,13 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
     /// Expression is the initializer of a variable, class property or coverpoint
     /// declared outside of procedural code, where assignment operators aren't allowed.
     NonProceduralInitializer = 1ull << 48,
+
+    /// Expression is the top level of a sequence match item, which may call a subroutine
+    /// that wouldn't otherwise be allowed in an assertion expression. This flag is
+    /// cleared for nested subexpressions.
+    MatchItem = 1ull << 49,
 };
-SLANG_BITMASK(ASTFlags, NonProceduralInitializer)
+SLANG_BITMASK(ASTFlags, MatchItem)
 
 /// Various flags that can be applied to a constant expression evaluation.
 enum class SLANG_EXPORT EvalFlags : uint8_t {

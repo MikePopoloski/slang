@@ -898,8 +898,11 @@ static std::span<const Expression* const> bindMatchItems(const SequenceMatchList
             context.addDiag(diag::LocalVarMatchItem, expr.sourceRange);
     };
 
+    // Match items are subject to the same restrictions as other assertion expressions,
+    // except that the top level of each item may assign to a local variable or call a
+    // subroutine [16.6, 16.10, 16.11]. Assignments stay disallowed in subexpressions.
     ASTContext ctx = context;
-    ctx.flags &= ~ASTFlags::AssignmentDisallowed;
+    ctx.flags |= ASTFlags::AssertionExpr;
 
     // If we are creating an argument, these "match items" might actually be part of
     // a comma-separated event expression. We need to avoid erroring in that case.
@@ -916,7 +919,8 @@ static std::span<const Expression* const> bindMatchItems(const SequenceMatchList
         if (!exprSyn)
             continue;
 
-        auto& expr = Expression::bind(*exprSyn, ctx, ASTFlags::AssignmentAllowed);
+        auto& expr = Expression::bind(*exprSyn, ctx,
+                                      ASTFlags::AssignmentAllowed | ASTFlags::MatchItem);
         results.push_back(&expr);
 
         switch (expr.kind) {

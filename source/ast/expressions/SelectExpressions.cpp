@@ -1386,7 +1386,8 @@ Expression& MemberAccessExpression::fromSelector(
             Lookup::ensureVisible(*member, context, selector.nameRange);
             auto& sub = member->as<SubroutineSymbol>();
             if (!sub.flags.has(MethodFlags::Static)) {
-                if (errorIfAssertion())
+                // A match item may call a method, such as a covergroup's sample [19.8.1].
+                if (!context.flags.has(ASTFlags::MatchItem) && errorIfAssertion())
                     return badExpr(comp, &expr);
 
                 warnIfNotProcedural();

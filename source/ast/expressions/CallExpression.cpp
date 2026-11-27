@@ -200,7 +200,10 @@ static bool checkOutputArgs(const ASTContext& context, bool hasOutputArgs, Sourc
         return false;
     }
 
-    if (context.flags.has(ASTFlags::AssertionExpr) && hasOutputArgs) {
+    // Subroutine calls at the top level of a sequence match item have
+    // their own checks for output arguments.
+    if (context.flags.has(ASTFlags::AssertionExpr) && !context.flags.has(ASTFlags::MatchItem) &&
+        hasOutputArgs) {
         context.addDiag(diag::AssertionFuncArg, range);
         return false;
     }
