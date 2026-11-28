@@ -585,14 +585,17 @@ struct AssertionVisitor {
         for (auto& elem : expr.elements) {
             auto result = elem.sequence->visit(*this, outerClock, flags | VF::RequireSequence);
             if (!result.clocks.empty()) {
+                auto prevEndClock = endClock;
                 endClock = result.endClock == nullptr ? result.clocks.back() : result.endClock;
                 if (!firstClock) {
                     firstClock = result.clocks[0];
                 }
-                else if (result.isMulticlockedSeq ||
-                         !firstClock->isEquivalentTo(*result.clocks[0])) {
-                    // When concatenating differently clocked sequences, the maximal single-clocked
-                    // subsequences must not admit an empty match.
+                else if (result.isMulticlockedSeq || lastWasMulticlocked ||
+                         !prevEndClock->isEquivalentTo(*result.clocks[0])) {
+                    // The clock changes between the previous element and this one (or one
+                    // of them is multiclocked). When concatenating differently clocked
+                    // sequences, the maximal single-clocked subsequences must not admit
+                    // an empty match, and only ##1 and ##0 may join them [16.13.1].
                     if (!lastWasMulticlocked)
                         requireOnlyNonEmptyMatch(*lastExpr);
                     if (!result.isMulticlockedSeq)

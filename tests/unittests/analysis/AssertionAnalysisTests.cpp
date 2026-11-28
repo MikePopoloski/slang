@@ -2693,6 +2693,34 @@ endmodule
     CHECK(diags[2].code == diag::InvalidMulticlockedSeqOp);
 }
 
+TEST_CASE("Clock changes back after a multiclocked or differently clocked element") {
+    // A clock change between concatenated elements is detected relative to where the
+    // previous element ended, not the clock the concatenation started with [16.13.1].
+    auto& text = R"(
+module top;
+    logic clk1, clk2, a, b, c, d;
+    sequence sc2; @(posedge clk2) a ##1 b; endsequence
+
+    a1: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##2 c);
+    a2: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##1 c[*0:1]);
+    a3: assert property (@(posedge clk1) a ##1 sc2 ##[1:2] c);
+
+    a4: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##1 c);
+    a5: assert property (@(posedge clk1) a ##1 @(posedge clk2) b ##1 @(posedge clk1) c ##2 d);
+    a6: assert property (@(posedge clk1) a ##1 @(posedge clk1) b ##2 c);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::InvalidMulticlockedSeqOp);
+    CHECK(diags[1].code == diag::MulticlockedSeqEmptyMatch);
+    CHECK(diags[2].code == diag::InvalidMulticlockedSeqOp);
+}
+
 TEST_CASE("Compound assignments to unassigned local variables") {
     // A local variable shall be assigned a value prior to being updated with an
     // assignment operator other than "=" [16.10].
