@@ -866,6 +866,12 @@ private:
             if (expr->kind == ExpressionKind::Assignment) {
                 auto& assign = expr->as<AssignmentExpression>();
                 visitExpr(assign.right());
+
+                // A compound assignment reads the variable, so it must already
+                // be assigned [16.10].
+                if (assign.isCompound())
+                    visitExpr(assign.left());
+
                 if (auto sym = assign.left().getSymbolReference())
                     assignedVars.emplace(sym);
             }
