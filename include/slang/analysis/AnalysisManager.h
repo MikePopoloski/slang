@@ -198,7 +198,9 @@ public:
                                    const ast::Symbol& containingSymbol,
                                    bool isAssertionClock = false);
 
-    /// Analyzes the given non-procedural expression.
+    /// Analyzes the given non-procedural expression. If @a isDisableCondition is true,
+    /// the expression is a disable iff or abort condition, where default clocking doesn't
+    /// apply and sampled value functions must be explicitly clocked.
     void analyzeNonProceduralExprs(const ast::Expression& expr, const ast::Symbol& containingSymbol,
                                    bool isDisableCondition = false);
 

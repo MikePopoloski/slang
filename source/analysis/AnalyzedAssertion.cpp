@@ -681,6 +681,13 @@ struct AssertionVisitor {
     }
 
     VisitResult visit(const AbortAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
+        // Like a disable condition, sampled value functions other than $sampled
+        // in an abort condition must be explicitly clocked [16.12.14].
+        if (!localVarFlowOnly) {
+            context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
+                                                       /* isDisableCondition */ true);
+        }
+
         auto result = visitProperty(expr.expr, outerClock, flags);
         if (!expr.isSync) {
             registerClock(expr, result);

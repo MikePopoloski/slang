@@ -2637,6 +2637,31 @@ endmodule
     CHECK(diags[1].code == diag::SampledValueFuncClock);
 }
 
+TEST_CASE("Sampled value functions in abort conditions must be explicitly clocked") {
+    // When sampled value functions other than $sampled are used in an abort
+    // condition, the clock argument shall be explicitly specified [16.12.14].
+    auto& text = R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    a1: assert property (@(posedge clk) accept_on($rose(a)) b);
+    a2: assert property (sync_reject_on($past(a)) b);
+    a3: assert property (@(posedge clk) reject_on($fell(a, @(posedge clk))) b);
+    a4: assert property (@(posedge clk) sync_accept_on($sampled(a)) b);
+    a5: assert property (@(posedge clk) $rose(a) |-> b);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SampledValueFuncClock);
+    CHECK(diags[1].code == diag::SampledValueFuncClock);
+}
+
 TEST_CASE("Compound assignments to unassigned local variables") {
     // A local variable shall be assigned a value prior to being updated with an
     // assignment operator other than "=" [16.10].
