@@ -913,6 +913,7 @@ error DisableIffLocalVar "local variables cannot be used in disable iff conditio
 error DisableIffMatched "'matched' method cannot be used in disable iff conditions"
 error PropAbortLocalVar "local variables cannot be used in property abort conditions"
 error PropAbortMatched "'matched' method cannot be used in property abort conditions"
+error PropAbortTriggered "'triggered' method cannot be used in property abort conditions"
 error RecursivePropDisableIff "recursive properties cannot have disable iff conditions"
 error ConcurrentAssertActionBlock "cannot have '{}' statement in the action block of another concurrent assertion"
 error InvalidForStepExpression "for loop step expression must be an assignment, increment/decrement operator, or a subroutine call"

@@ -403,11 +403,13 @@ struct SampledValueExprVisitor {
     std::optional<DiagCode> futureGlobalCode;
     DiagCode localVarCode;
     DiagCode matchedCode;
+    std::optional<DiagCode> triggeredCode;
 
     SampledValueExprVisitor(const ASTContext& context, std::optional<DiagCode> futureGlobalCode,
-                            DiagCode localVarCode, DiagCode matchedCode) :
+                            DiagCode localVarCode, DiagCode matchedCode,
+                            std::optional<DiagCode> triggeredCode) :
         context(context), futureGlobalCode(futureGlobalCode), localVarCode(localVarCode),
-        matchedCode(matchedCode) {}
+        matchedCode(matchedCode), triggeredCode(triggeredCode) {}
 
     template<typename T>
     void visit(const T& expr) {
@@ -426,10 +428,12 @@ struct SampledValueExprVisitor {
                     auto& call = expr.template as<CallExpression>();
                     if (call.isSystemCall()) {
                         auto ksn = call.getKnownSystemName();
-                        if (ksn == KnownSystemName::Matched && !call.arguments().empty() &&
-                            call.arguments()[0]->type->isSequenceType()) {
+                        bool isSeqMethod = !call.arguments().empty() &&
+                                           call.arguments()[0]->type->isSequenceType();
+                        if (isSeqMethod && ksn == KnownSystemName::Matched)
                             context.addDiag(matchedCode, expr.sourceRange);
-                        }
+                        else if (isSeqMethod && triggeredCode && ksn == KnownSystemName::Triggered)
+                            context.addDiag(*triggeredCode, expr.sourceRange);
 
                         if (futureGlobalCode && SemanticFacts::isGlobalFutureSampledValueFunc(ksn))
                             context.addDiag(*futureGlobalCode, expr.sourceRange);
@@ -447,8 +451,10 @@ struct SampledValueExprVisitor {
 
 void AssertionExpr::checkSampledValueExpr(const Expression& expr, const ASTContext& context,
                                           std::optional<DiagCode> futureGlobalCode,
-                                          DiagCode localVarCode, DiagCode matchedCode) {
-    SampledValueExprVisitor visitor(context, futureGlobalCode, localVarCode, matchedCode);
+                                          DiagCode localVarCode, DiagCode matchedCode,
+                                          std::optional<DiagCode> triggeredCode) {
+    SampledValueExprVisitor visitor(context, futureGlobalCode, localVarCode, matchedCode,
+                                    triggeredCode);
     expr.visit(visitor);
 }
 
@@ -1634,7 +1640,10 @@ AssertionExpr& AbortAssertionExpr::fromSyntax(const AcceptOnPropertyExprSyntax& 
             SLANG_UNREACHABLE;
     }
 
-    checkSampledValueExpr(cond, context, {}, diag::PropAbortLocalVar, diag::PropAbortMatched);
+    // Abort conditions can't reference local variables or the sequence
+    // methods triggered and matched [16.12.14].
+    checkSampledValueExpr(cond, context, {}, diag::PropAbortLocalVar, diag::PropAbortMatched,
+                          diag::PropAbortTriggered);
 
     return *comp.emplace<AbortAssertionExpr>(cond, expr, action, isSync);
 }
