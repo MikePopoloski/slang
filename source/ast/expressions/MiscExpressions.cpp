@@ -1436,7 +1436,17 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     auto argCtx = std::get<1>(argTuple);
     if (!propExpr) {
         // The expression can be null when making default instances of
-        // sequences and properties. Just return an invalid expression.
+        // sequences and properties. For sequence and property typed formals
+        // keep the type so that rules about where the formal can be referenced
+        // are still checked [16.12.18]; otherwise just return an invalid expression.
+        if (typeKind == SymbolKind::SequenceType || typeKind == SymbolKind::PropertyType) {
+            auto& resultType = typeKind == SymbolKind::SequenceType
+                                   ? comp.getType(SyntaxKind::SequenceType)
+                                   : comp.getType(SyntaxKind::PropertyType);
+            return *comp.emplace<AssertionInstanceExpression>(
+                resultType, formal, *comp.emplace<InvalidAssertionExpr>(nullptr),
+                /* isRecursiveProperty */ false, range);
+        }
         return badExpr(comp, nullptr);
     }
 

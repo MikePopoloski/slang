@@ -2559,3 +2559,33 @@ endmodule
     CHECK(diags[2].code == diag::SeqEmptyMatch);
     CHECK(diags[3].code == diag::SeqEmptyMatch);
 }
+
+TEST_CASE("Property formal references are checked in uninstantiated declarations") {
+    // A formal argument of type property may not be referenced as the antecedent
+    // of |-> or |=>, regardless of the actual argument, and each reference shall be
+    // where a property_expr may be written [16.12.18]. This holds for any instance,
+    // so it's checked even when the declaration is never instantiated.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    property p1(property x); x |-> a; endproperty
+    property p2(property x); x |=> a; endproperty
+    property p3(property x); x ##1 a; endproperty
+
+    property p4(property x); a |-> x; endproperty
+    property p5(sequence s, property x); s #=# (x and not x); endproperty
+    sequence s1(sequence s); first_match(s) ##1 s.triggered; endsequence
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::PropertyLhsInvalid);
+    CHECK(diags[1].code == diag::PropertyLhsInvalid);
+    CHECK(diags[2].code == diag::PropExprInSequence);
+}
