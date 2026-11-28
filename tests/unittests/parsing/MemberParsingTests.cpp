@@ -2030,6 +2030,28 @@ endmodule
     CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
 }
 
+TEST_CASE("Assertion variable declarations require an explicit data type") {
+    // The data type of an assertion variable declaration shall be specified
+    // explicitly, even though the grammar allows 'var' with an implicit type [16.10].
+    auto& text = R"(
+module m;
+    logic a;
+    sequence s1;
+        var x = a;
+        var [3:0] y, z;
+        var int w = a;
+        var logic [1:0] v;
+        1;
+    endsequence
+endmodule
+)";
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ImplicitNotAllowed);
+    CHECK(diagnostics[1].code == diag::ImplicitNotAllowed);
+}
+
 TEST_CASE("Attributes on generate regions are allowed") {
     auto& text = R"(
 module m #(parameter p = 1);
