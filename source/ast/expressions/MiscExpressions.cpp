@@ -1235,23 +1235,29 @@ Expression& AssertionInstanceExpression::makeDefault(const Symbol& symbol) {
     instance.instanceLoc = symbol.location;
     instance.isDefault = true;
 
-    // Bind default args, make placeholder entries for args that don't have defaults.
+    // Every formal gets a placeholder entry, even if it has a default value, since
+    // an instance can override the default. Placeholders bind as invalid expressions,
+    // which suppresses errors in anything that depends on them, so the body only
+    // reports problems that hold for every instance. Default values are still
+    // checked on their own here; while that happens the formal maps to its
+    // own default so that self references are detected as recursive.
     SourceLocation outputLocalVarArgLoc;
     for (auto formal : formalPorts) {
-        if (!formal->defaultValueSyntax) {
-            instance.argumentMap.emplace(formal,
-                                         std::make_tuple((PropertyExprSyntax*)nullptr, context));
-        }
-        else {
+        if (auto expr = formal->defaultValueSyntax) {
             ASTContext ctx(*symbolScope, LookupLocation::after(*formal));
             ctx.assertionInstance = &instance;
             ctx.flags |= ASTFlags::AssertionDefaultArg;
 
-            auto expr = formal->defaultValueSyntax;
-            instance.argumentMap.emplace(formal, std::make_tuple(expr, ctx));
+            auto [it, _] = instance.argumentMap.emplace(formal, std::make_tuple(expr, ctx));
 
             ActualArg arg;
             checkAssertionArg(*expr, *formal, ctx, arg, false);
+
+            it->second = std::make_tuple((PropertyExprSyntax*)nullptr, context);
+        }
+        else {
+            instance.argumentMap.emplace(formal,
+                                         std::make_tuple((PropertyExprSyntax*)nullptr, context));
         }
 
         if (!outputLocalVarArgLoc && (formal->direction == ArgumentDirection::InOut ||

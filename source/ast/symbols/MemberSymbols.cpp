@@ -1828,8 +1828,13 @@ SequenceSymbol& SequenceSymbol::fromSyntax(const Scope& scope,
     return *result;
 }
 
-void SequenceSymbol::makeDefaultInstance() const {
-    AssertionInstanceExpression::makeDefault(*this);
+const AssertionInstanceExpression& SequenceSymbol::getDefaultInstance() const {
+    if (!defaultInstance) {
+        SLANG_ASSERT(!getCompilation().isFrozen());
+        defaultInstance =
+            &AssertionInstanceExpression::makeDefault(*this).as<AssertionInstanceExpression>();
+    }
+    return *defaultInstance;
 }
 
 PropertySymbol::PropertySymbol(Compilation& compilation, std::string_view name,
@@ -1853,8 +1858,13 @@ PropertySymbol& PropertySymbol::fromSyntax(const Scope& scope,
     return *result;
 }
 
-void PropertySymbol::makeDefaultInstance() const {
-    AssertionInstanceExpression::makeDefault(*this);
+const AssertionInstanceExpression& PropertySymbol::getDefaultInstance() const {
+    if (!defaultInstance) {
+        SLANG_ASSERT(!getCompilation().isFrozen());
+        defaultInstance =
+            &AssertionInstanceExpression::makeDefault(*this).as<AssertionInstanceExpression>();
+    }
+    return *defaultInstance;
 }
 
 LetDeclSymbol::LetDeclSymbol(Compilation& compilation, const ExpressionSyntax& exprSyntax,

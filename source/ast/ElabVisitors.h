@@ -372,14 +372,14 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         if (!visitInstances || !handleDefault(symbol))
             return;
 
-        symbol.makeDefaultInstance();
+        symbol.getDefaultInstance();
     }
 
     void handle(const PropertySymbol& symbol) {
         if (!visitInstances || !handleDefault(symbol))
             return;
 
-        symbol.makeDefaultInstance();
+        symbol.getDefaultInstance();
     }
 
     void handle(const LetDeclSymbol& symbol) {

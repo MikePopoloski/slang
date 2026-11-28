@@ -382,8 +382,15 @@ struct AnalysisScopeVisitor {
         checkUnused(symbol, diag::UnusedGenvar, diag::UnusedGenvar);
     }
 
-    void visit(const SequenceSymbol& symbol) { checkAssertionDecl(symbol, "sequence"sv); }
-    void visit(const PropertySymbol& symbol) { checkAssertionDecl(symbol, "property"sv); }
+    void visit(const SequenceSymbol& symbol) {
+        checkAssertionDecl(symbol, "sequence"sv);
+        AnalyzedAssertion::checkDeclaration(context, symbol);
+    }
+
+    void visit(const PropertySymbol& symbol) {
+        checkAssertionDecl(symbol, "property"sv);
+        AnalyzedAssertion::checkDeclaration(context, symbol);
+    }
     void visit(const LetDeclSymbol& symbol) { checkAssertionDecl(symbol, "let"sv); }
     void visit(const CheckerSymbol& symbol) { checkAssertionDecl(symbol, "checker"sv); }
 

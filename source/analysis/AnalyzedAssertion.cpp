@@ -35,6 +35,20 @@ static void computeFlowForBinaryOp(LocalSet& flow, const LocalSet& savedVars,
 // Implements the sample(), block(), and flow() functions defined
 // in F.5.4 for purposes of finding local assertion variables that
 // are blocked from flowing out of a sequence.
+// Match items can be invalid when they reference placeholder arguments of a
+// default sequence or property instance; look through those so that the
+// local variables they assign are still known.
+static const Expression& unwrapInvalid(const Expression& expr) {
+    auto result = &expr;
+    while (result->kind == ExpressionKind::Invalid) {
+        auto child = result->as<InvalidExpression>().child;
+        if (!child)
+            break;
+        result = child;
+    }
+    return *result;
+}
+
 struct BlockedVarsVisitor {
     LocalSet blocked;
     LocalSet sampled;
@@ -174,10 +188,11 @@ struct BlockedVarsVisitor {
 
 private:
     void handleMatchItems(std::span<const Expression* const> matchItems) {
-        for (auto item : matchItems) {
+        for (auto itemPtr : matchItems) {
+            auto item = &unwrapInvalid(*itemPtr);
             if (item->kind == ExpressionKind::Assignment) {
                 auto& assign = item->as<AssignmentExpression>();
-                if (auto sym = assign.left().getSymbolReference()) {
+                if (auto sym = unwrapInvalid(assign.left()).getSymbolReference()) {
                     sampled.emplace(sym);
                     flow.emplace(sym);
                 }
@@ -322,6 +337,24 @@ struct AssertionVisitor {
     LocalSet assignedVars;
     bool hasInferredClockCall = false;
     bool hasMatchItems = false;
+
+    // When checking a declaration on its own, only the local variable flow
+    // rules are reported; everything else depends on how it is instantiated
+    // and gets diagnosed at each instance instead. Checks that report through
+    // other paths (clock inference, nonprocedural expressions) are skipped
+    // entirely in this mode.
+    bool localVarFlowOnly = false;
+    Diagnostics discardedDiags;
+
+    // Set in localVarFlowOnly mode once a match item is found whose assigned local
+    // variable can't be determined (e.g. because it depends on a placeholder
+    // argument). It may assign anything, so later flow errors are suppressed.
+    bool unknownMatchItem = false;
+
+    void noteUnknownMatchItem() {
+        if (localVarFlowOnly)
+            unknownMatchItem = true;
+    }
 
     AssertionVisitor(AnalysisContext& context, AnalyzedAssertion& parent) :
         context(context), parent(parent) {
@@ -614,7 +647,7 @@ struct AssertionVisitor {
         // clocking argument we need to try to substitute calls to it from any
         // clocking expressions we find.
         auto clocking = &expr.clocking;
-        if (hasInferredClockCall) {
+        if (hasInferredClockCall && !localVarFlowOnly) {
             auto result = ClockInference::expand(context, *parent.containingSymbol, *clocking,
                                                  expansionStack, parent.procedure);
             clocking = result.clock;
@@ -624,7 +657,7 @@ struct AssertionVisitor {
             }
         }
 
-        if (clocking) {
+        if (clocking && !localVarFlowOnly) {
             // Our current clock doesn't flow into the event expression,
             // so check it separately for explicit clocking of sequence instances
             // and calls to sampled value functions.
@@ -752,8 +785,10 @@ struct AssertionVisitor {
         // Our current clock doesn't flow into the disable iff condition,
         // so check it separately for explicit clocking of sequence instances
         // and calls to sampled value functions.
-        context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
-                                                   /* isDisableCondition */ true);
+        if (!localVarFlowOnly) {
+            context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
+                                                       /* isDisableCondition */ true);
+        }
         visitExpr(expr.condition);
 
         auto result = expr.expr.visit(*this, outerClock, flags);
@@ -862,7 +897,8 @@ private:
             checkGFSVC();
         }
 
-        for (auto expr : matchItems) {
+        for (auto exprPtr : matchItems) {
+            auto expr = &unwrapInvalid(*exprPtr);
             if (expr->kind == ExpressionKind::Assignment) {
                 auto& assign = expr->as<AssignmentExpression>();
                 visitExpr(assign.right());
@@ -872,8 +908,13 @@ private:
                 if (assign.isCompound())
                     visitExpr(assign.left());
 
-                if (auto sym = assign.left().getSymbolReference())
+                if (auto sym = unwrapInvalid(assign.left()).getSymbolReference())
                     assignedVars.emplace(sym);
+                else
+                    noteUnknownMatchItem();
+            }
+            else if (expr->kind == ExpressionKind::Invalid) {
+                noteUnknownMatchItem();
             }
             else {
                 visitExpr(*expr);
@@ -914,11 +955,21 @@ private:
         expr.visit(exprVisitor);
     }
 
-    Diagnostic& addDiag(DiagCode code, SourceLocation loc) const {
+    bool isDiscarded(DiagCode code) const {
+        return localVarFlowOnly && (unknownMatchItem || (code != diag::AssertionLocalUnassigned &&
+                                                         code != diag::AssertionFormalUnassigned &&
+                                                         code != diag::AssertionFormalMultiAssign));
+    }
+
+    Diagnostic& addDiag(DiagCode code, SourceLocation loc) {
+        if (isDiscarded(code))
+            return discardedDiags.add(*parent.containingSymbol, code, loc);
         return context.addDiag(*parent.containingSymbol, code, loc);
     }
 
-    Diagnostic& addDiag(DiagCode code, SourceRange sourceRange) const {
+    Diagnostic& addDiag(DiagCode code, SourceRange sourceRange) {
+        if (isDiscarded(code))
+            return discardedDiags.add(*parent.containingSymbol, code, sourceRange);
         return context.addDiag(*parent.containingSymbol, code, sourceRange);
     }
 };
@@ -965,6 +1016,19 @@ AnalyzedAssertion::AnalyzedAssertion(AnalysisContext& context, const TimingContr
 
     AssertionVisitor visitor(context, *this);
     visitor.visit(expr, contextualClock, VisitFlags::None);
+}
+
+void AnalyzedAssertion::checkDeclaration(AnalysisContext& context, const Symbol& symbol) {
+    // Formal arguments are bound as placeholders in the default instance, so the
+    // flow rules checked here hold for every instance.
+    auto& expr = symbol.kind == SymbolKind::Sequence
+                     ? symbol.as<SequenceSymbol>().getDefaultInstance()
+                     : symbol.as<PropertySymbol>().getDefaultInstance();
+
+    AnalyzedAssertion result(symbol, expr);
+    AssertionVisitor visitor(context, result);
+    visitor.localVarFlowOnly = true;
+    visitor.visit(expr, nullptr, VisitFlags::None);
 }
 
 const AssertionExpr& AnalyzedAssertion::getRoot() const {

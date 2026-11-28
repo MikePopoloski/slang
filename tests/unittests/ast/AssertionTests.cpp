@@ -2480,3 +2480,29 @@ endmodule
     for (auto& d : diags)
         CHECK(d.code == diag::GlobalSampledValueAssertionExpr);
 }
+
+TEST_CASE("Default instances don't use overridable default argument values") {
+    // The default instance of a sequence or property binds every formal as a
+    // placeholder, so errors that depend on a default value are only reported
+    // at instances that actually use it.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    sequence q(int n = 0); int x; (a, x = 1)[*n]; endsequence
+    property p(int n = 0); a[*n] |-> b; endproperty
+
+    assert property (q(1));
+    assert property (p(1));
+    assert property (q());
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::SeqEmptyMatch);
+}
