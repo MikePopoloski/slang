@@ -153,6 +153,9 @@ static void enforceNondegeneracy(const AssertionExpr& expr, const ASTContext& co
                                  AssertionExpr::NondegeneracyRequirement nondegRequirement,
                                  const SyntaxNode& syntax) {
     using NR = AssertionExpr::NondegeneracyRequirement;
+    if (nondegRequirement == NR::None)
+        return;
+
     const auto seqNondegen = expr.checkNondegeneracy();
     const auto seqNondegenSt = seqNondegen.status;
     if (seqNondegenSt.has(NondegeneracyStatus::AdmitsNoMatch)) {

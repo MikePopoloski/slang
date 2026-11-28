@@ -150,6 +150,11 @@ public:
         /// or followed-by operator shall admit at least one match. Such a sequence can
         /// admit only empty matches.
         NonOverlapOp,
+
+        /// No requirement. Used for actual arguments of sequence and property
+        /// instances, which are only checked once substituted, based on how
+        /// the formal argument is used [16.8].
+        None,
     };
 
     /// A result structure for checking nondegeneracy.

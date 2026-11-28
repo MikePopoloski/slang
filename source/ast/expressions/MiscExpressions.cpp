@@ -790,7 +790,8 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
             }
             else {
                 ctx.flags |= ASTFlags::AssertionInstanceArgCheck;
-                auto& bound = AssertionExpr::bind(propExpr, ctx);
+                auto& bound = AssertionExpr::bind(propExpr, ctx, /* allowDisable */ false,
+                                                  AssertionExpr::NondegeneracyRequirement::None);
                 result = &bound;
                 return !bound.bad();
             }
@@ -1492,7 +1493,10 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
                 return *comp.emplace<ClockingEventExpression>(comp.getVoidType(), timing, range);
             }
             else {
-                auto& result = AssertionExpr::bind(*propExpr, argCtx);
+                // Nondegeneracy depends on where the argument is used, which
+                // is checked by the expression that contains the reference.
+                auto& result = AssertionExpr::bind(*propExpr, argCtx, /* allowDisable */ false,
+                                                   AssertionExpr::NondegeneracyRequirement::None);
                 auto& resultType = seqExpr ? comp.getType(SyntaxKind::SequenceType)
                                            : comp.getType(SyntaxKind::PropertyType);
                 return *comp.emplace<AssertionInstanceExpression>(resultType, formal, result,
@@ -1501,7 +1505,8 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
             }
         case SymbolKind::SequenceType:
         case SymbolKind::PropertyType: {
-            auto& result = AssertionExpr::bind(*propExpr, argCtx);
+            auto& result = AssertionExpr::bind(*propExpr, argCtx, /* allowDisable */ false,
+                                               AssertionExpr::NondegeneracyRequirement::None);
             auto& resultType = typeKind == SymbolKind::SequenceType
                                    ? comp.getType(SyntaxKind::SequenceType)
                                    : comp.getType(SyntaxKind::PropertyType);
