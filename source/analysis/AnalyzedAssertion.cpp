@@ -569,6 +569,9 @@ struct AssertionVisitor {
         if (isZeroOrMoreRep(expr.repetition))
             assignedVars = std::move(savedVars);
 
+        if (expr.repetition)
+            checkMulticlockedUnaryOp(expr, *result);
+
         return *result;
     }
 
@@ -625,6 +628,9 @@ struct AssertionVisitor {
         if (isZeroOrMoreRep(expr.repetition))
             assignedVars = std::move(savedVars);
 
+        if (expr.repetition)
+            checkMulticlockedUnaryOp(expr, result);
+
         registerClock(expr, result);
         return result;
     }
@@ -632,6 +638,7 @@ struct AssertionVisitor {
     VisitResult visit(const FirstMatchAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
         auto result = expr.seq.visit(*this, outerClock, flags | VF::RequireSequence);
         handleMatchItems(expr.matchItems);
+        checkMulticlockedUnaryOp(expr, result);
         registerClock(expr, result);
         return result;
     }
@@ -875,6 +882,18 @@ private:
 
             auto& diag = addDiag(diag::InvalidMulticlockedSeqOp, range);
             diag << leftRange << right.syntax->sourceRange();
+            addExpansionNotes(diag);
+        }
+    }
+
+    // Multiclocked sequences can't be operands of sequence operators other than
+    // ##1 and ##0 [16.13.1], which includes repetition and first_match.
+    void checkMulticlockedUnaryOp(const AssertionExpr& expr, const VisitResult& operandResult) {
+        if (!parent.bad && operandResult.isMulticlockedSeq) {
+            parent.bad = true;
+
+            SLANG_ASSERT(expr.syntax);
+            auto& diag = addDiag(diag::InvalidMulticlockedSeqOp, expr.syntax->sourceRange());
             addExpansionNotes(diag);
         }
     }
