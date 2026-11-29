@@ -1516,6 +1516,13 @@ SequenceExprSyntax& Parser::parseDelayedSequenceExpr(SequenceExprSyntax* first) 
             }
             else {
                 selector = parseSequenceRange();
+
+                // A bracketed cycle delay must be a range, not a single value [A.2.10].
+                // (Indexed part-select ranges are already reported above.)
+                if (selector && selector->kind == SyntaxKind::BitSelect) {
+                    addDiag(diag::InvalidPropertyRange, selector->sourceRange())
+                        << hash.valueText() << hash.range();
+                }
             }
             closeBracket = expect(TokenKind::CloseBracket);
         }

@@ -1554,8 +1554,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidPropertyRange);
+    CHECK(diags[1].code == diag::UndeclaredIdentifier);
 }
 
 TEST_CASE("Sequence nondegeneracy tests 1") {
@@ -2658,4 +2659,27 @@ endmodule
     REQUIRE(diags.size() == 3);
     for (auto& diag : diags)
         CHECK(diag.code == diag::AutoVarModifiedInActionBlock);
+}
+
+TEST_CASE("Bracketed cycle delays require a range") {
+    // cycle_delay_range ::= ## constant_primary | ## [ cycle_delay_const_range_expression ]
+    // | ##[*] | ##[+], so a single value in brackets isn't allowed [A.2.10].
+    auto tree = SyntaxTree::fromText(R"(
+module top(input clk, a, b);
+    default clocking @(posedge clk); endclocking
+    assert property (a ##[2] b);
+    assert property (##[3] b);
+
+    assert property (a ##2 b);
+    assert property (a ##[2:2] b ##[*] a ##[+] b ##[1:$] a);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidPropertyRange);
+    CHECK(diags[1].code == diag::InvalidPropertyRange);
 }
