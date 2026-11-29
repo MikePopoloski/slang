@@ -456,6 +456,30 @@ endmodule
     CHECK_DIAGS_EMPTY;
 }
 
+TEST_CASE("For loop with a non-constant stop condition may execute its body") {
+    // The stop condition can't be evaluated, so the body may or may not run;
+    // it must not be treated as unreachable, which would drop its drivers
+    // (and hide the latch inferred for when it doesn't run).
+    auto& code = R"(
+module Test(input int n);
+  int x;
+  always_comb begin
+    for (int i = 0; i < n; i++)
+      x = i;
+  end
+  assign x = 1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(diags[1].code == diag::MixedVarAssigns);
+}
+
 TEST_CASE("For loop with missing steps: body never executes when condition initially false") {
     auto& code = R"(
 module Test;

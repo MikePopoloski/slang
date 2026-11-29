@@ -145,9 +145,11 @@ FlowAnalysisBase::WillExecute FlowAnalysisBase::tryGetLoopIterValues(
 
     WillExecute willExec = WillExecute::No;
     while (true) {
+        // If we can't evaluate the stop expression we can't unroll, but if
+        // we got through at least one iteration we know the body executes.
         auto cv = stmt.stopExpr->eval(evalContext);
         if (!cv)
-            return willExec;
+            return willExec == WillExecute::Yes ? WillExecute::Yes : WillExecute::Maybe;
 
         if (!cv.isTrue())
             break;
