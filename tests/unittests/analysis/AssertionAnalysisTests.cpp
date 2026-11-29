@@ -2721,6 +2721,35 @@ endmodule
     CHECK(diags[2].code == diag::InvalidMulticlockedSeqOp);
 }
 
+TEST_CASE("Expect statements don't infer a clock from the enclosing procedure") {
+    // Clocks are only inferred from the procedure for procedural concurrent assertions
+    // [16.14.6]; expect isn't one of those, but default clocking still applies.
+    auto& text = R"(
+module m1(input logic clk, a, b);
+    always @(posedge clk) expect (a ##1 b);
+    always @(posedge clk) expect (@(posedge clk) a ##1 b);
+endmodule
+
+module m2(input logic clk, a, b);
+    default clocking @(negedge clk); endclocking
+    always @(posedge clk) expect (a ##1 b);
+    task automatic t; expect (a ##1 b); endtask
+endmodule
+
+module top(input logic clk, a, b);
+    m1 u1(.*);
+    m2 u2(.*);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AssertionNoClock);
+}
+
 TEST_CASE("Compound assignments to unassigned local variables") {
     // A local variable shall be assigned a value prior to being updated with an
     // assignment operator other than "=" [16.10].

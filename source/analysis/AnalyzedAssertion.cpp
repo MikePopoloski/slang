@@ -1009,8 +1009,20 @@ AnalyzedAssertion::AnalyzedAssertion(AnalysisContext& context, const AnalyzedPro
 
     AssertionVisitor visitor(context, *this);
 
+    // Clocks are only inferred from the enclosing procedure for procedural concurrent
+    // assertions [16.14.6]. An expect statement isn't one of those (it blocks the
+    // procedure), so it only gets the default clocking, if any.
+    auto contextClock = procedure.getInferredClock();
+    if (stmt.assertionKind == AssertionKind::Expect) {
+        contextClock = nullptr;
+        auto scope = procedure.analyzedSymbol->getParentScope();
+        SLANG_ASSERT(scope);
+        if (auto defaultClocking = scope->getCompilation().getDefaultClocking(*scope))
+            contextClock = &defaultClocking->as<ClockingBlockSymbol>().getEvent();
+    }
+
     auto& propSpec = stmt.propertySpec;
-    auto result = propSpec.visit(visitor, procedure.getInferredClock(), VisitFlags::None);
+    auto result = propSpec.visit(visitor, contextClock, VisitFlags::None);
 
     if (!bad && result.clocks.size() > 1) {
         // There must be a unique semantic leading clock.
