@@ -2750,6 +2750,44 @@ endmodule
     CHECK(diags[0].code == diag::AssertionNoClock);
 }
 
+TEST_CASE("Local variable flow through zero-minimum repetitions") {
+    // R[*0:n] is equivalent to (R[*0] or R[*1:n]), so what flows out of it is the
+    // intersection of what flowed in and what flows out of R, and block() of a
+    // concatenation only removes what definitely flows out of the right side [F.5.4].
+    auto& text = R"(
+module top(input clk, a, b, c, d, e);
+    sequence s1; int v;
+        (1, v = 0) ##1 ((a, v = 1) intersect (b, v = 2))[*0:1] ##1 d == v;
+    endsequence
+    sequence s2; int v;
+        (1, v = 0) ##1 ((((a, v = 1) intersect (b, v = 2)) ##1 (c, v = 3)[*0:1])
+            intersect d[*1:2]) ##1 e == v;
+    endsequence
+
+    sequence s3; int v; (1, v = 0) ##1 (a, v = 1)[*0:1] ##1 d == v; endsequence
+    sequence s4; int v;
+        (1, v = 0) ##1 ((((a, v = 1) intersect (b, v = 2)) ##1 (c, v = 3))
+            intersect d[*1:2]) ##1 e == v;
+    endsequence
+    sequence s5; int v; (1, v = 0) ##1 ((a, v = 1) or (b, v = 2))[*0:1] ##1 c == v; endsequence
+
+    a1: assert property (@(posedge clk) s1);
+    a2: assert property (@(posedge clk) s2);
+    a3: assert property (@(posedge clk) s3);
+    a4: assert property (@(posedge clk) s4);
+    a5: assert property (@(posedge clk) s5);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[1].code == diag::AssertionLocalUnassigned);
+}
+
 TEST_CASE("Compound assignments to unassigned local variables") {
     // A local variable shall be assigned a value prior to being updated with an
     // assignment operator other than "=" [16.10].

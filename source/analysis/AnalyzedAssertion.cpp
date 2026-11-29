@@ -86,20 +86,12 @@ struct BlockedVarsVisitor {
 
     void visit(const SimpleAssertionExpr& expr) {
         LocalSet savedBlocked, savedSampled, savedFlow;
-        if (isZeroRep(expr.repetition)) {
-            savedBlocked = blocked;
-            savedFlow = flow;
-            savedSampled = sampled;
-        }
+        saveForRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
 
         if (expr.expr.kind == ExpressionKind::AssertionInstance)
             visit(expr.expr.as<AssertionInstanceExpression>());
 
-        if (isZeroRep(expr.repetition)) {
-            blocked = std::move(savedBlocked);
-            flow = std::move(savedFlow);
-            sampled = std::move(savedSampled);
-        }
+        restoreAfterRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
     }
 
     void visit(const SequenceConcatExpr& expr) {
@@ -113,20 +105,12 @@ struct BlockedVarsVisitor {
 
     void visit(const SequenceWithMatchExpr& expr) {
         LocalSet savedBlocked, savedSampled, savedFlow;
-        if (isZeroRep(expr.repetition)) {
-            savedBlocked = blocked;
-            savedFlow = flow;
-            savedSampled = sampled;
-        }
+        saveForRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
 
         expr.expr.visit(*this);
         handleMatchItems(expr.matchItems);
 
-        if (isZeroRep(expr.repetition)) {
-            blocked = std::move(savedBlocked);
-            flow = std::move(savedFlow);
-            sampled = std::move(savedSampled);
-        }
+        restoreAfterRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
     }
 
     void visit(const FirstMatchAssertionExpr& expr) {
@@ -202,6 +186,30 @@ private:
 
     static bool isZeroRep(const std::optional<SequenceRepetition>& rep) {
         return rep && rep->range.min == 0 && rep->range.max == 0;
+    }
+
+    void saveForRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedBlocked,
+                    LocalSet& savedSampled, LocalSet& savedFlow) {
+        if (rep && rep->range.min == 0) {
+            savedBlocked = blocked;
+            savedFlow = flow;
+            savedSampled = sampled;
+        }
+    }
+
+    // R[*0] leaves everything as it was. R[*0:n] is equivalent to (R[*0] or R[*1:n]),
+    // whose flow is the intersection of both sides; block and sample of an 'or' are
+    // the union, which is just what the repeated sequence contributes [F.5.4].
+    void restoreAfterRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedBlocked,
+                         LocalSet& savedSampled, LocalSet& savedFlow) {
+        if (isZeroRep(rep)) {
+            blocked = std::move(savedBlocked);
+            flow = std::move(savedFlow);
+            sampled = std::move(savedSampled);
+        }
+        else if (rep && rep->range.min == 0) {
+            erase_if(flow, [&](const Symbol* sym) { return !savedFlow.contains(sym); });
+        }
     }
 };
 
@@ -520,11 +528,8 @@ struct AssertionVisitor {
 
     VisitResult visit(const SimpleAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
         LocalSet savedVars;
-        if (isZeroOrMoreRep(expr.repetition)) {
-            // Variable assignments don't flow out of this subexpression
-            // when its repetition has a zero bound.
+        if (isZeroOrMoreRep(expr.repetition))
             savedVars = assignedVars;
-        }
 
         std::optional<VisitResult> result;
         if (expr.expr.kind == ExpressionKind::AssertionInstance) {
@@ -566,8 +571,7 @@ struct AssertionVisitor {
             result = inheritedClock(expr, outerClock, flags | VF::RequireSequence);
         }
 
-        if (isZeroOrMoreRep(expr.repetition))
-            assignedVars = std::move(savedVars);
+        restoreAfterZeroMinRep(expr.repetition, savedVars);
 
         if (expr.repetition)
             checkMulticlockedUnaryOp(expr, *result);
@@ -619,17 +623,13 @@ struct AssertionVisitor {
 
     VisitResult visit(const SequenceWithMatchExpr& expr, Clock outerClock, bitmask<VF> flags) {
         LocalSet savedVars;
-        if (isZeroOrMoreRep(expr.repetition)) {
-            // Variable assignments don't flow out of this subexpression
-            // when its repetition has a zero bound.
+        if (isZeroOrMoreRep(expr.repetition))
             savedVars = assignedVars;
-        }
 
         auto result = expr.expr.visit(*this, outerClock, flags | VF::RequireSequence);
         handleMatchItems(expr.matchItems);
 
-        if (isZeroOrMoreRep(expr.repetition))
-            assignedVars = std::move(savedVars);
+        restoreAfterZeroMinRep(expr.repetition, savedVars);
 
         if (expr.repetition)
             checkMulticlockedUnaryOp(expr, result);
@@ -829,6 +829,20 @@ private:
 
     static bool isZeroOrMoreRep(const std::optional<SequenceRepetition>& rep) {
         return rep && rep->range.min == 0;
+    }
+
+    // A repetition with a zero minimum may match empty, in which case nothing inside
+    // it happens. R[*0] flows out exactly what flowed in, and R[*0:n] is equivalent to
+    // (R[*0] or R[*1:n]), so what flows out is the intersection of what flowed in and
+    // what flows out of the repeated sequence [F.5.4].
+    void restoreAfterZeroMinRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedVars) {
+        if (!isZeroOrMoreRep(rep))
+            return;
+
+        if (rep->range.max == 0u)
+            assignedVars = std::move(savedVars);
+        else
+            erase_if(assignedVars, [&](const Symbol* sym) { return !savedVars.contains(sym); });
     }
 
     void registerClock(const AssertionExpr& expr, Clock clock) {
