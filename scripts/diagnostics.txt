@@ -897,6 +897,7 @@ error DeferredAssertOutArg "cannot invoke a subroutine with 'output' or 'inout' 
 error DeferredAssertAutoRefArg "cannot pass automatic variable '{}' to 'ref' argument '{}' in a deferred assertion action"
 error InvalidMatchItem "sequence match item must be a local variable assignment, increment/decrement operator, or subroutine call"
 error LocalVarMatchItem "sequence match items can only modify local variables"
+error MatchItemNonConstSelect "selects in a local variable assigned by a sequence match item must be constant expressions"
 error InvalidSignalEventInSeq "invalid use of event expression in sequence"
 error InvalidSyntaxInEventExpr "expression is not valid in an event expression"
 error InvalidCommaInPropExpr "invalid comma-separated list in property expression"

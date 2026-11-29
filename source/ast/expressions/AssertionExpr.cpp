@@ -934,10 +934,42 @@ void SequenceConcatExpr::serializeTo(ASTSerializer& serializer) const {
 static std::span<const Expression* const> bindMatchItems(const SequenceMatchListSyntax& syntax,
                                                          const ASTContext& context,
                                                          const AssertionExpr& sequence) {
+    // In a variable_lvalue assigned within a sequence_match_item, any select
+    // shall also be a constant_select [A.10 note 51].
+    auto checkConstSelects = [&](const Expression& lvalue) {
+        auto checkIndex = [&](const Expression& index) {
+            if (!index.bad() && !context.tryEval(index))
+                context.addDiag(diag::MatchItemNonConstSelect, index.sourceRange);
+        };
+
+        auto expr = &lvalue;
+        while (true) {
+            if (expr->kind == ExpressionKind::ElementSelect) {
+                auto& es = expr->as<ElementSelectExpression>();
+                checkIndex(es.selector());
+                expr = &es.value();
+            }
+            else if (expr->kind == ExpressionKind::RangeSelect) {
+                auto& rs = expr->as<RangeSelectExpression>();
+                checkIndex(rs.left());
+                checkIndex(rs.right());
+                expr = &rs.value();
+            }
+            else if (expr->kind == ExpressionKind::MemberAccess) {
+                expr = &expr->as<MemberAccessExpression>().value();
+            }
+            else {
+                break;
+            }
+        }
+    };
+
     auto checkLocalVar = [&](const Expression& expr) {
         auto sym = expr.getSymbolReference();
         if (!sym || sym->kind != SymbolKind::LocalAssertionVar)
             context.addDiag(diag::LocalVarMatchItem, expr.sourceRange);
+        else
+            checkConstSelects(expr);
     };
 
     // Match items are subject to the same restrictions as other assertion expressions,
