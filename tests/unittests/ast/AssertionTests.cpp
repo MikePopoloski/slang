@@ -1482,6 +1482,11 @@ module m;
     endproperty
 
     a1: assert property (p_triggers());
+
+    // Not allowed as let formal defaults [16.14.7].
+    let l1(x = $inferred_disable) = x;
+    let l2(y = $inferred_clock) = y;
+    always @e if (l1()) $display("disabled");
 endmodule
 )");
 
@@ -1489,10 +1494,12 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 3);
+    REQUIRE(diags.size() == 5);
     CHECK(diags[0].code == diag::InferredValDefArg);
     CHECK(diags[1].code == diag::AssertionArgTypeMismatch);
     CHECK(diags[2].code == diag::InferredValDefArg);
+    CHECK(diags[3].code == diag::InferredValDefArg);
+    CHECK(diags[4].code == diag::InferredValDefArg);
 }
 
 TEST_CASE("Duplicate assertion local variable error") {
