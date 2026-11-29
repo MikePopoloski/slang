@@ -289,6 +289,18 @@ bool ValueExpressionBase::requireLValueImpl(const ASTContext& context, SourceLoc
     return true;
 }
 
+static bool isDeclaredInActionBlock(const Symbol& symbol) {
+    auto syntax = symbol.getSyntax();
+    if (!syntax)
+        return true;
+
+    for (auto node = syntax; node; node = node->parent) {
+        if (node->kind == SyntaxKind::ActionBlock)
+            return true;
+    }
+    return false;
+}
+
 bool ValueExpressionBase::checkLValue(const ASTContext& context, const ValueSymbol& symbol,
                                       bitmask<AssignFlags> flags, SourceLocation assignLoc,
                                       SourceRange varRange, bool viaOtherObject) {
@@ -358,6 +370,15 @@ bool ValueExpressionBase::checkLValue(const ASTContext& context, const ValueSymb
         if (flags.has(AssignFlags::NonBlocking) && var.lifetime == VariableLifetime::Automatic &&
             var.kind != SymbolKind::ClassProperty && !var.flags.has(VariableFlags::RefStatic)) {
             return reportErr(diag::NonblockingAssignmentToAuto);
+        }
+
+        // Automatic values used in the action block of a procedural concurrent
+        // assertion behave as inputs that shall not be modified [16.14.6.1].
+        // Variables declared within the action block itself are fine.
+        if (context.flags.has(ASTFlags::AssertActionBlockInputs) &&
+            var.lifetime == VariableLifetime::Automatic && var.kind != SymbolKind::ClassProperty &&
+            !isDeclaredInActionBlock(var)) {
+            return reportErr(diag::AutoVarModifiedInActionBlock);
         }
 
         if (var.kind == SymbolKind::ClockVar) {

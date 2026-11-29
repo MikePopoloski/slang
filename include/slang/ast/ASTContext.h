@@ -220,8 +220,13 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
     /// that wouldn't otherwise be allowed in an assertion expression. This flag is
     /// cleared for nested subexpressions.
     MatchItem = 1ull << 49,
+
+    /// AST binding is in the action block of an assert, assume, or cover property
+    /// statement (but not expect), where automatic values from the enclosing procedure
+    /// behave as inputs that shall not be modified [16.14.6.1].
+    AssertActionBlockInputs = 1ull << 50,
 };
-SLANG_BITMASK(ASTFlags, MatchItem)
+SLANG_BITMASK(ASTFlags, AssertActionBlockInputs)
 
 /// Various flags that can be applied to a constant expression evaluation.
 enum class SLANG_EXPORT EvalFlags : uint8_t {

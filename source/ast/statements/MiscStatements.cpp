@@ -393,6 +393,9 @@ Statement& ConcurrentAssertionStatement::fromSyntax(
     }
 
     ctx.flags |= ASTFlags::ConcurrentAssertActionBlock;
+    if (assertKind != AssertionKind::Expect)
+        ctx.flags |= ASTFlags::AssertActionBlockInputs;
+
     const Statement* ifTrue = nullptr;
     const Statement* ifFalse = nullptr;
     if (syntax.action->statement)

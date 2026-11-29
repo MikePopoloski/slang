@@ -151,7 +151,8 @@ void registerAST(nb::module_& m) {
         .value("CheckerConnection", ASTFlags::CheckerConnection)
         .value("TypeParameterValue", ASTFlags::TypeParameterValue)
         .value("NonProceduralInitializer", ASTFlags::NonProceduralInitializer)
-        .value("MatchItem", ASTFlags::MatchItem);
+        .value("MatchItem", ASTFlags::MatchItem)
+        .value("AssertActionBlockInputs", ASTFlags::AssertActionBlockInputs);
 
     nb::class_<EvaluatedDimension>(m, "EvaluatedDimension")
         .def_ro("kind", &EvaluatedDimension::kind)
