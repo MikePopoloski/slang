@@ -2589,3 +2589,32 @@ endmodule
     CHECK(diags[1].code == diag::PropertyLhsInvalid);
     CHECK(diags[2].code == diag::PropExprInSequence);
 }
+
+TEST_CASE("cover sequence requires a sequence expression") {
+    // Apart from an optional leading clocking event and disable iff, the operand
+    // of a cover sequence statement is a sequence_expr [16.14.3].
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, rst, a, b;
+    property p; a |-> b; endproperty
+    sequence s; a ##1 b; endsequence
+
+    c1: cover sequence (@(posedge clk) a |-> b);
+    c2: cover sequence (@(posedge clk) not a);
+    c3: cover sequence (@(posedge clk) disable iff (rst) a until b);
+    c4: cover sequence (@(posedge clk) p);
+
+    c5: cover sequence (@(posedge clk) disable iff (rst) s ##1 a);
+    c6: cover sequence (@(posedge clk) (a ##1 b) and s);
+    c7: cover sequence (@(negedge clk) a ##1 @(posedge clk) b);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::CoverSequenceProperty);
+}

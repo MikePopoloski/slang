@@ -377,6 +377,21 @@ Statement& ConcurrentAssertionStatement::fromSyntax(
     auto& prop = AssertionExpr::bind(*syntax.propertySpec, ctx);
     bool bad = prop.bad();
 
+    if (assertKind == AssertionKind::CoverSequence && !bad) {
+        // Apart from an optional leading clocking event and disable iff,
+        // the operand of cover sequence must be a sequence_expr [16.14.3].
+        auto seq = &prop;
+        while (true) {
+            if (seq->kind == AssertionExprKind::Clocking)
+                seq = &seq->as<ClockingAssertionExpr>().expr;
+            else if (seq->kind == AssertionExprKind::DisableIff)
+                seq = &seq->as<DisableIffAssertionExpr>().expr;
+            else
+                break;
+        }
+        seq->requireSequence(ctx, diag::CoverSequenceProperty);
+    }
+
     ctx.flags |= ASTFlags::ConcurrentAssertActionBlock;
     const Statement* ifTrue = nullptr;
     const Statement* ifFalse = nullptr;
