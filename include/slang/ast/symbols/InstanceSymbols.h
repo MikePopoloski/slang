@@ -57,10 +57,16 @@ enum class SLANG_EXPORT InstanceFlags : uint8_t {
     /// The instance is the target of a bind instantiation.
     TargetedByBind = 1 << 3,
 
+    /// The instance stands for the interface a virtual interface type names.
+    /// It has no place in the design hierarchy, so a name in it, or in an
+    /// instance it holds, that reaches outside its body is not resolved.
+    /// The instances it holds do not inherit this flag.
+    Virtual = 1 << 4,
+
     /// Flags that prevent caching of this instance in the elaboration cache.
     PreventsCaching = Uninstantiated | FromBind | ParentFromBind
 };
-SLANG_BITMASK(InstanceFlags, TargetedByBind)
+SLANG_BITMASK(InstanceFlags, Virtual)
 
 /// Common functionality for module, interface, program, and primitive instances.
 class SLANG_EXPORT InstanceSymbolBase : public Symbol {
