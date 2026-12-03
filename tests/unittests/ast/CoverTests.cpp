@@ -389,6 +389,31 @@ endmodule
     CHECK(diags[7].code == diag::CoverOptionImmutable);
 }
 
+TEST_CASE("Coverage option structures hold their fields") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit x, y;
+    covergroup cg;
+        a: coverpoint x;
+        b: coverpoint y;
+        c: cross a, b;
+    endgroup
+
+    localparam int g = $bits(type(cg::type_option));
+    localparam int p = $bits(type(cg::a::type_option));
+    localparam int c = $bits(type(cg::c::type_option));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::QueryOnDynamicType);
+}
+
 TEST_CASE("Coverage options inside class") {
     auto tree = SyntaxTree::fromText(R"(
 class txn;

@@ -107,6 +107,11 @@ void StructBuilder::addField(std::string_view name, const Type& fieldType,
     field->setType(fieldType);
     type.addMember(*field);
 
+    SmallVector<const FieldSymbol*> fields;
+    fields.append_range(type.fields);
+    fields.push_back(field);
+    type.fields = fields.copy(compilation);
+
     currFieldIndex++;
     currBitOffset += fieldType.getSelectableWidth();
     type.selectableWidth = currBitOffset;
