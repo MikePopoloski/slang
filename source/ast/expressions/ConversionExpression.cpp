@@ -126,7 +126,9 @@ Expression& Expression::convertAssignment(const ASTContext& context, const Type&
     if (type.isEquivalent(*rt)) {
         finalizeType(*rt);
 
-        if (type.isVoid())
+        // An untyped target (e.g. the message argument of a typeless mailbox)
+        // is equivalent to every type, so also check the source type here.
+        if (type.isVoid() || rt->isVoid())
             context.addDiag(diag::VoidAssignment, expr.sourceRange);
 
         // If the types are not actually matching we might still want

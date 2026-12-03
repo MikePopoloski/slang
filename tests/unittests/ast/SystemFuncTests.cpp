@@ -1231,11 +1231,15 @@ module m;
         sm.peek("sdf");
     end
 
+    function void vf(); endfunction
+
     mailbox mb2;
     initial begin
         mb2.put(3);
         mb2.put(3.14);
         mb2.put(s);
+        mb2.put(vf());
+        i = mb2.try_put(vf());
     end
 endmodule
 )");
@@ -1244,8 +1248,10 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
+    REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::InvalidRefArg);
+    CHECK(diags[1].code == diag::VoidAssignment);
+    CHECK(diags[2].code == diag::VoidAssignment);
 }
 
 TEST_CASE("Stochastic tasks") {
