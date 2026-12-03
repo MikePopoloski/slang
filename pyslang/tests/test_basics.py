@@ -301,7 +301,7 @@ endmodule
 
 def test_drive_and_charge_strengths():
     tree = SyntaxTree.fromText("""
-module m(input logic a, b, output logic y, z);
+module m(input logic a, b, output wire y, z);
     and (strong1, strong0) g1 (y, a, b);
     and #(1:2:3) g2 (z, a, b);
     wire (weak0, pull1) #2 w = a;
