@@ -716,7 +716,17 @@ void CoverageBinSymbol::resolve() const {
 
         iterCtx.addTemporaryEnums(*withSyntax.expr);
         withExpr = &Expression::bind(*withSyntax.expr, iterCtx);
-        iterCtx.requireBooleanConvertible(*withExpr);
+
+        // The result must be assignment compatible with an integral type
+        // (Syntax 19-2, footnote 31), which rules out strings and other
+        // types that are otherwise boolean convertible.
+        if (!withExpr->bad() && !withExpr->type->isNumeric() &&
+            withExpr->type->isBooleanConvertible()) {
+            iterCtx.addDiag(diag::CoverageWithExprType, withExpr->sourceRange) << *withExpr->type;
+        }
+        else {
+            iterCtx.requireBooleanConvertible(*withExpr);
+        }
 
         if (type.isFloating())
             context.addDiag(diag::RealCoverpointWithExpr, withSyntax.sourceRange());
