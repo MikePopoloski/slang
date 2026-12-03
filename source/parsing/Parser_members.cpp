@@ -1264,7 +1264,6 @@ void Parser::checkClassQualifiers(std::span<const Token> qualifiers, bool isCons
                 diag << t.rawText();
                 errorFirst = true;
             }
-            continue;
         }
 
         // Pure keyword must be followed by virtual unless this is a constraint.

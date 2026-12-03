@@ -193,7 +193,6 @@ error DeclModifierOrdering "modifier '{}' must come before '{}' in a declaration
 error DeclModifierConflict "modifier '{}' cannot be used together with '{}' in a declaration"
 error DuplicateQualifier "duplicate '{}' qualifier in declaration"
 error QualifierConflict "qualifier '{}' cannot be used together with '{}' in a declaration"
-error QualifierNotFirst "'{}' must come first in a list of qualifiers"
 error PureRequiresVirtual "'pure' keyword must be followed by 'virtual'"
 error InvalidMethodQualifier "invalid method qualifier '{}'"
 error InvalidPropertyQualifier "invalid property qualifier '{}'"
@@ -315,6 +314,7 @@ warning dpi-pure-task DPIPureTask "DPI tasks cannot be marked 'pure'"
 warning nonstandard-generate NonStandardGenBlock "standalone generate block without loop or condition is not allowed in SystemVerilog"
 warning empty-pattern EmptyAssignmentPattern "empty assignment patterns are disallowed by SystemVerilog"
 warning nonstandard-bare-assoc-pattern BareAssociativePattern "associative array literal is missing the required apostrophe prefix"
+warning qualifier-not-first QualifierNotFirst "'{}' must come first in a list of qualifiers"
 warning type-ref-var TypeRefDeclVar "a type reference cannot be used in a variable declaration without a preceding 'var' keyword"
 warning nonstandard-foreach NonstandardForeach "non-standard foreach loop variable list"
 warning nonstandard-hierarchical-cross NonstandardHierarchicalCross "non-standard hierarchical reference in cover cross item"
@@ -1392,7 +1392,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
-                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count }
+                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
+                  qualifier-not-first }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1452,7 +1453,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
-                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var }
+                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

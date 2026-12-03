@@ -3297,6 +3297,16 @@ module m;
 endmodule
 ```
 
+-Wqualifier-not-first
+A `pure` or `extern` qualifier on a class member is not the first qualifier in the list.
+The grammar requires these qualifiers to come first. This is an error by default, but
+other tools don't enforce it, so it can be downgraded to a warning.
+```
+virtual class C;
+    protected pure virtual function void run();
+endclass
+```
+
 -Winvalid-clocking-delay
 A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
 time literal or a constant expression that evaluates to a non-negative integer value,

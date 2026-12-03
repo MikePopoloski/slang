@@ -178,6 +178,31 @@ endfunction
     CHECK(diags[21].code == diag::QualifiersOnOutOfBlock);
 }
 
+TEST_CASE("Out of order pure / extern qualifiers can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+virtual class C;
+    protected pure virtual function void run();
+    protected extern function void foo();
+endclass
+
+function void C::foo();
+endfunction
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::QualifierNotFirst);
+    CHECK(diags[1].code == diag::QualifierNotFirst);
+
+    auto& C = compilation.getRoot().compilationUnits[0]->lookupName<ClassType>("C");
+    auto& run = C.find<SubroutineSymbol>("run");
+    CHECK(run.flags.has(MethodFlags::Pure));
+    CHECK(run.visibility == Visibility::Protected);
+}
+
 TEST_CASE("Invalid rand qualifiers on methods don't crash") {
     auto tree = SyntaxTree::fromText(R"(
 class C;
