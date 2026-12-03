@@ -746,6 +746,28 @@ void CoverageBinSymbol::resolve() const {
                                         rangeElem->repeat->sourceRange());
                     }
                 }
+
+                // A transition consisting of a single value range, with no
+                // repetition or a repetition count of exactly 1, has length 0,
+                // which is illegal [19.5.2].
+                if (setBuffer.size() == 1) {
+                    auto& range = setBuffer[0];
+                    bool isZeroLength = range.repeatKind == TransRangeList::None;
+                    if (range.repeatKind == TransRangeList::Consecutive && range.repeatFrom) {
+                        auto isOne = [&](const Expression* e) {
+                            auto cv = context.tryEval(*e);
+                            if (!cv.isInteger())
+                                return false;
+                            return cv.integer().as<int32_t>() == 1;
+                        };
+                        isZeroLength = isOne(range.repeatFrom) &&
+                                       (!range.repeatTo || isOne(range.repeatTo));
+                    }
+
+                    if (isZeroLength)
+                        context.addDiag(diag::CoverageBinTransZeroLength, setElem->sourceRange());
+                }
+
                 listBuffer.push_back(setBuffer.copy(comp));
             }
             transList = listBuffer.copy(comp);
