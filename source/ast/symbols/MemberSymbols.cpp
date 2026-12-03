@@ -475,7 +475,6 @@ const Expression& ContinuousAssignSymbol::getAssignment() const {
     ASTContext context(*scope, LookupLocation::after(*this), ASTFlags::NonProcedural);
     assign = &Expression::bind(syntax->as<ExpressionSyntax>(), context,
                                ASTFlags::AssignmentAllowed);
-
     return *assign;
 }
 
@@ -533,12 +532,36 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
 std::pair<std::optional<DriveStrength>, std::optional<DriveStrength>> ContinuousAssignSymbol::
     getDriveStrength() const {
     auto syntax = getSyntax();
-    if (syntax && syntax->parent) {
-        auto& cas = syntax->parent->as<ContinuousAssignSyntax>();
-        if (cas.strength)
-            return SemanticFacts::getDriveStrength(*cas.strength);
+    if (!syntax || !syntax->parent)
+        return {};
+
+    auto& cas = syntax->parent->as<ContinuousAssignSyntax>();
+    if (!cas.strength)
+        return {};
+
+    // Drive strengths are only allowed on assignments to nets (Syntax 10-1).
+    if (!strengthChecked) {
+        strengthChecked = true;
+
+        auto& expr = getAssignment();
+        if (expr.kind == ExpressionKind::Assignment) {
+            auto& left = expr.as<AssignmentExpression>().left();
+
+            bool anyVars = false;
+            left.visitSymbolReferences([&](const Expression&, const Symbol& sym) {
+                if (VariableSymbol::isKind(sym.kind))
+                    anyVars = true;
+            });
+
+            if (anyVars) {
+                auto scope = getParentScope();
+                SLANG_ASSERT(scope);
+                scope->addDiag(diag::StrengthOnVar, left.sourceRange);
+            }
+        }
     }
-    return {};
+
+    return SemanticFacts::getDriveStrength(*cas.strength);
 }
 
 void ContinuousAssignSymbol::serializeTo(ASTSerializer& serializer) const {

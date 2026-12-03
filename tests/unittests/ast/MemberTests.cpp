@@ -220,7 +220,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
+    REQUIRE(diags.size() == 10);
     CHECK(diags[0].code == diag::DelayNotNumeric);
     CHECK(diags[1].code == diag::ConstEvalNonConstVariable);
     CHECK(diags[2].code == diag::ConstEvalNonConstVariable);
@@ -229,7 +229,32 @@ endmodule
     CHECK(diags[5].code == diag::DynamicNotProcedural);
     CHECK(diags[6].code == diag::DynamicNotProcedural);
     CHECK(diags[7].code == diag::Delay3OnVar);
-    CHECK(diags[8].code == diag::NonProceduralFuncArg);
+    CHECK(diags[8].code == diag::StrengthOnVar);
+    CHECK(diags[9].code == diag::NonProceduralFuncArg);
+}
+
+TEST_CASE("Drive strengths on continuous assignments to variables") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic e;
+    logic v1, v2, v3;
+    wire w;
+    struct packed { logic a; logic b; } sv;
+    assign (strong1, pull0) v1 = e;
+    assign (strong1, pull0) #1 v2 = e;
+    assign (weak0, weak1) {w, sv.a} = 2'b11;
+    assign (strong1, pull0) w = e;
+    assign v3 = e;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::StrengthOnVar);
 }
 
 TEST_CASE("Multi-value delays on assignments to user-defined nettype nets") {
