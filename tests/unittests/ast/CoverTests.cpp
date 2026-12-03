@@ -919,6 +919,29 @@ endgroup
     CHECK(diags[5].code == diag::RealCoverpointImplicit);
 }
 
+TEST_CASE("v1800-2023: real coverpoint with only ignore or illegal bins") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+real r;
+covergroup g;
+    a: coverpoint r { ignore_bins ig = {1.0}; }
+    b: coverpoint r { illegal_bins il = {1.0}; }
+    c: coverpoint r { ignore_bins ig = {1.0}; illegal_bins il = {2.0}; }
+    d: coverpoint r { bins x = {[0.0:1.0]}; ignore_bins ig = {2.0}; }
+    e: coverpoint r { bins x = {[0.0:1.0]}; bins s = default sequence; }
+endgroup
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::RealCoverpointBins);
+}
+
 TEST_CASE("Covergroup formals are const") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

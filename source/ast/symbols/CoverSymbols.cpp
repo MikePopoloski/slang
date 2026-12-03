@@ -1143,8 +1143,18 @@ void CoverpointSymbol::checkBins() const {
         if (isImplicit && !name.empty()) {
             scope->addDiag(diag::RealCoverpointImplicit, location) << name;
         }
-        else if (membersOfType<CoverageBinSymbol>().empty()) {
-            if (scope->getCompilation().languageVersion() >= LanguageVersion::v1800_2023)
+        else if (scope->getCompilation().languageVersion() >= LanguageVersion::v1800_2023) {
+            // At least one explicit bins construct is required [19.5]; ignore_bins
+            // and illegal_bins don't count since they don't define any bins.
+            bool anyBins = false;
+            for (auto& bin : membersOfType<CoverageBinSymbol>()) {
+                if (bin.binsKind == CoverageBinSymbol::Bins) {
+                    anyBins = true;
+                    break;
+                }
+            }
+
+            if (!anyBins)
                 scope->addDiag(diag::RealCoverpointBins, location);
         }
     }
