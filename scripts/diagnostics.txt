@@ -189,7 +189,6 @@ error DeclModifierOrdering "modifier '{}' must come before '{}' in a declaration
 error DeclModifierConflict "modifier '{}' cannot be used together with '{}' in a declaration"
 error DuplicateQualifier "duplicate '{}' qualifier in declaration"
 error QualifierConflict "qualifier '{}' cannot be used together with '{}' in a declaration"
-error QualifierNotFirst "'{}' must come first in a list of qualifiers"
 error PureRequiresVirtual "'pure' keyword must be followed by 'virtual'"
 error InvalidMethodQualifier "invalid method qualifier '{}'"
 error InvalidPropertyQualifier "invalid property qualifier '{}'"
@@ -309,6 +308,7 @@ warning dpi-pure-task DPIPureTask "DPI tasks cannot be marked 'pure'"
 warning nonstandard-generate NonStandardGenBlock "standalone generate block without loop or condition is not allowed in SystemVerilog"
 warning empty-pattern EmptyAssignmentPattern "empty assignment patterns are disallowed by SystemVerilog"
 warning nonstandard-bare-assoc-pattern BareAssociativePattern "associative array literal is missing the required apostrophe prefix"
+warning qualifier-not-first QualifierNotFirst "'{}' must come first in a list of qualifiers"
 warning nonstandard-foreach NonstandardForeach "non-standard foreach loop variable list"
 warning nonstandard-hierarchical-cross NonstandardHierarchicalCross "non-standard hierarchical reference in cover cross item"
 warning foreach-call-expr ForeachCallExpr "foreach array expression is not a name"
@@ -1317,7 +1317,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   string-int-concat range-select-reversed nonstandard-constraint-block format-empty-arg
                   format-too-many-args clockvar-target-assign cross-ident-in-binsof ref-arg-in-fork-join
                   cannot-index-scalar string-in-constraint virtual-arg-name-mismatch undefined-param-override
-                  redefinition redefinition-different-type command-line }
+                  redefinition redefinition-different-type command-line
+                  qualifier-not-first }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

@@ -2952,6 +2952,16 @@ module parent;
 endmodule
 ```
 
+-Wqualifier-not-first
+A `pure` or `extern` qualifier on a class member is not the first qualifier in the list.
+The grammar requires these qualifiers to come first. This is an error by default, but
+other tools don't enforce it, so it can be downgraded to a warning.
+```
+virtual class C;
+    protected pure virtual function void run();
+endclass
+```
+
 -Wunknown-warning-option
 <ignored>
 
