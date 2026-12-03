@@ -180,6 +180,9 @@ Statement& ForLoopStatement::fromSyntax(Compilation& compilation,
     if (anyBad || (stopExpr && stopExpr->bad()) || bodyStmt.bad())
         return badStmt(compilation, result);
 
+    if (stopExpr && !context.requireBooleanConvertible(*stopExpr))
+        return badStmt(compilation, result);
+
     return *result;
 }
 

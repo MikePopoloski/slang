@@ -2348,6 +2348,29 @@ endmodule
         CHECK(d.code == diag::PatternTaggedVoid);
 }
 
+TEST_CASE("For loop conditions must be boolean convertible") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function void vf(); endfunction
+    int ua[2];
+    initial begin
+        for (int i = 0; vf(); i++) begin end
+        for (int i = 0; ua; i++) begin end
+        for (int i = 0; ua[0] != 0; i++) begin end
+        for (int i = 0; ; i++) break;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NotBooleanConvertible);
+    CHECK(diags[1].code == diag::NotBooleanConvertible);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
