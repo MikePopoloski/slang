@@ -1175,21 +1175,22 @@ const Type* GenericClassDefSymbol::getSpecializationImpl(
     }
 
     classType->genericParameters = paramSymbols.copy(comp);
-    if (!forceInvalidParams) {
-        detail::ClassSpecializationKey key(paramValues.copy(comp), typeParams.copy(comp));
-        if (classType->isUninstantiated) {
-            // If we're in an uninstantiated scope we save this specialization
-            // in a separate map so that we don't try to elaborate it further
-            // and potentially cause spurious errors to be issued.
-            auto [it, inserted] = uninstantiatedSpecMap.emplace(key, classType);
-            if (!inserted)
-                return it->second;
-        }
-        else {
-            auto [it, inserted] = specMap.emplace(key, classType);
-            if (!inserted)
-                return it->second;
-        }
+    detail::ClassSpecializationKey key(paramValues.copy(comp), typeParams.copy(comp));
+    if (classType->isUninstantiated) {
+        // If we're in an uninstantiated scope we save this specialization
+        // in a separate map so that we don't try to elaborate it further
+        // and potentially cause spurious errors to be issued. The invalid
+        // specialization goes here too, so that references to the class
+        // from within its own body (e.g. container#(T)) resolve back to it
+        // instead of creating a distinct type.
+        auto [it, inserted] = uninstantiatedSpecMap.emplace(key, classType);
+        if (!inserted)
+            return it->second;
+    }
+    else {
+        auto [it, inserted] = specMap.emplace(key, classType);
+        if (!inserted)
+            return it->second;
     }
 
     // Not found, so this is a new entry. Fill in its members and store the

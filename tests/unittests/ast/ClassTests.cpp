@@ -6293,3 +6293,94 @@ endmodule
     CHECK(diags[0].code == diag::Redefinition);
     CHECK(diags[1].code == diag::Redefinition);
 }
+
+TEST_CASE("Uninstantiated generic class self-reference matches itself -- GH #2162") {
+    auto tree = SyntaxTree::fromText(R"(
+class container #(type T = int, int N = 4);
+  typedef struct { T value; logic [N-1:0] v; } record_t;
+  record_t records[$];
+
+  function void copy_from(container#(T, N) other);
+    records = other.records;
+  endfunction
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Uninstantiated generic class nominal types match other specializations") {
+    auto tree = SyntaxTree::fromText(R"(
+class D #(type U = int);
+  U u;
+endclass
+
+class C #(int N = 4, type T = int);
+  typedef struct { int a; } s_t;
+  typedef struct { T value; logic [N-1:0] v; } srec_t;
+  typedef union { T value; int v; } urec_t;
+  typedef struct { D#(T) d; } drec_t;
+  typedef struct { urec_t u; } nest_t;
+  typedef enum { A, B = N } e_t;
+  class Inner; endclass
+
+  s_t s;
+  srec_t srecs[$];
+  urec_t urecs[$];
+  drec_t drecs;
+  nest_t n;
+  e_t e;
+  Inner in;
+
+  function void f(C#() o, C#(N) o2);
+    s = o.s;
+    srecs = o.srecs;
+    srecs = o2.srecs;
+    urecs = o.urecs;
+    drecs = o.drecs;
+    n = o.n;
+    e = o.e;
+    in = o.in;
+  endfunction
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Nominal types from distinct instantiated specializations still mismatch") {
+    auto tree = SyntaxTree::fromText(R"(
+class C #(type T = int);
+  typedef struct { int a; } s_t;
+  typedef enum { A, B } e_t;
+  s_t s;
+  e_t e;
+  function void f(C#(real) o);
+    s = o.s;
+    e = o.e;
+  endfunction
+endclass
+
+module top;
+  C#(int) c;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NoImplicitConversion);
+    CHECK(diags[1].code == diag::NoImplicitConversion);
+}
