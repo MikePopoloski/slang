@@ -3333,6 +3333,19 @@ module m;
 endmodule
 ```
 
+-Wcoverage-bin-count
+A coverage bin array has a constant size that is zero or negative. The number of bins must
+be a positive value (see 19.5.1).
+```
+module m;
+    bit clk;
+    int x;
+    covergroup cg @(posedge clk);
+        coverpoint x { bins b[0] = {[0:3]}; }
+    endgroup
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

@@ -684,8 +684,21 @@ void CoverageBinSymbol::resolve() const {
 
     if (binsSyntax.size && binsSyntax.size->expr) {
         numberOfBinsExpr = &Expression::bind(*binsSyntax.size->expr, context);
-        if (context.requireIntegral(*numberOfBinsExpr))
+        if (context.requireIntegral(*numberOfBinsExpr)) {
             checkCoverageCount(*numberOfBinsExpr, context, "bin count"sv);
+
+            // The count must be positive [19.5.1]. It can depend on covergroup
+            // arguments, so only a constant value can be checked here.
+            auto cv = context.tryEval(*numberOfBinsExpr);
+            if (cv.isInteger() && !cv.integer().hasUnknown()) {
+                auto& count = cv.integer();
+                if (count == 0 || (count.isSigned() && count.isNegative())) {
+                    context.addDiag(diag::CoverageBinCountNotPositive,
+                                    numberOfBinsExpr->sourceRange)
+                        << count;
+                }
+            }
+        }
     }
 
     if (isWildcard && type.isFloating())

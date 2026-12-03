@@ -1477,3 +1477,30 @@ endmodule
     CHECK(diags[10].code == diag::CoverageBinValueChanged);
     CHECK(diags[11].code == diag::CoverageBinValueChanged);
 }
+
+TEST_CASE("Coverage bin count must be positive") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int Z = 0;
+    bit clk;
+    int x;
+    covergroup cg(input int n) @(posedge clk);
+        coverpoint x {
+            bins a[0] = {[0:3]};
+            bins b[-2] = {1};
+            bins c[Z] = {[0:3]};
+            bins d[2] = {[0:3]};
+            bins e[n] = {[0:3]};
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageBinCountNotPositive);
+}
