@@ -591,15 +591,19 @@ struct AssertionVisitor {
             if (!result.clocks.empty()) {
                 auto prevEndClock = endClock;
                 endClock = result.endClock == nullptr ? result.clocks.back() : result.endClock;
+                if (result.isMulticlockedSeq)
+                    isMulticlockedSeq = true;
+
                 if (!firstClock) {
                     firstClock = result.clocks[0];
                 }
-                else if (result.isMulticlockedSeq || lastWasMulticlocked ||
-                         !prevEndClock->isEquivalentTo(*result.clocks[0])) {
-                    // The clock changes between the previous element and this one (or one
-                    // of them is multiclocked). When concatenating differently clocked
-                    // sequences, the maximal single-clocked subsequences must not admit
-                    // an empty match, and only ##1 and ##0 may join them [16.13.1].
+                else if (!prevEndClock->isEquivalentTo(*result.clocks[0])) {
+                    // The clock changes between where the previous element ended and where
+                    // this one starts. When concatenating differently clocked sequences,
+                    // the maximal single-clocked subsequences must not admit an empty match,
+                    // and only ##1 and ##0 may join them [16.13.1]. A multiclocked operand
+                    // that ends (or starts) on the same clock as its neighbor doesn't change
+                    // the clock there, so any delay is fine, as all tools agree.
                     if (!lastWasMulticlocked)
                         requireOnlyNonEmptyMatch(*lastExpr);
                     if (!result.isMulticlockedSeq)

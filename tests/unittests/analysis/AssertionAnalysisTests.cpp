@@ -2696,6 +2696,8 @@ endmodule
 TEST_CASE("Clock changes back after a multiclocked or differently clocked element") {
     // A clock change between concatenated elements is detected relative to where the
     // previous element ended, not the clock the concatenation started with [16.13.1].
+    // A multiclocked element that ends or starts on its neighbor's clock doesn't
+    // change the clock there.
     auto& text = R"(
 module top;
     logic clk1, clk2, a, b, c, d;
@@ -2708,6 +2710,9 @@ module top;
     a4: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##1 c);
     a5: assert property (@(posedge clk1) a ##1 @(posedge clk2) b ##1 @(posedge clk1) c ##2 d);
     a6: assert property (@(posedge clk1) a ##1 @(posedge clk1) b ##2 c);
+    a7: assert property (@(posedge clk1) a ##1 (@(posedge clk2) b ##1 @(posedge clk1) c) ##2 d);
+    a8: assert property (@(posedge clk1) a ##2 (@(posedge clk1) b ##1 @(posedge clk2) c));
+    a9: assert property (@(posedge clk1) a ##1 (@(posedge clk2) b ##1 @(posedge clk1) c) ##[1:2] d);
 endmodule
 )";
 
