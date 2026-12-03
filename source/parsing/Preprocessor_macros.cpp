@@ -175,10 +175,12 @@ private:
 
     bool handleConcatOp(Token token, std::span<Token const> inputTokens, size_t index) {
         // Paste together previous token and next token; a macro paste on either end
-        // of the buffer or one that borders whitespace should be ignored.
+        // of the buffer, one that borders whitespace, or one that is immediately
+        // followed by another paste (i.e. pasting nothing) should be ignored.
         // This isn't specified in the standard so I'm just guessing.
         if (index == 0 || index == inputTokens.size() - 1 || !token.trivia().empty() ||
-            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty()) {
+            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty() ||
+            inputTokens[index + 1].kind == TokenKind::MacroPaste) {
 
             pp.addDiag(diag::IgnoredMacroPaste, token.location());
 
