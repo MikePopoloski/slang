@@ -1264,3 +1264,43 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UndeclaredIdentifier);
 }
+
+TEST_CASE("Embedded covergroup variable assigned outside parent constructor") {
+    auto tree = SyntaxTree::fromText(R"(
+class A;
+    bit x;
+    covergroup g @(x);
+        coverpoint x;
+    endgroup
+    function new;
+        g = new;
+    endfunction
+    function void f;
+        g = new;
+    endfunction
+endclass
+
+class B extends A;
+    function new;
+        g = new;
+    endfunction
+endclass
+
+class Other;
+    A a;
+    function new;
+        a = new;
+        a.g = new;
+    endfunction
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::AssignmentToConstVar);
+    CHECK(diags[1].code == diag::AssignmentToConstVar);
+    CHECK(diags[2].code == diag::AssignmentToConstVar);
+}
