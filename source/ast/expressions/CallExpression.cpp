@@ -115,6 +115,23 @@ Expression& CallExpression::fromLookup(Compilation& compilation, const Subroutin
         }
     }
 
+    // Covergroup methods other than get_coverage are instance methods, so they can't
+    // be called through the covergroup type (e.g. cg::start()) from outside of the
+    // covergroup itself [19.8].
+    if (!sub->flags.has(MethodFlags::Static) && !thisClass &&
+        (subroutineParent.kind == SymbolKind::CovergroupBody ||
+         subroutineParent.kind == SymbolKind::Coverpoint ||
+         subroutineParent.kind == SymbolKind::CoverCross)) {
+        // Coverpoints and crosses are always direct children of the covergroup body.
+        auto& body = subroutineParent.kind == SymbolKind::CovergroupBody
+                         ? subroutineParent
+                         : subroutineParent.getParentScope()->asSymbol();
+        if (!Lookup::isNestedWithin(*context.scope, body)) {
+            context.addDiag(diag::NonStaticClassMethod, range);
+            return badExpr(compilation, nullptr);
+        }
+    }
+
     // The built-in randomize method is found via normal lookup but it has special syntax rules,
     // so translate that into a call to a system subroutine that can handle those rules.
     if (sub->flags.has(MethodFlags::Randomize)) {
