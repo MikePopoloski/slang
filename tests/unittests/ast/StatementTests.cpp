@@ -2496,6 +2496,37 @@ endtask
     CHECK(diags[1].code == diag::RefArgForkJoin);
 }
 
+TEST_CASE("Automatic variables as sequence arguments in event controls") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, s;
+    int arr[4];
+    sequence sqa(x); @(posedge clk) x; endsequence
+    sequence sqb(x, y); @(posedge clk) x ##1 y; endsequence
+
+    initial begin automatic logic x; @(sqa(x)); end
+    task automatic t1(logic y); @(sqa(y) or posedge clk); endtask
+    initial for (int j = 0; j < 1; j++) @(sqb(s, j[0]));
+
+    task automatic t2(logic y);
+        static logic z;
+        @(sqa(z));
+        @(sqa(arr.or() with (item > 0)));
+    endtask
+    initial @(sqa(s));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::SeqEventAutoVarArg);
+    CHECK(diags[1].code == diag::SeqEventAutoVarArg);
+    CHECK(diags[2].code == diag::SeqEventAutoVarArg);
+}
+
 TEST_CASE("Pattern variable lookup from nested initializers") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

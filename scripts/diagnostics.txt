@@ -849,6 +849,7 @@ error ReturnNotInSubroutine "return statement is only valid inside task and func
 error ReturnInParallel "return statement is not allowed in fork-join block"
 error DelayNotNumeric "delay expression type {} is not numeric"
 error InvalidEventExpression "invalid type {} for event expression"
+error SeqEventAutoVarArg "automatic variable '{}' cannot be passed as an argument to a sequence in an event expression"
 error CoverStmtNoFail "cover statement cannot have a fail statement"
 error CoverSequenceProperty "property expressions are not allowed in a cover sequence statement"
 error RestrictStmtNoFail "restrict statement cannot have an action block"

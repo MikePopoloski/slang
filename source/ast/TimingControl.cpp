@@ -360,6 +360,30 @@ TimingControl& SignalEventControl::fromSyntax(Compilation& compilation,
     return fromExpr(compilation, EdgeKind::None, expr, nullptr, context, syntax.sourceRange());
 }
 
+namespace {
+
+// Arguments to sequences used in event expressions must be static [9.4.2.4].
+struct SeqEventArgVisitor : public ASTVisitor<SeqEventArgVisitor, VisitFlags::AllGood> {
+    const ASTContext& context;
+
+    explicit SeqEventArgVisitor(const ASTContext& context) : context(context) {}
+
+    void handle(const NamedValueExpression& expr) {
+        // Pattern variables and 'with' clause iterators only live for the
+        // duration of the expression, and local assertion variables belong
+        // to the sequence itself.
+        if (auto var = expr.symbol.as_if<VariableSymbol>();
+            var && var->lifetime == VariableLifetime::Automatic &&
+            var->kind != SymbolKind::PatternVar && var->kind != SymbolKind::LocalAssertionVar &&
+            (var->kind != SymbolKind::Iterator || var->as<IteratorSymbol>().isLoopVariable)) {
+            context.addDiag(diag::SeqEventAutoVarArg, expr.sourceRange) << var->name;
+        }
+        visitDefault(expr);
+    }
+};
+
+} // namespace
+
 static TimingControl& cloneClockingEvent(Compilation& comp, const TimingControl& timing) {
     if (timing.kind == TimingControlKind::SignalEvent) {
         auto& sec = timing.as<SignalEventControl>();
@@ -416,6 +440,17 @@ TimingControl& SignalEventControl::fromExpr(Compilation& compilation, EdgeKind e
     if (iffCondition) {
         if (!context.requireBooleanConvertible(*iffCondition))
             return badCtrl(compilation, result);
+    }
+
+    if (expr.kind == ExpressionKind::AssertionInstance) {
+        SeqEventArgVisitor visitor(context);
+        for (auto& [formal, arg] : expr.as<AssertionInstanceExpression>().arguments)
+            std::visit(
+                [&](auto actual) {
+                    if (actual)
+                        actual->visit(visitor);
+                },
+                arg);
     }
 
     // If our expression is a reference to another clocking event due to
