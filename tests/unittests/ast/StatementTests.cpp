@@ -2459,6 +2459,43 @@ endfunction
     CHECK(diags[0].code == diag::RefArgForkJoin);
 }
 
+TEST_CASE("Ref args in initializers of blocks nested in fork-join") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+task automatic t1(ref int r, ref static int rs);
+    fork
+        automatic int k = r;
+        begin
+            automatic int m = r;
+            automatic int n = rs;
+            #1 $display(k, m, n);
+        end
+    join_none
+    fork
+        begin
+            automatic int m = r;
+            $display(m);
+        end
+    join_any
+    fork
+        begin
+            automatic int m = r;
+            $display(m);
+        end
+    join
+endtask
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::RefArgForkJoin);
+    CHECK(diags[1].code == diag::RefArgForkJoin);
+}
+
 TEST_CASE("Pattern variable lookup from nested initializers") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
