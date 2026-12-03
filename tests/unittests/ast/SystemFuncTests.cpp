@@ -1241,6 +1241,24 @@ module m;
         mb2.put(vf());
         i = mb2.try_put(vf());
     end
+
+    typedef struct { int x; } st_t;
+    int arr[4];
+    int q[$];
+    st_t st;
+    bit [3:0][7:0] parr;
+    initial begin
+        mb2.put(arr);
+        mb2.put(q);
+        mb2.put(st);
+        i = mb2.try_get(arr);
+        mb2.put(parr);
+        i = mb2.try_get(parr);
+        mb2.put(arr[0]);
+    end
+
+    mailbox #(st_t) mb3;
+    initial mb3.put(st);
 endmodule
 )");
 
@@ -1248,10 +1266,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 3);
+    REQUIRE(diags.size() == 7);
     CHECK(diags[0].code == diag::InvalidRefArg);
     CHECK(diags[1].code == diag::VoidAssignment);
     CHECK(diags[2].code == diag::VoidAssignment);
+    CHECK(diags[3].code == diag::UntypedArgNotSingular);
+    CHECK(diags[4].code == diag::UntypedArgNotSingular);
+    CHECK(diags[5].code == diag::UntypedArgNotSingular);
+    CHECK(diags[6].code == diag::UntypedArgNotSingular);
 }
 
 TEST_CASE("Stochastic tasks") {

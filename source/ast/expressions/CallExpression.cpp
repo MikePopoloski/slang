@@ -309,6 +309,14 @@ bool CallExpression::bindArgs(const ArgumentListSyntax* argSyntax,
             bad = true;
         }
         else {
+            // An untyped argument (e.g. the message of a typeless mailbox)
+            // must still be a singular expression [15.4.3-15.4.8].
+            if (!expr->bad() && formal->getType().isUntypedType() && !expr->type->isSingular()) {
+                context.addDiag(diag::UntypedArgNotSingular, expr->sourceRange)
+                    << formal->name << *expr->type;
+                bad = true;
+            }
+
             bad |= expr->bad();
             boundArgs.push_back(expr);
         }
