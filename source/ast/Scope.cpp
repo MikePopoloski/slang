@@ -1521,12 +1521,9 @@ struct NestedInstantiationFinder : public SyntaxVisitor<NestedInstantiationFinde
 } // namespace
 
 void Scope::handleNestedDefinition(const ModuleDeclarationSyntax& syntax) const {
-    // We implicitly instantiate this definition if it has no parameters
-    // and no ports and hasn't been instantiated elsewhere.
+    // We implicitly instantiate this definition if it has no ports
+    // and hasn't been instantiated elsewhere [23.4] [24.3].
     auto& header = *syntax.header;
-    if (header.parameters && !header.parameters->declarations.empty())
-        return;
-
     if (header.ports) {
         if (header.ports->kind == SyntaxKind::AnsiPortList) {
             if (!header.ports->as<AnsiPortListSyntax>().ports.empty())
@@ -1544,6 +1541,13 @@ void Scope::handleNestedDefinition(const ModuleDeclarationSyntax& syntax) const 
     auto def = compilation.getDefinition(*this, syntax);
     if (!def || def->getInstanceCount() > 0)
         return;
+
+    // A definition with a parameter that has no default
+    // is never implicitly instantiated [6.20.1].
+    for (auto& param : def->parameters) {
+        if (!param.hasDefault())
+            return;
+    }
 
     // The definition may also be explicitly instantiated somewhere that hasn't been
     // elaborated yet, such as in a generate block or in a sibling nested module,

@@ -3579,6 +3579,36 @@ endmodule
     CHECK(!root.lookupName("top2.inner2"));
 }
 
+TEST_CASE("Nested definitions with a parameter port list are implicitly instantiated") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    program p #(parameter int D = 3);
+        int x;
+    endprogram
+    module m #(parameter int W = 4, parameter type T = byte) ();
+        T y;
+    endmodule
+    module n #(parameter int K);
+        int z;
+    endmodule
+    defparam p.D = 5;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName("top.p.x"));
+    CHECK(root.lookupName<ParameterSymbol>("top.p.D").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.m.W").getValue().integer() == 4);
+    CHECK(root.lookupName("top.m.y"));
+
+    // A parameter without a default leaves the definition uninstantiated.
+    CHECK(!root.lookupName("top.n"));
+}
+
 TEST_CASE("Duplicate packages and configs use the last definition") {
     auto tree = SyntaxTree::fromText(R"(
 package p; localparam V = 1; endpackage
