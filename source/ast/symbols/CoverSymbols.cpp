@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/CoverSymbols.h"
 
+#include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/TimingControl.h"
 #include "slang/ast/expressions/AssignmentExpressions.h"
@@ -604,6 +605,59 @@ static const Expression* bindIffExpr(const CoverageIffClauseSyntax* syntax,
     return &result;
 }
 
+// Checks that a bin count or transition repeat count only references values
+// allowed in a covergroup_expression [19.5]: constants, global and instance
+// constants, and non-ref covergroup arguments. Function and system calls
+// are not checked here.
+static void checkCoverageCount(const Expression& expr, const ASTContext& context,
+                               std::string_view what) {
+    struct Visitor : public ASTVisitor<Visitor, VisitFlags::Expressions> {
+        const ValueSymbol* bad = nullptr;
+
+        void check(const ValueExpressionBase& expr) {
+            if (bad)
+                return;
+
+            auto& sym = expr.symbol;
+            switch (sym.kind) {
+                case SymbolKind::Parameter:
+                case SymbolKind::EnumValue:
+                case SymbolKind::Specparam:
+                    return;
+                case SymbolKind::FormalArgument: {
+                    auto& arg = sym.as<FormalArgumentSymbol>();
+                    if (arg.flags.has(VariableFlags::Const) &&
+                        arg.direction == ArgumentDirection::In) {
+                        return;
+                    }
+                    break;
+                }
+                default:
+                    if (VariableSymbol::isKind(sym.kind) &&
+                        sym.as<VariableSymbol>().flags.has(VariableFlags::Const)) {
+                        return;
+                    }
+                    break;
+            }
+            bad = &sym;
+        }
+
+        void handle(const NamedValueExpression& expr) { check(expr); }
+        void handle(const HierarchicalValueExpression& expr) { check(expr); }
+    };
+
+    if (expr.bad())
+        return;
+
+    Visitor visitor;
+    expr.visit(visitor);
+    if (visitor.bad) {
+        auto& d = context.addDiag(diag::CoverageCountNotConst, expr.sourceRange);
+        d << what;
+        d.addNote(diag::NoteDeclarationHere, visitor.bad->location);
+    }
+}
+
 void CoverageBinSymbol::resolve() const {
     SLANG_ASSERT(!isResolved);
     isResolved = true;
@@ -630,7 +684,8 @@ void CoverageBinSymbol::resolve() const {
 
     if (binsSyntax.size && binsSyntax.size->expr) {
         numberOfBinsExpr = &Expression::bind(*binsSyntax.size->expr, context);
-        context.requireIntegral(*numberOfBinsExpr);
+        if (context.requireIntegral(*numberOfBinsExpr))
+            checkCoverageCount(*numberOfBinsExpr, context, "bin count"sv);
     }
 
     if (isWildcard && type.isFloating())
@@ -742,7 +797,8 @@ CoverageBinSymbol::TransRangeList::TransRangeList(const TransRangeSyntax& syntax
 
         auto bindCount = [&](const ExpressionSyntax& exprSyntax) {
             auto& expr = Expression::bind(exprSyntax, context);
-            context.requireIntegral(expr);
+            if (context.requireIntegral(expr))
+                checkCoverageCount(expr, context, "transition repeat count"sv);
             return &expr;
         };
 
