@@ -2064,6 +2064,15 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
             bad = true;
         }
 
+        // Elements beyond the bound of a bounded queue are discarded, with a
+        // warning [10.10]. Constant evaluation reports the same thing, but the
+        // concatenation isn't always evaluated.
+        if (!bad && !anyDynamic && type.isQueue()) {
+            auto maxBound = type.getCanonicalType().as<QueueType>().maxBound;
+            if (maxBound && totalElems > size_t(maxBound) + 1)
+                context.addDiag(diag::QueueBoundExceeded, syntax.sourceRange()) << type;
+        }
+
         auto result = comp.emplace<ConcatenationExpression>(type, buffer.copy(comp),
                                                             syntax.sourceRange());
         if (bad)

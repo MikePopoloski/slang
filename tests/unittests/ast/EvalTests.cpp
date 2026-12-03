@@ -4274,6 +4274,13 @@ module top;
     localparam bq_t OK2 = {1};
     int r[$:1];
     initial r.push_back(3);
+
+    // Concatenations that aren't constant evaluated are checked when bound.
+    int x[2] = '{5, 6};
+    int c1[$:1] = {1, 2, 3};
+    initial r = {x, 1};
+    initial r = {x};
+    initial r = {x, r};
 endmodule
 )");
 
@@ -4281,7 +4288,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 7);
+    REQUIRE(diags.size() == 9);
     for (auto& d : diags)
         CHECK(d.code == diag::QueueBoundExceeded);
 
