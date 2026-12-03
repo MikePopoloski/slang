@@ -499,7 +499,8 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
     ASTContext context(*scope, LookupLocation::before(*this), ASTFlags::NonProcedural);
     delay = &TimingControl::bind(*delaySyntax, context);
 
-    // A multi-delay is disallowed if the lhs references variables.
+    // A multi-delay is disallowed if the lhs references variables or
+    // nets of a user-defined nettype [10.3.3].
     auto& d = *delay.value();
     if (d.kind == TimingControlKind::Delay3) {
         auto& d3 = d.as<Delay3Control>();
@@ -509,13 +510,19 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
                 auto& left = expr.as<AssignmentExpression>().left();
 
                 bool anyVars = false;
+                bool anyUDNT = false;
                 left.visitSymbolReferences([&](const Expression&, const Symbol& sym) {
                     if (VariableSymbol::isKind(sym.kind))
                         anyVars = true;
+                    else if (sym.kind == SymbolKind::Net &&
+                             sym.as<NetSymbol>().netType.netKind == NetType::UserDefined)
+                        anyUDNT = true;
                 });
 
                 if (anyVars)
                     context.addDiag(diag::Delay3OnVar, left.sourceRange);
+                else if (anyUDNT)
+                    context.addDiag(diag::Delay3OnUDNT, left.sourceRange);
             }
         }
     }

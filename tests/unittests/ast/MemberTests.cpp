@@ -232,6 +232,36 @@ endmodule
     CHECK(diags[8].code == diag::NonProceduralFuncArg);
 }
 
+TEST_CASE("Multi-value delays on assignments to user-defined nettype nets") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef struct { real r; logic b; } S;
+function automatic S res(input S drivers[]);
+    return drivers[0];
+endfunction
+nettype S udn with res;
+
+module m;
+    S s, sa[2];
+    udn x1, x2, x3, x4, xa[2];
+    wire w;
+    assign #(1,2) x1 = s;
+    assign #(1,2,3) x2 = s;
+    assign #(1,2) xa = sa;
+    assign #1 x3 = s;
+    assign #(1:2:3) x4 = s;
+    assign #(1,2) w = 1'b1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::Delay3OnUDNT);
+}
+
 TEST_CASE("User defined nettypes") {
     auto tree1 = SyntaxTree::fromText(R"(
 module m;
