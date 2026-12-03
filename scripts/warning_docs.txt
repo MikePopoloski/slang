@@ -3316,6 +3316,23 @@ module m;
 endmodule
 ```
 
+-Wcoverage-bin-value
+A coverage bin value or range bound is converted to the type of its coverpoint and either
+can't be represented in that type (including a negative value for an unsigned coverpoint)
+or has x or z bits outside of a wildcard bin. The LRM requires a warning in these cases
+(see 19.5.7).
+```
+module m;
+    bit clk;
+    bit [2:0] p;
+    logic [2:0] q;
+    covergroup cg @(posedge clk);
+        coverpoint p { bins b = {-1, [6:10]}; }
+        coverpoint q { bins c = {3'b1x0}; }
+    endgroup
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

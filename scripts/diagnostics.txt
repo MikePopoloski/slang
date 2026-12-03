@@ -492,6 +492,9 @@ error CoverageBinTargetName "expected 'with' target name to match the name of th
 error CoverageCountNotConst "{} can only reference constants, instance constants, and non-ref covergroup arguments"
 error CoverageBinTransUnbounded "transitions with nonconsecutive or goto repetition have unbounded length and cannot be used {}"
 error CoverageBinTransZeroLength "transitions of length zero are not allowed in transition bins"
+warning coverage-bin-value CoverageBinValueChanged "bin value {} is not representable in coverpoint type {} and becomes {}"
+warning coverage-bin-value CoverageBinRangeChanged "bin range includes values that are not representable in coverpoint type {}"
+warning coverage-bin-value CoverageBinValueUnknown "bin value {} has x or z bits and is not in a wildcard bin"
 error ConstPortNotAllowed "'const' is not allowed on port declarations"
 error StaticPortNotAllowed "'static' is not allowed on port declarations"
 error IfacePortInExpr "invalid use of interface port '{}' in port expression"
@@ -1386,7 +1389,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
-                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var }
+                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

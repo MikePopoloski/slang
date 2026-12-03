@@ -1417,3 +1417,63 @@ endmodule
     for (auto& d : diags)
         CHECK(d.code == diag::CoverageBinTransZeroLength);
 }
+
+TEST_CASE("Coverage bin value resolution warnings") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    bit [2:0] p1;
+    bit signed [2:0] p2;
+    logic [2:0] p3;
+    typedef enum bit [1:0] { A, B, C } e_t;
+    e_t e;
+
+    covergroup g1(input int n) @(posedge clk);
+        coverpoint p1 {
+            bins b1 = { 1, [2:5], [6:10]};
+            bins b2 = {-1, [1:10], 15};
+            bins ok = {[0:$], n, [n:7]};
+        }
+        coverpoint p2 {
+            bins b3 = { 1, [2:5], [6:10]};
+            bins b4 = {-1, [1:10], 15};
+        }
+        coverpoint p3 {
+            bins x1 = {3'b1x0};
+            bins x2 = {[3'bz01 : 3'd5]};
+            wildcard bins w = {3'b1x0};
+            bins t = (1 => 9);
+        }
+        coverpoint e {
+            bins e1 = {A, C};
+            bins e2 = {5};
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    Diagnostics diags;
+    for (auto& d : compilation.getAllDiagnostics()) {
+        if (d.code == diag::CoverageBinRangeChanged || d.code == diag::CoverageBinValueChanged ||
+            d.code == diag::CoverageBinValueUnknown) {
+            diags.push_back(d);
+        }
+    }
+
+    REQUIRE(diags.size() == 12);
+    CHECK(diags[0].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[1].code == diag::CoverageBinValueChanged);
+    CHECK(diags[2].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[3].code == diag::CoverageBinValueChanged);
+    CHECK(diags[4].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[5].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[6].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[7].code == diag::CoverageBinValueChanged);
+    CHECK(diags[8].code == diag::CoverageBinValueUnknown);
+    CHECK(diags[9].code == diag::CoverageBinValueUnknown);
+    CHECK(diags[10].code == diag::CoverageBinValueChanged);
+    CHECK(diags[11].code == diag::CoverageBinValueChanged);
+}

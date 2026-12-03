@@ -811,6 +811,109 @@ void CoverageBinSymbol::resolve() const {
         default:
             SLANG_UNREACHABLE;
     }
+
+    checkValueResolution(type, context);
+}
+
+void CoverageBinSymbol::checkValueResolution(const Type& type, const ASTContext& context) const {
+    // Bin values are converted to the type of the coverpoint, and the LRM
+    // requires a warning when that changes the value (including a negative
+    // value for an unsigned coverpoint) or when a value has x or z bits
+    // outside of a wildcard bin [19.5.7].
+    auto& ct = type.getCanonicalType();
+    auto& targetType = ct.isEnum() ? ct.as<EnumType>().baseType.getCanonicalType() : ct;
+    if (!targetType.isIntegral())
+        return;
+
+    // Evaluates a single bin value. Returns false if no warning applies,
+    // either because the value is fine or because it isn't a constant integer
+    // (e.g. a covergroup argument or an unbounded '$').
+    auto evalValue = [&](const Expression& expr, const Expression*& operand, SVInt& value) {
+        operand = &expr;
+
+        // For enum coverpoints the value is wrapped in an explicit cast
+        // to the enum type; look at the value being cast.
+        if (ct.isEnum() && expr.kind == ExpressionKind::Conversion &&
+            expr.type->getCanonicalType().isEnum()) {
+            operand = &expr.as<ConversionExpression>().operand();
+        }
+
+        operand = &operand->unwrapImplicitConversions();
+        auto cv = context.tryEval(*operand);
+        if (!cv.isInteger())
+            return false;
+
+        value = cv.integer();
+        return true;
+    };
+
+    auto isUnknown = [&](const SVInt& value) { return value.hasUnknown() && !isWildcard; };
+
+    auto convert = [&](const SVInt& value) {
+        return ConstantValue(value).convertToInt(targetType.getBitWidth(), targetType.isSigned(),
+                                                 targetType.isFourState());
+    };
+
+    auto changes = [&](const SVInt& value) {
+        if (value.hasUnknown())
+            return false;
+
+        auto converted = convert(value);
+        auto& newValue = converted.integer();
+        auto isNegative = [](const SVInt& v) { return v.isSigned() && v.isNegative(); };
+        return bool(value != newValue) || isNegative(value) != isNegative(newValue);
+    };
+
+    auto checkItem = [&](const Expression* expr) {
+        if (!expr || expr->bad())
+            return;
+
+        if (expr->kind == ExpressionKind::ValueRange) {
+            // Each range gets at most one warning [19.5.7].
+            auto& vre = expr->as<ValueRangeExpression>();
+            if (vre.rangeKind != ValueRangeKind::Simple)
+                return;
+
+            const Expression* ops[2];
+            SVInt vals[2];
+            bool have[2] = {evalValue(vre.left(), ops[0], vals[0]),
+                            evalValue(vre.right(), ops[1], vals[1])};
+
+            for (int i = 0; i < 2; i++) {
+                if (have[i] && isUnknown(vals[i])) {
+                    context.addDiag(diag::CoverageBinValueUnknown, ops[i]->sourceRange) << vals[i];
+                    return;
+                }
+            }
+
+            if ((have[0] && changes(vals[0])) || (have[1] && changes(vals[1])))
+                context.addDiag(diag::CoverageBinRangeChanged, vre.sourceRange) << type;
+            return;
+        }
+
+        const Expression* operand;
+        SVInt value;
+        if (!evalValue(*expr, operand, value))
+            return;
+
+        if (isUnknown(value)) {
+            context.addDiag(diag::CoverageBinValueUnknown, operand->sourceRange) << value;
+        }
+        else if (changes(value)) {
+            context.addDiag(diag::CoverageBinValueChanged, operand->sourceRange)
+                << value << type << convert(value).integer();
+        }
+    };
+
+    for (auto value : values)
+        checkItem(value);
+
+    for (auto& set : transList) {
+        for (auto& range : set) {
+            for (auto item : range.items)
+                checkItem(item);
+        }
+    }
 }
 
 CoverageBinSymbol::TransRangeList::TransRangeList(const TransRangeSyntax& syntax, const Type& type,
