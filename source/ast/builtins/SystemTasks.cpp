@@ -672,8 +672,17 @@ public:
                     return badArg(context, *args[i]);
             }
             else {
+                // Sequence, property, and let declarations are scopes in the
+                // AST but are neither design scopes nor assertions [20.11].
                 auto isScope = [](const Symbol& symbol) {
-                    return symbol.isScope() || symbol.kind == SymbolKind::Instance;
+                    switch (symbol.kind) {
+                        case SymbolKind::Sequence:
+                        case SymbolKind::Property:
+                        case SymbolKind::LetDecl:
+                            return false;
+                        default:
+                            return symbol.isScope() || symbol.kind == SymbolKind::Instance;
+                    }
                 };
 
                 if (args[i]->kind != ExpressionKind::ArbitrarySymbol ||
