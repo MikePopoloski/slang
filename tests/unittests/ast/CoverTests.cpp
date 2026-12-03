@@ -454,8 +454,8 @@ endmodule
     CHECK(diags[3].code == diag::CoverageBinDefaultWildcard);
     CHECK(diags[4].code == diag::CoverageBinDefSeqSize);
     CHECK(diags[5].code == diag::CoverageBinDefaultIgnore);
-    CHECK(diags[6].code == diag::CoverageBinTransArrayUnbounded);
-    CHECK(diags[7].code == diag::CoverageBinTransArrayUnbounded);
+    CHECK(diags[6].code == diag::CoverageBinTransUnbounded);
+    CHECK(diags[7].code == diag::CoverageBinTransUnbounded);
     CHECK(diags[8].code == diag::ExprMustBeIntegral);
     CHECK(diags[9].code == diag::InvalidRepeatRange);
     CHECK(diags[10].code == diag::ExpectedExpression);
@@ -1353,7 +1353,7 @@ endmodule
         CHECK(d.code == diag::CoverageCountNotConst);
 }
 
-TEST_CASE("Multiple transition bins with unbounded length sequences") {
+TEST_CASE("Unbounded length transitions in multiple, ignore and illegal bins") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     bit clk;
@@ -1366,6 +1366,12 @@ module m;
             bins d1 = (3 [= 2]);
             bins d2 = (1 => 3 [-> 1]);
             bins d3[] = (1 => 3 [* 2]), (1, 2 => 5), (1 => 2 [* 1:3]);
+            ignore_bins i1 = (3 [= 2]);
+            ignore_bins i2 = (1 => 3 [-> 2:3]);
+            illegal_bins i3 = (1 => 3 [-> 1]);
+            illegal_bins i4 = (3 [= 1:2] => 4);
+            ignore_bins i5 = (1 => 3 [* 2]);
+            illegal_bins i6 = (5 => 6 => 7);
         }
     endgroup
 endmodule
@@ -1375,10 +1381,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 3);
-    CHECK(diags[0].code == diag::CoverageBinTransArrayUnbounded);
-    CHECK(diags[1].code == diag::CoverageBinTransArrayUnbounded);
-    CHECK(diags[2].code == diag::CoverageBinTransArrayUnbounded);
+    REQUIRE(diags.size() == 7);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageBinTransUnbounded);
 }
 
 TEST_CASE("Zero length transition bins") {

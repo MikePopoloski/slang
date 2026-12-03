@@ -739,11 +739,23 @@ void CoverageBinSymbol::resolve() const {
                     auto& range = setBuffer.emplace_back(*rangeElem, type, context);
 
                     // Sequences of unbounded or varying length can't be used
-                    // with the multiple bins construct [19.5.2].
-                    if (isArray && (range.repeatKind == TransRangeList::Nonconsecutive ||
-                                    range.repeatKind == TransRangeList::GoTo)) {
-                        context.addDiag(diag::CoverageBinTransArrayUnbounded,
-                                        rangeElem->repeat->sourceRange());
+                    // with the multiple bins construct [19.5.2], or in ignore
+                    // or illegal bins [19.5.5, 19.5.6].
+                    if (range.repeatKind == TransRangeList::Nonconsecutive ||
+                        range.repeatKind == TransRangeList::GoTo) {
+                        std::string_view where;
+                        if (binsKind == IgnoreBins)
+                            where = "in ignore_bins"sv;
+                        else if (binsKind == IllegalBins)
+                            where = "in illegal_bins"sv;
+                        else if (isArray)
+                            where = "with multiple bins ('[]')"sv;
+
+                        if (!where.empty()) {
+                            context.addDiag(diag::CoverageBinTransUnbounded,
+                                            rangeElem->repeat->sourceRange())
+                                << where;
+                        }
                     }
                 }
 
