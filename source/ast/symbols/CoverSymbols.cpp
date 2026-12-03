@@ -1466,8 +1466,9 @@ BinsSelectExpr& SetExprBinsSelectExpr::fromSyntax(const SimpleBinsSelectExprSynt
         matches =
             &Expression::bind(*syntax.matchesClause->pattern->as<ExpressionPatternSyntax>().expr,
                               context, ASTFlags::AllowUnboundedLiteral);
-        if (!matches->bad() && !matches->type->isUnbounded())
-            context.requireIntegral(*matches);
+        if (!matches->bad() && !matches->type->isUnbounded() && context.requireIntegral(*matches)) {
+            checkCoverageCount(*matches, context, "matches value"sv);
+        }
     }
 
     auto& expr = Expression::bindRValue(*body.crossQueueType, *syntax.expr, {}, context);
@@ -1506,8 +1507,9 @@ BinsSelectExpr& BinSelectWithFilterExpr::fromSyntax(const BinSelectWithFilterExp
         matches =
             &Expression::bind(*syntax.matchesClause->pattern->as<ExpressionPatternSyntax>().expr,
                               context, ASTFlags::AllowUnboundedLiteral);
-        if (!matches->bad() && !matches->type->isUnbounded())
-            context.requireIntegral(*matches);
+        if (!matches->bad() && !matches->type->isUnbounded() && context.requireIntegral(*matches)) {
+            checkCoverageCount(*matches, context, "matches value"sv);
+        }
     }
 
     return *comp.emplace<BinSelectWithFilterExpr>(expr, filter, matches);
