@@ -3222,6 +3222,20 @@ module parent;
 endmodule
 ```
 
+-Wblocking-in-always-ff
+A `wait`, `wait_order`, or `expect` statement appears in an always_ff procedure. These
+statements block the calling process, and always_ff procedures can't contain blocking
+timing controls [9.2.2.4]. This is an error by default, but some tools accept some of
+these statements, so it can be downgraded to a warning.
+```
+module m(input clk, input b, output logic a);
+    always_ff @(posedge clk) begin
+        a <= b;
+        wait (b);
+    end
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

@@ -924,6 +924,7 @@ error InvalidBlockEventTarget "block event must specify a task, function, or nam
 error ForkJoinAlwaysComb "fork-join is not allowed in {} procedure"
 error BlockingInAlwaysFF "always_ff procedures cannot have blocking timing controls"
 error AlwaysFFEventControl "always_ff procedure must have one and only one event control"
+warning blocking-in-always-ff BlockingStmtInAlwaysFF "'{}' statements are not allowed in always_ff procedures"
 error SeqEmptyMatch "sequence must not admit an empty match"
 error SeqOnlyEmpty "sequence admits only empty matches"
 error ExplicitClockInClockingBlock "sequences and properties declared within clocking blocks cannot specify an explicit clock event"
@@ -1370,7 +1371,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-range-compare tautological-bitwise-compare tautological-overlap-compare
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
-                  automatic-class-property nonprocedural-assign }
+                  automatic-class-property nonprocedural-assign blocking-in-always-ff }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1429,7 +1430,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          virtual-arg-name-mismatch virtual-visibility-mismatch undefined-param-override
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
-                         automatic-class-property nonprocedural-assign }
+                         automatic-class-property nonprocedural-assign blocking-in-always-ff }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

@@ -1718,6 +1718,29 @@ endmodule
     CHECK(diags[1].code == diag::BlockingInAlwaysFF);
 }
 
+TEST_CASE("Blocking statements in always_ff") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic a, b, clk;
+    event e1, e2;
+    always_ff @(posedge clk) begin a <= b; wait (b); end
+    always_ff @(posedge clk) begin a <= b; wait_order (e1, e2); end
+    always_ff @(posedge clk) begin a <= b; expect (@(posedge clk) b); end
+    always_ff @(posedge clk) begin a <= b; if (b) ->e1; end
+    always @(posedge clk) begin a <= b; wait (b); end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::BlockingStmtInAlwaysFF);
+    CHECK(diags[1].code == diag::BlockingStmtInAlwaysFF);
+    CHECK(diags[2].code == diag::BlockingStmtInAlwaysFF);
+}
+
 TEST_CASE("always_comb timing inside assertion") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
