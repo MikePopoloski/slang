@@ -409,9 +409,19 @@ ClockingSkew ClockingSkew::fromSyntax(const ClockingSkewSyntax& syntax, const AS
     if (syntax.delay) {
         result.delay = &TimingControl::bind(*syntax.delay, context);
         if (result.delay->kind == TimingControlKind::Delay) {
+            // The skew must be a time literal or evaluate to a non-negative
+            // integer [14.3]. A negative integer has always been a hard error;
+            // other tools only warn about the remaining cases, so we do too.
             auto cv = context.eval(result.delay->as<DelayControl>().expr);
-            if (cv.isInteger())
-                context.requirePositive(cv.integer(), result.delay->sourceRange);
+            if (cv.isInteger()) {
+                if (cv.integer().hasUnknown())
+                    context.addDiag(diag::InvalidClockingSkew, result.delay->sourceRange);
+                else
+                    context.requirePositive(cv.integer(), result.delay->sourceRange);
+            }
+            else if (cv.isReal() && double(cv.real()) < 0) {
+                context.addDiag(diag::InvalidClockingSkew, result.delay->sourceRange);
+            }
         }
     }
 

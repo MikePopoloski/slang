@@ -642,6 +642,15 @@ TimingControl& CycleDelayControl::fromSyntax(Compilation& compilation, const Del
     if (!context.requireIntegral(expr))
         return badCtrl(compilation, result);
 
+    // The cycle delay must evaluate to a non-negative integer [14.11]. It doesn't
+    // need to be constant, but if it is we can check it here. Other tools that
+    // detect this only warn, so we do the same.
+    if (auto cv = context.tryEval(expr); cv.isInteger()) {
+        auto& value = cv.integer();
+        if (value.hasUnknown() || (value.isSigned() && value.isNegative()))
+            context.addDiag(diag::InvalidCycleDelay, expr.sourceRange);
+    }
+
     if (!context.flags.has(ASTFlags::LValue) && !context.scope->isUninstantiated() &&
         !compilation.getDefaultClocking(*context.scope)) {
         context.addDiag(diag::NoDefaultClocking, syntax.sourceRange());

@@ -474,6 +474,7 @@ error PackageNetInit "net declarations in packages cannot have assignments"
 error MultipleDefaultInputSkew "default input skew already defined for this clocking block"
 error MultipleDefaultOutputSkew "default output skew already defined for this clocking block"
 error InvalidClockingSignal "clocking signal '{}' must refer to a net or variable"
+warning invalid-clocking-delay InvalidClockingSkew "clocking skew must be a time literal or a constant expression that evaluates to a non-negative integer"
 error GlobalClockingGenerate "global clocking cannot be declared in a generate block"
 error PropertyPortInSeq "port of type 'property' is not allowed in a sequence"
 error PropertyPortInLet "port of type '{}' is not allowed in a 'let' declaration"
@@ -897,6 +898,7 @@ error SeqRangeMinMax "sequence range minimum '{}' is greater than specified maxi
 error CycleDelayMinTypMax "min:typ:max expressions are not allowed in a cycle delay"
 error ClockingBlockEventEdge "cannot specify an edge when waiting on a clocking item"
 error NoDefaultClocking "cycle delay cannot be used because no default clocking has been specified"
+warning invalid-clocking-delay InvalidCycleDelay "cycle delay must evaluate to a non-negative integer value"
 error WriteToInputClockVar "cannot write to input clocking signal '{}'"
 error ClockVarSyncDrive "clocking signal '{}' can only be written via a synchronous drive (with the '<=' operator)"
 error InvalidDeferredAssertAction "deferred assertion action must be a subroutine call"
@@ -1349,7 +1351,7 @@ note NoteCommandLine "{}"
 // Following are groups of diagnostics, to make it easy to control them from the command line.
 // The default group is the set of warnings that are enabled by default.
 
-group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
+group default = { invalid-clocking-delay real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option
                   extra-pragma-args expected-diag-arg unknown-diag-arg pragma-diag-level explicit-static

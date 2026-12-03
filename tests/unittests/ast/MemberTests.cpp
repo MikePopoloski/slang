@@ -1050,6 +1050,52 @@ endmodule
     CHECK(diags[9].code == diag::GlobalClockingGenerate);
 }
 
+TEST_CASE("Invalid clocking skew and cycle delay values") {
+    auto tree = SyntaxTree::fromText(R"(
+module test;
+    logic clk, a, b, c, d;
+    localparam int P = -1;
+    int n = -1;
+
+    clocking cb1 @(posedge clk);
+        output #(-1ns) a;
+        input #(-2.0) b;
+        input #(4'bx) c;
+        output #(1ns) d;
+    endclocking
+
+    default clocking cb2 @(posedge clk);
+        default input #(2.0) output #(3);
+        input a;
+        output d;
+    endclocking
+
+    initial begin
+        ##(-1);
+        ##P;
+        cb2.d <= ##(-2) 1;
+        ##(2'bx1);
+        ##n;
+        ##1;
+        cb2.d <= ##(2) 1;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::InvalidClockingSkew);
+    CHECK(diags[1].code == diag::InvalidClockingSkew);
+    CHECK(diags[2].code == diag::InvalidClockingSkew);
+    CHECK(diags[3].code == diag::InvalidCycleDelay);
+    CHECK(diags[4].code == diag::InvalidCycleDelay);
+    CHECK(diags[5].code == diag::InvalidCycleDelay);
+    CHECK(diags[6].code == diag::InvalidCycleDelay);
+}
+
 TEST_CASE("Multiple clocking blocks with ifaces") {
     auto tree = SyntaxTree::fromText(R"(
 interface bus_A (input clk);

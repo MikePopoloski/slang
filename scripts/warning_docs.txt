@@ -3297,6 +3297,25 @@ module m;
 endmodule
 ```
 
+-Winvalid-clocking-delay
+A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
+time literal or a constant expression that evaluates to a non-negative integer value,
+so a negative real or time value or a value with unknown bits is reported (a negative
+integral skew is always an error). A cycle delay (`##`) whose value is constant must
+evaluate to a non-negative integer.
+```
+module m;
+    logic clk, a, b;
+    clocking cb @(posedge clk);
+        input #(-2.0) a;
+        output #(4'bx) b;
+    endclocking
+
+    default clocking cb;
+    initial ##(-1);
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 
