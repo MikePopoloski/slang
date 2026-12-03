@@ -1749,6 +1749,8 @@ module m;
     int i;
     real r;
     logic a;
+    wire [0:3] w;
+    const logic [0:3] cv = 0;
 
     initial begin
         $async$and$plane(mem, in, out);
@@ -1761,6 +1763,9 @@ module m;
         $async$nand$plane(memBadOrder2, in, out); // Bad mem bit ordering
         $sync$nor$array(mem, inBadOrder, out);    // Bad input bit ordering
         $async$and$plane(mem, in, outBadOrder);   // Bad output bit ordering
+        $async$and$array(mem, in, w);             // Output must be a variable
+        $async$and$array(mem, in, cv);            // Output must be a variable
+        $async$and$array(mem, in, out ^ out);     // Output must be a variable
     end
 endmodule
 
@@ -1783,7 +1788,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
+    REQUIRE(diags.size() == 12);
     CHECK(diags[0].code == diag::TooManyArguments);
     CHECK(diags[1].code == diag::BadSystemSubroutineArg);
     CHECK(diags[2].code == diag::BadSystemSubroutineArg);
@@ -1793,6 +1798,9 @@ endmodule
     CHECK(diags[6].code == diag::PlaRangeInAscendingOrder);
     CHECK(diags[7].code == diag::PlaRangeInAscendingOrder);
     CHECK(diags[8].code == diag::PlaRangeInAscendingOrder);
+    CHECK(diags[9].code == diag::AssignToNet);
+    CHECK(diags[10].code == diag::AssignmentToConstVar);
+    CHECK(diags[11].code == diag::ExpressionNotAssignable);
 }
 
 TEST_CASE("Non-standard system funcs") {
