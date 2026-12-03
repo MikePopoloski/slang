@@ -3236,6 +3236,35 @@ module m(input clk, input b, output logic a);
 endmodule
 ```
 
+-Wlhs-pattern-width
+A member of an assignment pattern used as the target of an assignment is not a bit-stream
+type with the same number of bits as the corresponding element on the right-hand side
+[10.9]. The value is converted to the member's type, which can lose or invent bits.
+This is an error by default, but some tools accept it, so it can be downgraded to a
+warning.
+```
+module m;
+    int b[2] = '{1, 2};
+    int a;
+    shortint s;
+    initial '{a, s} = b;
+endmodule
+```
+
+-Wlhs-pattern-rhs-width
+The right-hand side of an assignment to a typed assignment pattern has a self-determined
+width that differs from the pattern's type [10.9]. The value is converted to the
+pattern type before being split among the members. This is an error by default, but
+most tools accept it, so it can be downgraded to a warning.
+```
+module m;
+    typedef logic [1:0] T;
+    logic a, b;
+    logic [3:0] w;
+    initial T'{a, b} = w;
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

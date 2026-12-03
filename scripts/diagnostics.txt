@@ -655,6 +655,8 @@ error EnumValueSizeMismatch "expression width of {} does not exactly match decla
 error NoCommonComparisonType "{} expression of type {} is not comparable to common type {}"
 error AssignmentPatternNoContext "assignment pattern target type cannot be deduced in this context"
 error BadAssignmentPatternType "invalid target type {} for assignment pattern"
+warning lhs-pattern-width LValuePatternElemType "left-hand assignment pattern element of type {} should be a bit-stream type with the same number of bits as {}"
+warning lhs-pattern-rhs-width LValuePatternRhsWidth "right-hand side of type {} should have the same number of bits as the left-hand assignment pattern type {}"
 error WrongNumberAssignmentPatterns "assignment pattern for {} requires {} elements but {} were provided"
 error AssignmentPatternKeyExpr "expression is not a valid assignment pattern member name or type"
 error AssignmentPatternKeyDupDefault "assignment pattern has multiple default keys"
@@ -1375,7 +1377,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-range-compare tautological-bitwise-compare tautological-overlap-compare
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
-                  automatic-class-property nonprocedural-assign blocking-in-always-ff }
+                  automatic-class-property nonprocedural-assign blocking-in-always-ff
+                  lhs-pattern-width lhs-pattern-rhs-width }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1434,7 +1437,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          virtual-arg-name-mismatch virtual-visibility-mismatch undefined-param-override
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
-                         automatic-class-property nonprocedural-assign blocking-in-always-ff }
+                         automatic-class-property nonprocedural-assign blocking-in-always-ff
+                         lhs-pattern-width lhs-pattern-rhs-width }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
