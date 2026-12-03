@@ -447,19 +447,21 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 12);
+    REQUIRE(diags.size() == 14);
     CHECK(diags[0].code == diag::NotBooleanConvertible);
     CHECK(diags[1].code == diag::ValueRangeUnbounded);
     CHECK(diags[2].code == diag::ExprMustBeIntegral);
     CHECK(diags[3].code == diag::CoverageBinDefaultWildcard);
     CHECK(diags[4].code == diag::CoverageBinDefSeqSize);
     CHECK(diags[5].code == diag::CoverageBinDefaultIgnore);
-    CHECK(diags[6].code == diag::ExprMustBeIntegral);
-    CHECK(diags[7].code == diag::InvalidRepeatRange);
-    CHECK(diags[8].code == diag::ExpectedExpression);
-    CHECK(diags[9].code == diag::CoverageBinTransSize);
-    CHECK(diags[10].code == diag::CoverageSetType);
-    CHECK(diags[11].code == diag::CoverageBinTargetName);
+    CHECK(diags[6].code == diag::CoverageBinTransArrayUnbounded);
+    CHECK(diags[7].code == diag::CoverageBinTransArrayUnbounded);
+    CHECK(diags[8].code == diag::ExprMustBeIntegral);
+    CHECK(diags[9].code == diag::InvalidRepeatRange);
+    CHECK(diags[10].code == diag::ExpectedExpression);
+    CHECK(diags[11].code == diag::CoverageBinTransSize);
+    CHECK(diags[12].code == diag::CoverageSetType);
+    CHECK(diags[13].code == diag::CoverageBinTargetName);
 }
 
 TEST_CASE("Covergroup in class") {
@@ -1349,4 +1351,32 @@ endmodule
     REQUIRE(diags.size() == 5);
     for (auto& d : diags)
         CHECK(d.code == diag::CoverageCountNotConst);
+}
+
+TEST_CASE("Multiple transition bins with unbounded length sequences") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    int v;
+    covergroup cg @(posedge clk);
+        coverpoint v {
+            bins a[] = (3 [= 2]);
+            bins b[] = (1 => 3 [-> 1]);
+            bins c[] = (1 => 2 [= 3:6] => 5), (1 => 2);
+            bins d1 = (3 [= 2]);
+            bins d2 = (1 => 3 [-> 1]);
+            bins d3[] = (1 => 3 [* 2]), (1, 2 => 5), (1 => 2 [* 1:3]);
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::CoverageBinTransArrayUnbounded);
+    CHECK(diags[1].code == diag::CoverageBinTransArrayUnbounded);
+    CHECK(diags[2].code == diag::CoverageBinTransArrayUnbounded);
 }

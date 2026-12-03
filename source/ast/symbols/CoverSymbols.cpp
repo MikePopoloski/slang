@@ -735,8 +735,17 @@ void CoverageBinSymbol::resolve() const {
             SmallVector<TransSet, 4> listBuffer;
             for (auto setElem : init->as<TransListCoverageBinInitializerSyntax>().sets) {
                 SmallVector<TransRangeList, 4> setBuffer;
-                for (auto rangeElem : setElem->ranges)
-                    setBuffer.emplace_back(*rangeElem, type, context);
+                for (auto rangeElem : setElem->ranges) {
+                    auto& range = setBuffer.emplace_back(*rangeElem, type, context);
+
+                    // Sequences of unbounded or varying length can't be used
+                    // with the multiple bins construct [19.5.2].
+                    if (isArray && (range.repeatKind == TransRangeList::Nonconsecutive ||
+                                    range.repeatKind == TransRangeList::GoTo)) {
+                        context.addDiag(diag::CoverageBinTransArrayUnbounded,
+                                        rangeElem->repeat->sourceRange());
+                    }
+                }
                 listBuffer.push_back(setBuffer.copy(comp));
             }
             transList = listBuffer.copy(comp);
