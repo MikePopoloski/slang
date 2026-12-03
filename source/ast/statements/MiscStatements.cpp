@@ -470,7 +470,9 @@ ER DisableForkStatement::evalImpl(EvalContext& context) const {
 
 Statement& WaitStatement::fromSyntax(Compilation& compilation, const WaitStatementSyntax& syntax,
                                      const ASTContext& context, StatementContext& stmtCtx) {
-    auto& cond = Expression::bind(*syntax.expr, context);
+    // A wait statement is a form of event control [9.4.3], so its condition
+    // gets the same restrictions as an event expression.
+    auto& cond = Expression::bind(*syntax.expr, context, ASTFlags::EventExpression);
     auto& stmt = Statement::bind(*syntax.statement, context, stmtCtx);
     auto result = compilation.emplace<WaitStatement>(cond, stmt, syntax.sourceRange());
     if (cond.bad() || stmt.bad())

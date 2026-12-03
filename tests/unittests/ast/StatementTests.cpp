@@ -2527,6 +2527,40 @@ endmodule
     CHECK(diags[2].code == diag::SeqEventAutoVarArg);
 }
 
+TEST_CASE("Virtual method calls in event and wait controls") {
+    auto tree = SyntaxTree::fromText(R"(
+class A;
+    virtual function int vf(); return 1; endfunction
+endclass
+class B extends A;
+    function int vf(); return 2; endfunction
+    function bit nf(); return 1; endfunction
+endclass
+module m;
+    A a;
+    B b;
+    int x;
+    function bit of(output int o); o = 1; return 1; endfunction
+    initial @(a.vf());
+    initial @(b.vf() or posedge b.nf());
+    initial @(b.nf());
+    initial wait (b.nf());
+    initial wait (a.vf() > 0);
+    initial wait (of(x));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[1].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[2].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[3].code == diag::EventExpressionFuncArg);
+}
+
 TEST_CASE("Pattern variable lookup from nested initializers") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

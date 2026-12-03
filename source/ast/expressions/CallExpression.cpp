@@ -365,6 +365,12 @@ Expression& CallExpression::fromArgs(Compilation& comp, const Subroutine& subrou
     if (!checkOutputArgs(context, symbol.hasOutputArgs(), range))
         return badExpr(comp, result);
 
+    // Only non-virtual methods can be called from event expressions [9.4.2].
+    if (context.flags.has(ASTFlags::EventExpression) && symbol.isVirtual()) {
+        context.addDiag(diag::EventExpressionVirtualCall, range) << symbol.name;
+        return badExpr(comp, result);
+    }
+
     return *result;
 }
 
