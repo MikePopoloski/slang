@@ -368,6 +368,9 @@ SyntaxNode& Parser::parseForInitializer() {
     if (isVariableDeclaration()) {
         auto varKeyword = consumeIf(TokenKind::VarKeyword);
         auto& type = parseDataType();
+        if (type.kind == SyntaxKind::TypeReference && !varKeyword)
+            addDiag(diag::TypeRefDeclVar, type.getFirstToken().location());
+
         auto& decl = parseDeclarator(DeclaratorOptions::RequireInitializers |
                                      DeclaratorOptions::AllowNew);
         auto& result = factory.forVariableDeclaration(varKeyword, &type, decl);

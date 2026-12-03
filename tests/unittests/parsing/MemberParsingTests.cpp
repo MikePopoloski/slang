@@ -432,6 +432,23 @@ endmodule
     CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
 }
 
+TEST_CASE("Type operator for loop variable without var -- error") {
+    auto& text = R"(
+module m;
+    int x;
+    initial begin
+        for (type(x) i = 0; i < 2; i++) begin end
+        for (var type(x) i = 0; i < 2; i++) begin end
+    end
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
+}
+
 TEST_CASE("Invalid continuous assignment") {
     auto& text = R"(
 module m;

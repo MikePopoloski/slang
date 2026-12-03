@@ -202,7 +202,6 @@ error InvalidQualifierForMember "invalid qualifier for member"
 error InvalidQualifierForIfaceMember "invalid qualifier for interface class member"
 error InvalidQualifierForConstructor "invalid qualifier for constructor"
 error MethodStaticLifetime "class methods cannot have static lifetime"
-error TypeRefDeclVar "a type reference cannot be used in a variable declaration without a preceeding 'var' keyword"
 error TypoKeyword "unexpected identifier '{}'; did you mean '{}'?"
 error ScopedClassCopy "typed constructor calls are not allowed for a shallow copy"
 error NotAllowedInCU "member not allowed at compilation unit scope"
@@ -316,6 +315,7 @@ warning dpi-pure-task DPIPureTask "DPI tasks cannot be marked 'pure'"
 warning nonstandard-generate NonStandardGenBlock "standalone generate block without loop or condition is not allowed in SystemVerilog"
 warning empty-pattern EmptyAssignmentPattern "empty assignment patterns are disallowed by SystemVerilog"
 warning nonstandard-bare-assoc-pattern BareAssociativePattern "associative array literal is missing the required apostrophe prefix"
+warning type-ref-var TypeRefDeclVar "a type reference cannot be used in a variable declaration without a preceding 'var' keyword"
 warning nonstandard-foreach NonstandardForeach "non-standard foreach loop variable list"
 warning nonstandard-hierarchical-cross NonstandardHierarchicalCross "non-standard hierarchical reference in cover cross item"
 warning foreach-call-expr ForeachCallExpr "foreach array expression is not a name"
@@ -1380,7 +1380,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
-                  lhs-pattern-width lhs-pattern-rhs-width }
+                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1440,7 +1440,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
-                         lhs-pattern-width lhs-pattern-rhs-width }
+                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

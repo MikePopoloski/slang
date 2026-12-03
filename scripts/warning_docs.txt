@@ -3282,6 +3282,21 @@ module m;
 endmodule
 ```
 
+-Wtype-ref-var
+A variable declaration uses a type reference (`type(...)`) as its data type without a
+preceding `var` keyword. The grammar requires `var` in this case (see the footnotes to
+the data_declaration and for_variable_declaration productions). This is an error by
+default, but other tools don't enforce it, so it can be downgraded to a warning.
+```
+module m;
+    int x;
+    initial begin
+        type(x) y = 1;
+        for (type(x) i = 0; i < 2; i++) begin end
+    end
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 
