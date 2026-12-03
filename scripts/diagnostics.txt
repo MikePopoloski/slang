@@ -776,6 +776,7 @@ error CoverOptionImmutable "the '{}' option cannot be modified outside of the co
 error ValueRangeUnbounded "value range cannot be unbounded on both sides"
 error CoverageSampleFormal "sample formal argument '{}' can only be referenced in a coverpoint, cross, or conditional guard expression"
 error InvalidBinsTarget "binsof target '{}' is not a coverpoint or coverpoint bin"
+error BinsTargetNotInCross "binsof target coverpoint '{}' is not one of the items of the enclosing cross"
 error InvalidBinsMatches "'matches' expression is invalid here"
 error InOutVarPortConn "'{}' cannot be connected to 'inout' port (only nets are allowed)"
 error InOutUWireConn "'uwire' net '{}' cannot be connected to 'inout' port"

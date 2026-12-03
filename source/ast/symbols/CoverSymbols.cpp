@@ -1385,6 +1385,21 @@ BinsSelectExpr& ConditionBinsSelectExpr::fromSyntax(const BinsSelectConditionExp
         return badExpr(comp, nullptr);
     }
 
+    // The cross's bins only contain bins of its own coverpoints, so the
+    // target must be one of those (or a bin of one of them).
+    auto& coverpoint = sym->kind == SymbolKind::Coverpoint ? *sym
+                                                           : sym->getParentScope()->asSymbol();
+    if (auto crossScope = context.scope->asSymbol().getParentScope();
+        crossScope && crossScope->asSymbol().kind == SymbolKind::CoverCross) {
+        auto& cross = crossScope->asSymbol().as<CoverCrossSymbol>();
+        if (std::ranges::find(cross.targets, &coverpoint) == cross.targets.end()) {
+            auto& diag = context.addDiag(diag::BinsTargetNotInCross, syntax.name->sourceRange());
+            diag << coverpoint.name;
+            diag.addNote(diag::NoteDeclarationHere, coverpoint.location);
+            return badExpr(comp, nullptr);
+        }
+    }
+
     auto expr = comp.emplace<ConditionBinsSelectExpr>(*sym);
 
     if (syntax.intersects) {
