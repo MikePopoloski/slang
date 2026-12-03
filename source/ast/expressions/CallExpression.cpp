@@ -745,6 +745,17 @@ ConstantValue CallExpression::evalImpl(EvalContext& context) const {
     if (!checkConstant(context, symbol, sourceRange))
         return nullptr;
 
+    // A constant function call must be to a function declared in the calling
+    // design element, a package, or $unit [13.4.3], so calls by hierarchical
+    // name or upward name resolution aren't allowed. This is gated the same
+    // way as hierarchical value references in constant expressions.
+    if (hierRef && !hierRef->isViaIfacePort() &&
+        !context.getCompilation().hasFlag(CompilationFlags::AllowHierarchicalConst) &&
+        !context.astCtx.flags.has(ASTFlags::ConfigParam)) {
+        context.addDiag(diag::ConstEvalHierarchicalName, sourceRange) << symbol.name;
+        return nullptr;
+    }
+
     // Evaluate all explicitly provided arguments in the current stack frame.
     // Default argument expressions are bound in the scope of the subroutine
     // and can refer to earlier formal arguments, so they get evaluated
@@ -1095,6 +1106,9 @@ void CallExpression::serializeTo(ASTSerializer& serializer) const {
 
     if (classQualifier)
         serializer.writeLink("classQualifier", *classQualifier);
+
+    if (hierRef)
+        serializer.write("isHierarchical", true);
 
     if (!arguments().empty()) {
         serializer.startArray("arguments");

@@ -1349,9 +1349,58 @@ module m;
 endmodule
 )");
 
-    Compilation compilation;
+    // Calling i.getP() in a constant expression is hierarchical and needs the flag.
+    CompilationOptions options;
+    options.flags |= CompilationFlags::AllowHierarchicalConst;
+
+    Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Constant function calls by hierarchical or upward name") {
+    auto tree = SyntaxTree::fromText(R"(
+package pkg;
+    function automatic int pf(int a); return a + 30; endfunction
+endpackage
+
+interface I;
+    function automatic int ifn(int a); return a + 40; endfunction
+endinterface
+
+module top;
+    function automatic int f(int a); return a + 10; endfunction
+    child c();
+    localparam int P1 = c.cf(1);
+
+    I i();
+    viaport v(i);
+endmodule
+
+module child;
+    function automatic int cf(int a); return a + 20; endfunction
+    localparam int P2 = top.f(1);
+    localparam int P3 = f(2);
+    localparam int P4 = pkg::pf(1);
+    localparam int P5 = cf(1);
+endmodule
+
+module viaport(I i);
+    localparam int P6 = i.ifn(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The upward references also get -Wupward-name warnings.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    CHECK(diags[0].code == diag::ConstEvalHierarchicalName);
+    CHECK(diags[1].code == diag::UpwardHierarchicalName);
+    CHECK(diags[2].code == diag::ConstEvalHierarchicalName);
+    CHECK(diags[3].code == diag::UpwardHierarchicalName);
+    CHECK(diags[4].code == diag::ConstEvalHierarchicalName);
 }
 
 TEST_CASE("Parameter type evaluation loop regress") {

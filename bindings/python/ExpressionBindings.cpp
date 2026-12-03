@@ -101,10 +101,18 @@ void registerExpressions(nb::module_& m) {
         m, "ReplicatedAssignmentPatternExpression")
         .def_prop_ro("count", &ReplicatedAssignmentPatternExpression::count);
 
+    nb::class_<HierarchicalReference>(m, "HierarchicalReference")
+        .def_ro("target", &HierarchicalReference::target, byrefint)
+        .def_ro("expr", &HierarchicalReference::expr, byrefint)
+        .def_ro("upwardCount", &HierarchicalReference::upwardCount)
+        .def_prop_ro("isViaIfacePort", &HierarchicalReference::isViaIfacePort)
+        .def_prop_ro("isUpward", &HierarchicalReference::isUpward);
+
     nb::class_<CallExpression, Expression> callExpr(m, "CallExpression");
     callExpr.def_ro("subroutine", &CallExpression::subroutine, byrefint)
         .def_prop_ro("thisClass", &CallExpression::thisClass, byrefint)
         .def_ro("classQualifier", &CallExpression::classQualifier, byrefint)
+        .def_ro("hierRef", &CallExpression::hierRef, byrefint)
         .def_prop_ro("arguments", nb::overload_cast<>(&CallExpression::arguments), byrefint)
         .def_prop_ro("isSystemCall", &CallExpression::isSystemCall)
         .def_prop_ro("subroutineName", &CallExpression::getSubroutineName)
