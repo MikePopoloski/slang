@@ -2324,6 +2324,30 @@ endmodule
         CHECK(d.code == diag::NonstandardPatternType);
 }
 
+TEST_CASE("Nested patterns on void tagged union members") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef union tagged { void Invalid; int Valid; } VInt;
+    VInt v;
+    int y;
+    initial begin
+        case (v) matches tagged Invalid .x : ; default : ; endcase
+        case (v) matches tagged Invalid .* : ; default : ; endcase
+        if (v matches tagged Invalid 0) y = 1;
+        case (v) matches tagged Invalid : ; tagged Valid .z : y = z; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::PatternTaggedVoid);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

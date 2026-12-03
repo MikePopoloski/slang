@@ -307,7 +307,14 @@ bool TaggedPattern::createVars(const ASTContext& context, const syntax::TaggedPa
     if (!syntax.pattern)
         return true;
 
+    // The nested pattern is omitted for void members [12.6].
     auto& field = member->as<FieldSymbol>();
+    if (field.getType().isVoid()) {
+        context.addDiag(diag::PatternTaggedVoid, syntax.pattern->sourceRange()) << field.name;
+        createPlaceholderVars(context, syntax, results);
+        return false;
+    }
+
     return createPatternVars(context, *syntax.pattern, field.getType(), results);
 }
 
