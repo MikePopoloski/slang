@@ -141,15 +141,16 @@ bool requireLValueHelper(const T& expr, const ASTContext& context, SourceLocatio
             context.addDiag(diag::UserDefPartialDriver, expr.sourceRange) << sym->name;
             return false;
         }
+    }
 
-        if (flags.has(AssignFlags::NonBlocking) &&
-            sym->template as<ValueSymbol>().getType().isDynamicallySizedArray()) {
-            if (!location)
-                location = expr.sourceRange.start();
+    // Check the type of the selected value rather than the root symbol's type
+    // so that dynamic arrays nested in fixed-size arrays are caught too.
+    if (flags.has(AssignFlags::NonBlocking) && val.type->isDynamicallySizedArray()) {
+        if (!location)
+            location = expr.sourceRange.start();
 
-            context.addDiag(diag::NonblockingDynamicAssign, location) << expr.sourceRange;
-            return false;
-        }
+        context.addDiag(diag::NonblockingDynamicAssign, location) << expr.sourceRange;
+        return false;
     }
 
     if (context.flags.has(ASTFlags::NonProcedural)) {
