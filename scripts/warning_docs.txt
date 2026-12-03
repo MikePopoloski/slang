@@ -3265,6 +3265,23 @@ module m;
 endmodule
 ```
 
+-Wnonstandard-pattern-type
+A constant expression pattern in a `case ... matches` statement or a `matches` condition
+has a non-integral type, such as real or string. The LRM requires constant expression
+patterns to be of integral type [12.6], but some tools accept other types and compare them
+for equality.
+```
+module m;
+    real r;
+    initial begin
+        case (r) matches
+            1.5: ;
+            default: ;
+        endcase
+    end
+endmodule
+```
+
 -Wunknown-warning-option
 <ignored>
 

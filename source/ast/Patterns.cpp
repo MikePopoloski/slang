@@ -202,6 +202,11 @@ Pattern& ConstantPattern::fromSyntax(const ExpressionPatternSyntax& syntax, cons
     if (expr.bad() || !context.eval(expr))
         return badPattern(comp, nullptr);
 
+    // A constant expression pattern shall be of integral type [12.6]. Some tools
+    // accept other types (compared by equality), so this is only a pedantic warning.
+    if (!type->isIntegral() && !type->isError())
+        context.addDiag(diag::NonstandardPatternType, syntax.sourceRange()) << *type;
+
     return *comp.emplace<ConstantPattern>(expr, syntax.sourceRange());
 }
 

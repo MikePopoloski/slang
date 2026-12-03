@@ -2297,6 +2297,33 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Non-integral constant expression patterns") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; real r; } S;
+    S s;
+    real r;
+    string q;
+    int i;
+    initial begin
+        case (r) matches 1.5 : ; default : ; endcase
+        if (q matches "abc") begin end
+        case (s) matches '{.*, 1.5} : ; default : ; endcase
+        case (i) matches 5 : ; default : ; endcase
+        case (s) matches '{5, .*} : ; default : ; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::NonstandardPatternType);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

@@ -3570,7 +3570,16 @@ endfunction
     CHECK(session.eval("f2();").toString() == "169");
     CHECK(session.eval("f3();").integer() == 139);
 
-    auto diags = session.getDiagnostics();
+    // The real-valued patterns in f2 are non-standard [12.6].
+    std::vector<Diagnostic> diags;
+    size_t numPatternType = 0;
+    for (auto& d : session.getDiagnostics()) {
+        if (d.code == diag::NonstandardPatternType)
+            numPatternType++;
+        else
+            diags.push_back(d);
+    }
+    CHECK(numPatternType == 4);
     REQUIRE(diags.size() == 8);
     CHECK(diags[0].code == diag::ArithOpMismatch);
     CHECK(diags[1].code == diag::ConstEvalNoCaseItemsMatched);
