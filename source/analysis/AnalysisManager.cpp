@@ -229,9 +229,7 @@ void AnalysisManager::getFunctionValUses(const CallExpression& expr, const Symbo
     }
 
     auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
-    if (subroutine.flags.has(MethodFlags::Pure | MethodFlags::InterfaceExtern |
-                             MethodFlags::DPIImport | MethodFlags::Randomize |
-                             MethodFlags::BuiltIn)) {
+    if (subroutine.flags.has(NoBodyMethodFlags)) {
         return;
     }
 
@@ -292,6 +290,63 @@ void AnalysisManager::getFunctionValUses(const CallExpression& expr, const Symbo
         getFunctionValUses(*call, containingSymbol, visitPredicate, drivers, reads);
 }
 
+void AnalysisManager::getTaskDrivers(const CallExpression& expr, const Symbol& containingSymbol,
+                                     bool inTask, SmallSet<const SubroutineSymbol*, 2>& visited,
+                                     SmallVectorBase<const ValueDriver*>& drivers) {
+    // Collects drivers that getFunctionValUses doesn't inline into the calling
+    // procedure: assignments in tasks and in non-static class methods, plus anything
+    // those call. The single-driver rules for always_comb / always_latch / always_ff
+    // forbid other processes from assigning a variable by any means [9.2.2.2], so
+    // these need to be attributed to the caller too.
+    if (expr.isSystemCall())
+        return;
+
+    auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
+    if (subroutine.flags.has(NoBodyMethodFlags)) {
+        return;
+    }
+
+    if (!visited.insert(&subroutine).second)
+        return;
+
+    auto subroutineParent = subroutine.getParentScope();
+    SLANG_ASSERT(subroutineParent);
+    const bool isClassMethod = subroutineParent->asSymbol().kind == SymbolKind::ClassType &&
+                               !subroutine.flags.has(MethodFlags::Static);
+    const bool isTask = subroutine.subroutineKind == SubroutineKind::Task;
+
+    auto& context = getState().context;
+    auto& analysis = analyzeSubroutine(context, subroutine);
+
+    // Plain functions called directly by the procedure are already handled by
+    // getFunctionValUses, so for those we only need to look at what they call.
+    if (inTask || isTask || isClassMethod) {
+        auto isLocalOrMember = [&](const Symbol& symbol) {
+            auto scope = symbol.getParentScope();
+            while (scope && scope->asSymbol().kind == SymbolKind::StatementBlock)
+                scope = scope->asSymbol().getParentScope();
+
+            // Class members are tracked per object, not per process.
+            return scope == &subroutine ||
+                   (scope && scope->asSymbol().kind == SymbolKind::ClassType);
+        };
+
+        // Assignments in a task called by a single-driver procedure don't count
+        // as assignments by that procedure.
+        auto flags = (inTask || isTask) ? DriverFlags::ViaTaskCall : DriverFlags::None;
+        for (auto driver : analysis.getDrivers()) {
+            if (isLocalOrMember(driver->getSymbol()))
+                continue;
+
+            drivers.push_back(ValueDriver::create(context.alloc, driver->kind, driver->path,
+                                                  containingSymbol, flags, &expr.sourceRange));
+        }
+    }
+
+    for (auto call : analysis.getCallExpressions())
+        getTaskDrivers(*call, containingSymbol, inTask || isTask, visited, drivers);
+}
+
 void AnalysisManager::getTaskTimingControls(const CallExpression& expr,
                                             SmallSet<const SubroutineSymbol*, 2>& visited,
                                             SmallVectorBase<const Statement*>& controls) {
@@ -300,9 +355,7 @@ void AnalysisManager::getTaskTimingControls(const CallExpression& expr,
     }
 
     auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
-    if (subroutine.flags.has(MethodFlags::Pure | MethodFlags::InterfaceExtern |
-                             MethodFlags::DPIImport | MethodFlags::Randomize |
-                             MethodFlags::BuiltIn)) {
+    if (subroutine.flags.has(NoBodyMethodFlags)) {
         return;
     }
 

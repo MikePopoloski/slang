@@ -251,6 +251,10 @@ private:
                             SmallVectorBase<const ValueDriver*>& drivers,
                             SmallVectorBase<ReadRange>* reads);
 
+    void getTaskDrivers(const ast::CallExpression& expr, const ast::Symbol& containingSymbol,
+                        bool inTask, SmallSet<const ast::SubroutineSymbol*, 2>& visited,
+                        SmallVectorBase<const ValueDriver*>& drivers);
+
     void getTaskTimingControls(const ast::CallExpression& expr,
                                SmallSet<const ast::SubroutineSymbol*, 2>& visited,
                                SmallVectorBase<const ast::Statement*>& controls);

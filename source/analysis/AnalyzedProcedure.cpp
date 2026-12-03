@@ -244,6 +244,14 @@ AnalyzedProcedure::AnalyzedProcedure(AnalysisContext& context, const Symbol& ana
 
     buildSensitivityList(context, dfa, evalContext,
                          {drivers.data() + funcDriversStart, drivers.size() - funcDriversStart});
+
+    // Drivers from invoked tasks and class methods only matter for multiple-driver
+    // checks, so they are added after the sensitivity list is built.
+    if (analyzedSymbol.kind != SymbolKind::Subroutine) {
+        SmallSet<const SubroutineSymbol*, 2> visited;
+        for (auto call : dfaCalls)
+            manager.getTaskDrivers(*call, analyzedSymbol, /* inTask */ false, visited, drivers);
+    }
 }
 
 void AnalyzedProcedure::buildSensitivityList(AnalysisContext& context, DFAResults& dfa,

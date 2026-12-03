@@ -19,6 +19,13 @@ namespace slang::analysis {
 
 using namespace ast;
 
+/// Subroutines with any of these flags have no body to analyze.
+inline constexpr bitmask<MethodFlags> NoBodyMethodFlags = MethodFlags::Pure |
+                                                          MethodFlags::InterfaceExtern |
+                                                          MethodFlags::DPIImport |
+                                                          MethodFlags::Randomize |
+                                                          MethodFlags::BuiltIn;
+
 static bool hasUnusedAttrib(const Compilation& compilation, const Symbol& symbol) {
     for (auto attr : compilation.getAttributes(symbol)) {
         if (attr->name == "unused"sv || attr->name == "maybe_unused"sv)
@@ -184,9 +191,7 @@ struct AnalysisScopeVisitor {
             }
         };
 
-        if (symbol.flags.has(MethodFlags::Pure | MethodFlags::InterfaceExtern |
-                             MethodFlags::DPIImport | MethodFlags::Randomize |
-                             MethodFlags::BuiltIn)) {
+        if (symbol.flags.has(NoBodyMethodFlags)) {
             if (symbol.flags.has(MethodFlags::DPIImport))
                 checkUnused(symbol, diag::UnusedDPIImport, diag::UnusedDPIImport);
             else if (symbol.flags.has(MethodFlags::Pure | MethodFlags::Virtual))
