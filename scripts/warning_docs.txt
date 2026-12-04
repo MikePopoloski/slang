@@ -3307,6 +3307,19 @@ virtual class C;
 endclass
 ```
 
+-Wempty-class-params
+An empty parameter value assignment, `#()`, is applied to a class that is not
+parameterized. The LRM only allows parameter assignments for generic classes, so this
+is an error by default, but other tools accept it so it can be downgraded to a warning.
+```
+class C;
+endclass
+
+module m;
+    C #() c;
+endmodule
+```
+
 -Winvalid-clocking-delay
 A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
 time literal or a constant expression that evaluates to a non-negative integer value,

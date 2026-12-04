@@ -158,6 +158,25 @@ struct NamePlusLoc {
     SyntaxKind kind;
 };
 
+// Reports a parameter value assignment applied to a symbol that isn't a generic class.
+// An empty assignment, as in C#(), applied to a non-generic class is accepted by other
+// tools so it gets its own downgradable diagnostic. Returns true if the lookup can
+// continue, which is the case only for that empty class form.
+bool reportNotAGenericClass(const Scope& scope, const Symbol& symbol,
+                            const ParameterValueAssignmentSyntax& params, SourceRange range,
+                            LookupResult& result) {
+    const bool isEmptyClassParams = symbol.kind == SymbolKind::ClassType &&
+                                    params.parameters.empty();
+
+    auto& diag = result.addDiag(scope,
+                                isEmptyClassParams ? diag::EmptyClassParamAssignment
+                                                   : diag::NotAGenericClass,
+                                range);
+    diag << symbol.name;
+    diag.addNote(diag::NoteDeclarationHere, symbol.location);
+    return isEmptyClassParams;
+}
+
 // Checks whether the given symbol is a type parameter or a type defined by an
 // interface-based typedef. Either may resolve to a class type, but selecting a
 // type through one with :: is restricted [8.23].
@@ -883,10 +902,11 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
             }
         }
         else if (name.paramAssignments) {
-            auto& diag = result.addDiag(*context.scope, diag::NotAGenericClass, name.range);
-            diag << symbol->name;
-            diag.addNote(diag::NoteDeclarationHere, symbol->location);
-            return false;
+            if (!reportNotAGenericClass(*context.scope, *symbol, *name.paramAssignments, name.range,
+                                        result)) {
+                return false;
+            }
+            name.paramAssignments = nullptr;
         }
 
         // If this is a type alias, check its visibility.
@@ -1369,11 +1389,10 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
 
     if (result.found && name.paramAssignments) {
         if (result.found->kind != SymbolKind::GenericClassDef) {
-            auto& diag = result.addDiag(scope, diag::NotAGenericClass, syntax.sourceRange());
-            diag << result.found->name;
-            diag.addNote(diag::NoteDeclarationHere, result.found->location);
-
-            result.found = nullptr;
+            if (!reportNotAGenericClass(scope, *result.found, *name.paramAssignments,
+                                        syntax.sourceRange(), result)) {
+                result.found = nullptr;
+            }
         }
         else {
             auto& classDef = result.found->as<GenericClassDefSymbol>();

@@ -429,6 +429,37 @@ endmodule
     CHECK(diags[4].code == diag::GenericClassScopeResolution);
 }
 
+TEST_CASE("Empty parameter assignment for non-generic class can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    typedef int T;
+endclass
+
+typedef int I;
+
+module m;
+    C #() c1;
+    C #()::T t;
+    C #(1) c2;
+    I #() i;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    CHECK(m.find<VariableSymbol>("c1").getType().toString() == "C");
+    CHECK(m.find<VariableSymbol>("t").getType().getCanonicalType().toString() == "int");
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::EmptyClassParamAssignment);
+    CHECK(diags[1].code == diag::EmptyClassParamAssignment);
+    CHECK(diags[2].code == diag::NotAGenericClass);
+    CHECK(diags[3].code == diag::NotAGenericClass);
+}
+
 TEST_CASE("Generic class typedefs") {
     auto tree = SyntaxTree::fromText(R"(
 typedef class C;

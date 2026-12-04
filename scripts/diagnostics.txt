@@ -1037,6 +1037,7 @@ error NotAnInterfaceOrPort "'{}' is not an interface instance or interface port 
 error NotAGenvar "'{}' is not a genvar"
 error NotAClass "'{}' is not a class type"
 error NotAGenericClass "'{}' is not a generic class type"
+warning empty-class-params EmptyClassParamAssignment "'{}' is not a generic class type; an empty parameter assignment for it is non-standard"
 error NotASubroutine "'{}' is not a task or function"
 error DotOnType "cannot use dot operator on a type name"
 error UnknownMember "no member named '{}' in {}"
@@ -1393,7 +1394,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   missing-global-clocking qualified-pure-virtual-call const-reassign
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
-                  qualifier-not-first }
+                  qualifier-not-first empty-class-params }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1453,7 +1454,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
-                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first }
+                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
+                         empty-class-params }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
