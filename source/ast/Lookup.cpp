@@ -593,8 +593,8 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
     return true;
 }
 
-// Returns the instance standing for a virtual interface type whose body the
-// given scope is in, either directly or through instances that body holds.
+// If the given scope is nested within the body of a virtual interface instance
+// (possibly through other instances), returns that virtual interface instance.
 const InstanceSymbol* getContainingVirtualInstance(const Scope& scope) {
     for (auto curr = &scope; curr; curr = curr->asSymbol().getHierarchicalParent()) {
         auto& sym = curr->asSymbol();
@@ -607,9 +607,8 @@ const InstanceSymbol* getContainingVirtualInstance(const Scope& scope) {
     return nullptr;
 }
 
-// The instance standing for a virtual interface type has no place in the hierarchy,
-// so a name in it that reaches outside its body has nothing to resolve from. [25.9]
-// says such an interface cannot be used in a virtual interface.
+// Virtual interface instances aren't part of the design hierarchy, so names
+// within them that reach outside the interface body can't be resolved. [25.9]
 void reportVirtualIfaceHierRef(const InstanceSymbol& virtualInst, SourceRange nameRange,
                                const ASTContext& context, LookupResult& result) {
     auto& diag = result.addDiag(*context.scope, diag::VirtualIfaceHierRef, virtualInst.location);
@@ -705,6 +704,8 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
                 }
             }
 
+            // Don't search beyond a virtual interface instance; the scope
+            // it was created in isn't actually its parent in the hierarchy.
             if (inst->body.flags.has(InstanceFlags::Virtual)) {
                 virtualInst = inst;
                 break;

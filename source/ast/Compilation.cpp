@@ -2071,9 +2071,10 @@ void Compilation::parseParamOverrides(
     }
 }
 
-// DPI declarations that share a C identifier all link to one C symbol, so only
-// those in the design are compared. An uninstantiated scope links to nothing,
-// except in lint mode, where every scope counts as uninstantiated.
+// DPI methods with the same C identifier link to the same C symbol and so must
+// have matching signatures, but methods in uninstantiated scopes never get linked
+// and shouldn't participate. Lint mode treats every scope as uninstantiated, so
+// we compare all of them in that case.
 static bool isDPIInDesign(const Scope& scope) {
     return !scope.isUninstantiated() || scope.getCompilation().hasFlag(CompilationFlags::LintMode);
 }
@@ -2222,8 +2223,8 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         std::string_view cId = getCId(*scope, syntax->c_identifier, syntax->name);
         if (!cId.empty()) {
-            // An export outside the design is checked on its own above, but it is
-            // neither compared with the design's nor recorded as one of them.
+            // Exports in uninstantiated scopes aren't compared against other
+            // DPI methods and aren't included in the list of resolved exports.
             bool shouldRecordResolved = isDPIInDesign(*scope);
 
             if (shouldRecordResolved) {

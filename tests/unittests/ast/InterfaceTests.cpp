@@ -870,63 +870,79 @@ endmodule
     CHECK(diags[2].code == diag::VirtualIfaceHierRef);
 }
 
-TEST_CASE("Virtual interface hierarchical refs don't depend on where the type is written") {
-    auto check = [](std::string_view call, std::string_view typeWriter) {
-        std::string text = R"(
-module Child;
-  function void f(); endfunction
-endmodule
-
-interface Ifc;
-  function void g(); )";
-        text += call;
-        text += R"(; endfunction
-endinterface
-
-module Wrap;
-  Ifc ifc_inst();
-endmodule
-)";
-        text += typeWriter;
-
+TEST_CASE("Virtual interface hierarchical refs -- GH #2168") {
+    // The result shouldn't depend on whether the names would resolve
+    // from the scope in which the virtual interface type is declared.
+    auto check = [](std::string_view text) {
         auto tree = SyntaxTree::fromText(text);
         Compilation compilation;
         compilation.addSyntaxTree(tree);
 
         auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-        REQUIRE(diags.size() == 1);
+        REQUIRE(diags.size() == 2);
         CHECK(diags[0].code == diag::VirtualIfaceHierRef);
+        CHECK(diags[1].code == diag::VirtualIfaceHierRef);
     };
 
-    // Where the type is written, child_inst resolves.
-    auto inModule = R"(
+    check(R"(
+module Child;
+  function void f(); endfunction
+endmodule
+
+interface I1;
+  function void g(); child_inst.f(); endfunction
+endinterface
+
+interface I2;
+  function void g(); $root.m.child_inst.f(); endfunction
+endinterface
+
+module Wrap;
+  I1 i1();
+  I2 i2();
+endmodule
+
 module m;
   Child child_inst();
-  Wrap wrap_inst();
-  virtual Ifc vif = wrap_inst.ifc_inst;
+  Wrap w();
+  virtual I1 v1 = w.i1;
+  virtual I2 v2 = w.i2;
 endmodule
-)";
+)");
 
-    // Where the type is written, child_inst does not resolve.
-    auto inClass = R"(
+    check(R"(
+module Child;
+  function void f(); endfunction
+endmodule
+
+interface I1;
+  function void g(); child_inst.f(); endfunction
+endinterface
+
+interface I2;
+  function void g(); $root.m.child_inst.f(); endfunction
+endinterface
+
+module Wrap;
+  I1 i1();
+  I2 i2();
+endmodule
+
 class C;
-  virtual Ifc vif;
+  virtual I1 v1;
+  virtual I2 v2;
 endclass
 
 module m;
   Child child_inst();
-  Wrap wrap_inst();
+  Wrap w();
   initial begin
     automatic C c = new;
-    c.vif = wrap_inst.ifc_inst;
+    c.v1 = w.i1;
+    c.v2 = w.i2;
   end
 endmodule
-)";
-
-    for (auto call : {"child_inst.f()", "$root.m.child_inst.f()"}) {
-        check(call, inModule);
-        check(call, inClass);
-    }
+)");
 }
 
 TEST_CASE("Extern and export methods with instance caching") {

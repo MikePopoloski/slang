@@ -471,8 +471,7 @@ endmodule
     REQUIRE(exports.size() == 1);
     CHECK(exports[0].subroutine->getHierarchicalPath() == "top.u.inc");
 
-    // Lint mode has no design and treats every scope as uninstantiated,
-    // so it still compares all of them.
+    // In lint mode all scopes are uninstantiated but should still be compared.
     auto lintTree = SyntaxTree::fromText(R"(
 module m;
     import "DPI-C" function void c_inc(inout int v);
