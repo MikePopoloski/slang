@@ -864,11 +864,69 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 4);
-    CHECK(diags[0].code == diag::NonStaticClassMethod);
-    CHECK(diags[1].code == diag::UndeclaredIdentifier);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    CHECK(diags[1].code == diag::VirtualIfaceHierRef);
     CHECK(diags[2].code == diag::VirtualIfaceHierRef);
-    CHECK(diags[3].code == diag::VirtualIfaceHierRef);
+}
+
+TEST_CASE("Virtual interface hierarchical refs don't depend on where the type is written") {
+    auto check = [](std::string_view call, std::string_view typeWriter) {
+        std::string text = R"(
+module Child;
+  function void f(); endfunction
+endmodule
+
+interface Ifc;
+  function void g(); )";
+        text += call;
+        text += R"(; endfunction
+endinterface
+
+module Wrap;
+  Ifc ifc_inst();
+endmodule
+)";
+        text += typeWriter;
+
+        auto tree = SyntaxTree::fromText(text);
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::VirtualIfaceHierRef);
+    };
+
+    // Where the type is written, child_inst resolves.
+    auto inModule = R"(
+module m;
+  Child child_inst();
+  Wrap wrap_inst();
+  virtual Ifc vif = wrap_inst.ifc_inst;
+endmodule
+)";
+
+    // Where the type is written, child_inst does not resolve.
+    auto inClass = R"(
+class C;
+  virtual Ifc vif;
+endclass
+
+module m;
+  Child child_inst();
+  Wrap wrap_inst();
+  initial begin
+    automatic C c = new;
+    c.vif = wrap_inst.ifc_inst;
+  end
+endmodule
+)";
+
+    for (auto call : {"child_inst.f()", "$root.m.child_inst.f()"}) {
+        check(call, inModule);
+        check(call, inClass);
+    }
 }
 
 TEST_CASE("Extern and export methods with instance caching") {

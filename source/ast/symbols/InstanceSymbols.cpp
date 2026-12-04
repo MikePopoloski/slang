@@ -430,7 +430,8 @@ const InstanceSymbol* InstanceSymbol::createVirtual(
         paramBuilder.setAssignments(*paramAssignments, /* isFromConfig */ false);
 
     auto& result = *comp.emplace<InstanceSymbol>(comp, definition.name, loc, definition,
-                                                 paramBuilder, InstanceFlags::None, instanceDepth);
+                                                 paramBuilder, InstanceFlags::Virtual,
+                                                 instanceDepth);
 
     // Set the parent pointer so that traversing upwards still works to find
     // the instantiation scope. This "virtual" instance never actually gets
@@ -508,14 +509,14 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         auto& sym = currScope->asSymbol();
         if (sym.kind == SymbolKind::InstanceBody) {
             parentInst = &sym.as<InstanceBodySymbol>();
-            flags |= parentInst->flags & ~InstanceFlags::FromBind;
+            flags |= parentInst->flags & ~(InstanceFlags::FromBind | InstanceFlags::Virtual);
             break;
         }
 
         if (sym.kind == SymbolKind::CheckerInstanceBody) {
             auto& body = sym.as<CheckerInstanceBodySymbol>();
             inChecker = true;
-            flags |= body.flags & ~InstanceFlags::FromBind;
+            flags |= body.flags & ~(InstanceFlags::FromBind | InstanceFlags::Virtual);
             currScope = body.parentInstance->getParentScope();
             continue;
         }
