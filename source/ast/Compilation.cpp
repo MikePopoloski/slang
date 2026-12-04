@@ -2071,6 +2071,13 @@ void Compilation::parseParamOverrides(
     }
 }
 
+// DPI declarations that share a C identifier all link to one C symbol, so only
+// those in the design are compared. An uninstantiated scope links to nothing,
+// except in lint mode, where every scope counts as uninstantiated.
+static bool isDPIInDesign(const Scope& scope) {
+    return !scope.isUninstantiated() || scope.getCompilation().hasFlag(CompilationFlags::LintMode);
+}
+
 static bool checkSignaturesMatch(const SubroutineSymbol& a, const SubroutineSymbol& b) {
     if (a.subroutineKind != b.subroutineKind || a.flags != b.flags)
         return false;
@@ -2120,7 +2127,7 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         auto& dis = syntax->as<DPIImportSyntax>();
         std::string_view cId = getCId(*scope, dis.c_identifier, dis.method->name->getLastToken());
-        if (cId.empty())
+        if (cId.empty() || !isDPIInDesign(*scope))
             continue;
 
         auto [it, inserted] = nameMap.emplace(cId, sub);
@@ -2215,11 +2222,13 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         std::string_view cId = getCId(*scope, syntax->c_identifier, syntax->name);
         if (!cId.empty()) {
-            bool shouldRecordResolved = true;
+            // An export outside the design is checked on its own above, but it is
+            // neither compared with the design's nor recorded as one of them.
+            bool shouldRecordResolved = isDPIInDesign(*scope);
 
-            auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
-            if (!nameInserted) {
-                if (!checkSignaturesMatch(sub, *nameIt->second)) {
+            if (shouldRecordResolved) {
+                auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
+                if (!nameInserted && !checkSignaturesMatch(sub, *nameIt->second)) {
                     auto& diag = scope->addDiag(diag::DPISignatureMismatch, syntax->name.range());
                     diag << cId;
                     diag.addNote(diag::NotePreviousDefinition, nameIt->second->location);

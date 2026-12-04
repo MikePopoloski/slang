@@ -430,6 +430,67 @@ endmodule
     CHECK(diags[5].code == diag::DPIExportDuplicateCId);
 }
 
+TEST_CASE("DPI signatures in uninstantiated scopes are not compared") {
+    auto tree = SyntaxTree::fromText(R"(
+module used;
+    import "DPI-C" function void c_inc(inout int v);
+    export "DPI-C" function inc;
+    function void inc(inout int v); v++; endfunction
+endmodule
+
+module unused;
+    import "DPI-C" function void c_inc(input int v);
+    export "DPI-C" function inc;
+    function void inc(input int v); endfunction
+
+    export "DPI-C" task f;
+    function void f; endfunction
+endmodule
+
+module top;
+    if (0) begin : g
+        import "DPI-C" function void c_dec(input int v);
+    end
+    import "DPI-C" function void c_dec(inout int v);
+
+    used u();
+endmodule
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("top");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DPIExportKindMismatch);
+
+    auto exports = compilation.getDPIExports();
+    REQUIRE(exports.size() == 1);
+    CHECK(exports[0].subroutine->getHierarchicalPath() == "top.u.inc");
+
+    // Lint mode has no design and treats every scope as uninstantiated,
+    // so it still compares all of them.
+    auto lintTree = SyntaxTree::fromText(R"(
+module m;
+    import "DPI-C" function void c_inc(inout int v);
+    import "DPI-C" c_inc = function void c_inc2(input int v);
+endmodule
+)");
+
+    CompilationOptions lintOptions;
+    lintOptions.flags |= CompilationFlags::LintMode;
+
+    Compilation lintCompilation(lintOptions);
+    lintCompilation.addSyntaxTree(lintTree);
+
+    auto& lintDiags = lintCompilation.getAllDiagnostics();
+    REQUIRE(lintDiags.size() == 1);
+    CHECK(lintDiags[0].code == diag::DPISignatureMismatch);
+}
+
 TEST_CASE("Non-const subroutine check failures") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
