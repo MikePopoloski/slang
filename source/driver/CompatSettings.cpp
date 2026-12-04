@@ -154,6 +154,7 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::ParameterDoesNotExist,
                  diag::Redefinition,
                  diag::RedefinitionDifferentType,
+                 diag::EmptyClassParamAssignment,
                  diag::QualifierNotFirst,
              }) {
             diagEngine.setBaselineSeverity(d, DiagnosticSeverity::Error);

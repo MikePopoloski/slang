@@ -982,6 +982,7 @@ error NotAnInterfaceOrPort "'{}' is not an interface instance or interface port 
 error NotAGenvar "'{}' is not a genvar"
 error NotAClass "'{}' is not a class type"
 error NotAGenericClass "'{}' is not a generic class type"
+warning empty-class-params EmptyClassParamAssignment "'{}' is not a generic class type; an empty parameter assignment for it is non-standard"
 error NotASubroutine "'{}' is not a task or function"
 error DotOnType "cannot use dot operator on a type name"
 error UnknownMember "no member named '{}' in {}"
@@ -1318,7 +1319,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   format-too-many-args clockvar-target-assign cross-ident-in-binsof ref-arg-in-fork-join
                   cannot-index-scalar string-in-constraint virtual-arg-name-mismatch undefined-param-override
                   redefinition redefinition-different-type command-line
-                  qualifier-not-first }
+                  qualifier-not-first empty-class-params }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
