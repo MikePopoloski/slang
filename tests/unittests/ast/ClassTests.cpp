@@ -6415,3 +6415,78 @@ endmodule
     CHECK(diags[0].code == diag::NoImplicitConversion);
     CHECK(diags[1].code == diag::NoImplicitConversion);
 }
+
+TEST_CASE("super.new inside begin-end blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+class base;
+    function new(string name);
+    endfunction
+endclass
+
+class A extends base;
+    function new(string name);
+        begin
+            super.new(name);
+        end
+    endfunction
+endclass
+
+class B extends base;
+    function new(string name);
+        int i;
+        begin : blk
+            int j;
+            begin
+                super.new(name);
+                j = 1;
+            end
+        end
+    endfunction
+endclass
+
+class C extends base;
+    function new(string name);
+        blah();
+        begin
+            super.new(name);
+        end
+    endfunction
+
+    function void blah();
+    endfunction
+endclass
+
+class D extends base;
+    function new(string name);
+        fork
+            super.new(name);
+        join_none
+    endfunction
+endclass
+
+module top;
+    A a = new("a");
+    B b = new("b");
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string str = "\n" + report(diags);
+    CHECK(str == R"(
+source:20:13: warning: unnamed 'begin'/'end' block has no effect here [-Wunnecessary-block]
+            begin
+            ^~~~~
+source:31:9: warning: unnamed 'begin'/'end' block has no effect here [-Wunnecessary-block]
+        begin
+        ^~~~~
+source:32:19: error: super class constructor can only be called from the first statement in a derived class's constructor
+            super.new(name);
+            ~~~~~~^~~
+source:43:19: error: super class constructor can only be called from the first statement in a derived class's constructor
+            super.new(name);
+            ~~~~~~^~~
+)");
+}

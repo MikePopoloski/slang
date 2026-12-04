@@ -10,6 +10,7 @@
 #include "ParameterBuilder.h"
 
 #include "slang/ast/ASTSerializer.h"
+#include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Constraints.h"
 #include "slang/ast/expressions/AssignmentExpressions.h"
@@ -613,6 +614,45 @@ void ClassType::handleExtends(const ExtendsClauseSyntax& extendsClause, const AS
     }
 }
 
+// The super.new call must be the first statement in the constructor,
+// though it's allowed to be nested inside of sequential blocks
+// as long as it's still the first statement within them.
+static const Expression* findSuperNewCall(const Statement& stmt) {
+    switch (stmt.kind) {
+        case StatementKind::ExpressionStatement: {
+            auto& expr = stmt.as<ExpressionStatement>().expr;
+            if (expr.kind == ExpressionKind::NewClass && expr.as<NewClassExpression>().isSuperClass)
+                return &expr;
+            return nullptr;
+        }
+        case StatementKind::Block: {
+            auto& block = stmt.as<BlockStatement>();
+            if (block.blockKind == StatementBlockKind::Sequential)
+                return findSuperNewCall(block.body);
+            return nullptr;
+        }
+        case StatementKind::List:
+            for (auto item : stmt.as<StatementList>().list) {
+                if (item->kind != StatementKind::VariableDeclaration)
+                    return findSuperNewCall(*item);
+            }
+            return nullptr;
+        default:
+            return nullptr;
+    }
+}
+
+static bool hasMisplacedSuperNew(const Statement& body) {
+    bool result = false;
+    body.visit(makeVisitor([&](auto& visitor, const NewClassExpression& expr) {
+        if (expr.isSuperClass)
+            result = true;
+        else
+            visitor.visitDefault(expr);
+    }));
+    return result;
+}
+
 const Expression* ClassType::getBaseConstructorCall() const {
     if (baseConstructorCall)
         return *baseConstructorCall;
@@ -638,16 +678,6 @@ const Expression* ClassType::getBaseConstructorCall() const {
     bool constructorHasDefault = false;
     auto ourConstructor = getConstructor();
     if (ourConstructor) {
-        auto checkForSuperNew = [&](const Statement& stmt) {
-            if (stmt.kind == StatementKind::ExpressionStatement) {
-                auto& expr = stmt.as<ExpressionStatement>().expr;
-                if (expr.kind == ExpressionKind::NewClass &&
-                    expr.as<NewClassExpression>().isSuperClass) {
-                    callExpr = &expr;
-                }
-            }
-        };
-
         // If the body is invalid, early out now so we don't report
         // spurious errors on top of it.
         constructorHasDefault = ourConstructor->flags.has(MethodFlags::DefaultedSuperArg);
@@ -655,17 +685,7 @@ const Expression* ClassType::getBaseConstructorCall() const {
         if (body.bad())
             return nullptr;
 
-        if (body.kind != StatementKind::List) {
-            checkForSuperNew(body);
-        }
-        else {
-            for (auto stmt : body.as<StatementList>().list) {
-                if (stmt->kind != StatementKind::VariableDeclaration) {
-                    checkForSuperNew(*stmt);
-                    break;
-                }
-            }
-        }
+        callExpr = findSuperNewCall(body);
     }
 
     ASTContext context(*this, LookupLocation(this, uint32_t(headerIndex)));
@@ -714,6 +734,12 @@ const Expression* ClassType::getBaseConstructorCall() const {
     if (baseConstructor && !callExpr && !constructorHasDefault) {
         for (auto arg : baseConstructor->as<SubroutineSymbol>().getArguments()) {
             if (!arg->getDefaultValue()) {
+                // If there is a misplaced super.new call somewhere in the
+                // constructor, the parser already reported an error about it
+                // so don't pile on with another one here.
+                if (ourConstructor && hasMisplacedSuperNew(ourConstructor->getBody()))
+                    return nullptr;
+
                 auto& diag = context.addDiag(diag::BaseConstructorNotCalled,
                                              extendsClause.sourceRange());
                 diag << name << baseClass->name;
