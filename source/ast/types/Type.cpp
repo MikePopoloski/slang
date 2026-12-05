@@ -559,6 +559,11 @@ bool Type::isMatching(const Type& rhs) const {
                 return false;
             }
         }
+        else if (l->kind == SymbolKind::DPIOpenArrayType) {
+            // Packed and unpacked open arrays don't match.
+            if (l->as<DPIOpenArrayType>().isPacked != r->as<DPIOpenArrayType>().isPacked)
+                return false;
+        }
         else if (l->kind == SymbolKind::AssociativeArrayType) {
             // If associative, index types must match.
             auto li = l->getAssociativeIndexType();
@@ -908,6 +913,10 @@ bool Type::isIdenticalStructUnion(const Type& rhs) const {
         return false;
 
     if (!lt.isStruct() && !lt.isUnion())
+        return false;
+
+    // Packed structs and unions can be declared signed.
+    if (lt.isIntegral() && lt.isSigned() != rt.isSigned())
         return false;
 
     auto lr = lt.as<Scope>().membersOfType<FieldSymbol>();

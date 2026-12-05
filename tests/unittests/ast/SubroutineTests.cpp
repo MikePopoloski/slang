@@ -1031,3 +1031,30 @@ endmodule
     CHECK(lifetime("s.p1.g.f") == VariableLifetime::Automatic);
     CHECK(lifetime("s.g.f") == VariableLifetime::Static);
 }
+
+TEST_CASE("DPI signature mismatch between packed and unpacked open arrays") {
+    auto tree = SyntaxTree::fromText(R"(
+package p1;
+    import "DPI-C" function void f(input bit [] a);
+endpackage
+
+package p2;
+    import "DPI-C" function void f(input bit a[]);
+endpackage
+
+module top;
+    bit arr[2];
+    initial begin
+        p1::f(1);
+        p2::f(arr);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DPISignatureMismatch);
+}

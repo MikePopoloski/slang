@@ -4122,3 +4122,29 @@ endmodule
     for (auto& d : diags)
         CHECK(d.code == diag::PackedDimsOnPredefinedType);
 }
+
+TEST_CASE("Identical packed struct and union types must have the same signedness") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef struct packed signed { logic [3:0] a; } s1_t;
+    typedef struct packed { logic [3:0] a; } s2_t;
+    typedef struct packed signed { logic [3:0] a; } s3_t;
+    typedef union packed signed { logic [3:0] a; } u1_t;
+    typedef union packed { logic [3:0] a; } u2_t;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    auto& s1 = top.find<TypeAliasType>("s1_t");
+    auto& s2 = top.find<TypeAliasType>("s2_t");
+    auto& s3 = top.find<TypeAliasType>("s3_t");
+    auto& u1 = top.find<TypeAliasType>("u1_t");
+    auto& u2 = top.find<TypeAliasType>("u2_t");
+    CHECK(!s1.isIdenticalStructUnion(s2));
+    CHECK(s1.isIdenticalStructUnion(s3));
+    CHECK(!u1.isIdenticalStructUnion(u2));
+}
