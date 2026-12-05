@@ -404,7 +404,7 @@ error VirtualArgNoDerivedDefault "virtual method argument '{}' does not provide 
 error VirtualArgDirectionMismatch "direction of virtual method argument '{}' differs from the direction given in its superclass method"
 error BaseConstructorDuplicate "cannot provide both 'super.new' as well as class constructor arguments in 'extends' clause"
 error BaseConstructorNotCalled "class '{}' must provide arguments for constructing base class '{}' via 'super.new' or the 'extends' clause"
-error ConstVarNoInitializer "constant variable must have an initializer"
+warning const-no-initializer ConstVarNoInitializer "constant variable must have an initializer"
 error StaticConstNoInitializer "static constant class properties must have initializers"
 error PureInAbstract "pure virtual methods can only be declared in virtual classes"
 error PureConstraintInAbstract "pure constraints can only be declared in virtual classes"
@@ -1319,7 +1319,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   format-too-many-args clockvar-target-assign cross-ident-in-binsof ref-arg-in-fork-join
                   cannot-index-scalar string-in-constraint virtual-arg-name-mismatch undefined-param-override
                   redefinition redefinition-different-type command-line
-                  qualifier-not-first empty-class-params }
+                  qualifier-not-first empty-class-params
+                  const-no-initializer }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
