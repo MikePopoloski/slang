@@ -3320,6 +3320,17 @@ module m;
 endmodule
 ```
 
+-Wrandomize-override-visibility
+A `pre_randomize` or `post_randomize` override is declared `protected` or `local`. The LRM
+requires these overrides to be public, so this is an error by default, but other tools
+accept it so it can be downgraded to a warning.
+```
+class C;
+    protected function void pre_randomize();
+    endfunction
+endclass
+```
+
 -Wgeneric-class-scope
 A generic class is referenced with the `::` scope operator without providing parameter
 assignments, outside of the class itself. The LRM requires parameter assignments here

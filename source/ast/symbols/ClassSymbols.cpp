@@ -283,10 +283,16 @@ void ClassType::addBuiltInMethods(const Scope& scope) {
 
 void ClassType::inheritMembers(function_ref<void(const Symbol&)> insertCB) const {
     // Check for invalid overrides of the special pre and post randomize methods.
-    auto checkOverride = [](auto& s) {
-        return s.subroutineKind == SubroutineKind::Function && s.getArguments().empty() &&
-               s.getReturnType().isVoid() && s.visibility == Visibility::Public &&
-               s.flags == MethodFlags::None;
+    // Non-public visibility is checked separately since other tools allow it.
+    auto checkOverride = [&](auto& s, std::string_view funcName) {
+        if (s.subroutineKind != SubroutineKind::Function || !s.getArguments().empty() ||
+            !s.getReturnType().isVoid() || s.flags != MethodFlags::None) {
+            return false;
+        }
+
+        if (s.visibility != Visibility::Public)
+            addDiag(diag::NonPublicRandomizeOverride, s.location) << funcName;
+        return true;
     };
 
     auto checkPrePost = [&](std::string_view funcName) {
@@ -303,14 +309,14 @@ void ClassType::inheritMembers(function_ref<void(const Symbol&)> insertCB) const
             if (s.flags.has(MethodFlags::BuiltIn))
                 return;
 
-            if (checkOverride(s)) {
+            if (checkOverride(s, funcName)) {
                 const_cast<SubroutineSymbol&>(s).flags |= MethodFlags::PrePostRandomize;
                 return;
             }
         }
         else if (sym->kind == SymbolKind::MethodPrototype) {
             auto& s = sym->as<MethodPrototypeSymbol>();
-            if (checkOverride(s)) {
+            if (checkOverride(s, funcName)) {
                 const_cast<MethodPrototypeSymbol&>(s).flags |= MethodFlags::PrePostRandomize;
                 return;
             }

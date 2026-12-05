@@ -441,6 +441,7 @@ error VarDeclWithDelay "cannot specify a net delay for a variable declaration"
 error InvalidRandType "{} is not a valid type for a '{}' property"
 error InvalidMethodOverride "cannot override built-in method '{}'"
 error InvalidRandomizeOverride "override for '{}' should be a public non-static function that returns void and takes no parameters"
+warning randomize-override-visibility NonPublicRandomizeOverride "override for '{}' should be public"
 error MismatchStaticConstraint "mismatch of 'static' keyword between constraint prototype and declaration"
 error MismatchConstraintSpecifiers "mismatch of override specifiers between constraint prototype and declaration"
 error DPIRefArg "DPI subroutines cannot have 'ref' arguments"
@@ -1396,7 +1397,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
                   qualifier-not-first empty-class-params
-                  const-no-initializer generic-class-scope nonstandard-pattern-context }
+                  const-no-initializer generic-class-scope nonstandard-pattern-context
+                  randomize-override-visibility }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1458,7 +1460,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
                          empty-class-params const-no-initializer generic-class-scope
-                         nonstandard-pattern-context }
+                         nonstandard-pattern-context randomize-override-visibility }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
