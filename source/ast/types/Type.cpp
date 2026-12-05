@@ -1199,9 +1199,13 @@ std::string Type::toString() const {
 }
 
 size_t Type::hash() const {
-    size_t h = size_t(kind);
     auto& ct = getCanonicalType();
+    size_t h = size_t(ct.kind);
     if (ct.isIntegral()) {
+        // Don't include the kind for integral types; predefined integers
+        // and packed vectors can be matching types (e.g. int and bit signed [31:0]),
+        // so they must hash the same.
+        h = 0;
         auto& it = ct.as<IntegralType>();
         hash_combine(h, it.isSigned, it.isFourState, it.bitWidth);
     }
