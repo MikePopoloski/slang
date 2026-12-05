@@ -660,6 +660,10 @@ Expression& DataTypeExpression::fromSyntax(Compilation& compilation, const DataT
     return *compilation.emplace<DataTypeExpression>(type, syntax.sourceRange());
 }
 
+bool TypeReferenceExpression::isEquivalentImpl(const TypeReferenceExpression& rhs) const {
+    return targetType.isMatching(rhs.targetType);
+}
+
 void TypeReferenceExpression::serializeTo(ASTSerializer& serializer) const {
     serializer.write("targetType", targetType);
 }
