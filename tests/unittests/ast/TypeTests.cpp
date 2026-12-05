@@ -4225,3 +4225,186 @@ endmodule
     auto& m2 = top.find<InstanceSymbol>("m2");
     CHECK(&m1.body != &m2.body);
 }
+
+TEST_CASE("Relaxed array state conversions compat flag") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { logic [3:0] a; } ls_t;
+    typedef struct { bit [3:0] a; } bs_t;
+    typedef enum logic [3:0] { E0, E1 } le_t;
+    typedef logic [3:0] l4arr_t[2];
+
+    task automatic read_counters(output logic [63:0] values[32]);
+        foreach (values[i]) values[i] = '0;
+    endtask
+    task automatic take_in(input logic [3:0] v[2]); endtask
+    task automatic take_ref(ref logic [3:0] v[2]); endtask
+    function automatic l4arr_t get_arr; return '{4'h1, 4'h2}; endfunction
+
+    bit [63:0] counters[32];
+    logic [3:0] l4[2];
+    bit [3:0] b4[2];
+    bit [3:0] b4x3[3];
+    bit [3:0] b4d[];
+    bit [3:0] b4q[$];
+    bit [3:0] b4_2d[2][2];
+    logic [3:0] l4_2d[2][2];
+    bit [3:0] aab[int];
+    logic [3:0] aal[int];
+    logic [3:0] aal_s[string];
+    logic signed [3:0] ls4[2];
+    int i2[2];
+    logic [31:0] l32[2];
+    bit [7:0] b8[1];
+    logic [1:0] l2[4];
+    bs_t bsa[2];
+    ls_t lsa[2];
+    le_t lea[2];
+    logic [7:0] pk8;
+
+    initial begin
+        // These are allowed.
+        read_counters(counters);
+        b4 = l4;
+        l4 = b4;
+        take_in(b4);
+        b4 = get_arr();
+        b4d = l4;
+        b4q = l4;
+        b4_2d = l4_2d;
+        aab = aal;
+
+        // These are not.
+        aab = aal_s;
+        ls4 = b4;
+        i2 = l32;
+        b8 = l2;
+        b4x3 = l4;
+        bsa = lsa;
+        lea = l4;
+        b4 = pk8;
+        take_ref(b4);
+    end
+endmodule
+)");
+
+    CompilationOptions options;
+    options.flags |= CompilationFlags::RelaxArrayStateConversions;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 9);
+    CHECK(diags[0].code == diag::BadAssignment);
+    CHECK(diags[1].code == diag::NoImplicitConversion);
+    CHECK(diags[2].code == diag::NoImplicitConversion);
+    CHECK(diags[3].code == diag::NoImplicitConversion);
+    CHECK(diags[4].code == diag::BadAssignment);
+    CHECK(diags[5].code == diag::NoImplicitConversion);
+    CHECK(diags[6].code == diag::NoImplicitConversion);
+    CHECK(diags[7].code == diag::NoImplicitConversion);
+    CHECK(diags[8].code == diag::RefTypeMismatch);
+}
+
+TEST_CASE("Relaxed array state conversions constant evaluation") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic bit [3:0] fixed_conv(int i);
+        logic [3:0] l[2] = '{4'b1x01, 4'b0z11};
+        bit [3:0] b[2];
+        b = l;
+        return b[i];
+    endfunction
+
+    function automatic bit [3:0] queue_conv(int i);
+        logic [3:0] l[2] = '{4'b1x01, 4'b0z11};
+        bit [3:0] q[$];
+        q = l;
+        return q[i];
+    endfunction
+
+    function automatic logic [3:0] to_four_state(int i);
+        bit [3:0] b[] = '{4'h5, 4'ha};
+        logic [3:0] l[2];
+        l = b;
+        return l[i];
+    endfunction
+
+    function automatic bit [3:0] nested_conv(int i, int j);
+        logic [3:0] l[2][2] = '{'{4'hx, 4'h1}, '{4'b10z1, 4'h3}};
+        bit [3:0] b[2][2];
+        b = l;
+        return b[i][j];
+    endfunction
+
+    function automatic bit [3:0] assoc_conv(int i);
+        logic [3:0] l[int];
+        bit [3:0] b[int];
+        l[3] = 4'bx1x1;
+        l[7] = 4'h7;
+        b = l;
+        return b[i];
+    endfunction
+
+    localparam bit [3:0] f0 = fixed_conv(0);
+    localparam bit [3:0] f1 = fixed_conv(1);
+    localparam bit [3:0] q0 = queue_conv(0);
+    localparam bit [3:0] q1 = queue_conv(1);
+    localparam logic [3:0] t1 = to_four_state(1);
+    localparam bit [3:0] n00 = nested_conv(0, 0);
+    localparam bit [3:0] n10 = nested_conv(1, 0);
+    localparam bit [3:0] n11 = nested_conv(1, 1);
+    localparam bit [3:0] a3 = assoc_conv(3);
+    localparam bit [3:0] a7 = assoc_conv(7);
+endmodule
+)");
+
+    CompilationOptions options;
+    options.flags |= CompilationFlags::RelaxArrayStateConversions;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto val = [&](std::string_view name) {
+        return m.find<ParameterSymbol>(name).getValue().integer().as<uint64_t>().value();
+    };
+
+    CHECK(val("f0") == 0b1001);
+    CHECK(val("f1") == 0b0011);
+    CHECK(val("q0") == 0b1001);
+    CHECK(val("q1") == 0b0011);
+    CHECK(val("t1") == 0xa);
+    CHECK(val("n00") == 0);
+    CHECK(val("n10") == 0b1001);
+    CHECK(val("n11") == 3);
+    CHECK(val("a3") == 0b0101);
+    CHECK(val("a7") == 7);
+}
+
+TEST_CASE("Array state conversions disallowed without compat flag") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    task automatic read_counters(output logic [63:0] values[32]);
+    endtask
+
+    bit [63:0] counters[32];
+    logic [3:0] la[2];
+    bit [3:0] ba[2];
+    initial begin
+        read_counters(counters);
+        ba = la;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::BadAssignment);
+    CHECK(diags[1].code == diag::NoImplicitConversion);
+}

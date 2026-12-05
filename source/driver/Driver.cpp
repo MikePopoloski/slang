@@ -379,6 +379,9 @@ void Driver::addStandardArgs() {
     addCompFlag(CompilationFlags::InferInputPortsAsVars, "--infer-input-ports-as-vars",
                 "Infer ANSI input ports that have an explicit data type as variables instead "
                 "of nets. By default such ports are treated as nets, following the LRM.");
+    addCompFlag(CompilationFlags::RelaxArrayStateConversions, "--relax-array-state-conversions",
+                "Allow assignments between unpacked arrays whose element types are equivalent "
+                "except for four-statedness, such as 'bit [7:0] a[4]' and 'logic [7:0] b[4]'");
 
     cmdLine.setGroup("Actions");
     addCompFlag(CompilationFlags::LintMode, "--lint-only",

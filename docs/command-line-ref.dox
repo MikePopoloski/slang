@@ -753,6 +753,28 @@ endmodule
 
 This option is enabled automatically when `--compat=vcs` or `--compat=all` is used.
 
+`--relax-array-state-conversions`
+
+Allow assignments between unpacked arrays whose element types are equivalent except that
+one is two-state and the other is four-state. The LRM requires the element types of such
+arrays to be equivalent, but some tools allow this anyway and convert each element, turning
+X and Z bits into zeros when the target is two-state. The arrays must otherwise be
+assignment compatible: element widths and signedness must match, enum and struct element
+types must still be equivalent, and associative arrays must have equivalent index types.
+Arguments passed to `ref` ports still require equivalent types.
+
+@code{.sv}
+module m;
+    task automatic t(output logic [63:0] values[32]);
+    endtask
+
+    bit [63:0] counters[32];
+    initial t(counters);
+endmodule
+@endcode
+
+This option is enabled automatically when `--compat=vcs` or `--compat=all` is used.
+
 `--cmd-ignore <vendor_cmd>,<N>`
 
 Define rule to ignore vendor command &lt;vendor_cmd> with its following &lt;N> parameters.
