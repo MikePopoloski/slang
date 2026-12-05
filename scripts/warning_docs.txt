@@ -3320,6 +3320,22 @@ module m;
 endmodule
 ```
 
+-Wgeneric-class-scope
+A generic class is referenced with the `::` scope operator without providing parameter
+assignments, outside of the class itself. The LRM requires parameter assignments here
+(even if empty, as in `C#()::`), so this is an error by default, but other tools accept
+it so it can be downgraded to a warning, in which case the default specialization is used.
+```
+class C #(type T = int);
+    static function void run();
+    endfunction
+endclass
+
+module m;
+    initial C::run();
+endmodule
+```
+
 -Wconst-no-initializer
 A `const` variable is declared without an initializer. The LRM requires one, so this is
 an error by default, but other tools accept it so it can be downgraded to a warning, in

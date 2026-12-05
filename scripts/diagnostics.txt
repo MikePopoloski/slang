@@ -1064,7 +1064,7 @@ error NestedNonStaticClassMethod "call to non-static member function without obj
 error NonStaticClassPropertyNotDerived "invalid use of non-static class property '{}' from class '{}', which does not derive from '{}'"
 error NonStaticClassMethodNotDerived "call to non-static member function '{}' without object handle from class '{}', which does not derive from '{}'"
 error NoDefaultSpecialization "generic class '{}' does not have a default specialization because some parameters have no default value"
-error GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
+warning generic-class-scope GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
 error InvalidThisHandle "invalid use of 'this' outside of a non-static method"
 error LocalMemberAccess "'{}' is a local member of '{}'"
 error ProtectedMemberAccess "'{}' is a protected member of '{}'"
@@ -1395,7 +1395,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
                   qualifier-not-first empty-class-params
-                  const-no-initializer }
+                  const-no-initializer generic-class-scope }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1456,7 +1456,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
-                         empty-class-params const-no-initializer }
+                         empty-class-params const-no-initializer generic-class-scope }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

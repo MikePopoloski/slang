@@ -460,6 +460,39 @@ endmodule
     CHECK(diags[3].code == diag::NotAGenericClass);
 }
 
+TEST_CASE("Generic class scope resolution without parameters can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+class helper #(type T = int, int P = 3);
+    static function int run();
+        return P;
+    endfunction
+endclass
+
+class D #(int r);
+    localparam int q = r;
+endclass
+
+module top;
+    localparam int p1 = helper::run();
+    localparam int p2 = helper::P;
+    localparam int p3 = D::q;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p1").getValue().integer() == 3);
+    CHECK(m.find<ParameterSymbol>("p2").getValue().integer() == 3);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::GenericClassScopeResolution);
+    CHECK(diags[1].code == diag::GenericClassScopeResolution);
+    CHECK(diags[2].code == diag::NoDefaultSpecialization);
+}
+
 TEST_CASE("Generic class typedefs") {
     auto tree = SyntaxTree::fromText(R"(
 typedef class C;
