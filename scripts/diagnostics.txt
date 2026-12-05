@@ -663,6 +663,7 @@ error NotBooleanConvertible "value of type {} is not convertible to a boolean pr
 error EnumValueSizeMismatch "expression width of {} does not exactly match declared enum type width of {}"
 error NoCommonComparisonType "{} expression of type {} is not comparable to common type {}"
 error AssignmentPatternNoContext "assignment pattern target type cannot be deduced in this context"
+warning nonstandard-pattern-context ComparisonPatternInferredType "inferring type {} for an assignment pattern in a comparison is non-standard"
 error BadAssignmentPatternType "invalid target type {} for assignment pattern"
 warning nonstandard-pattern-type NonstandardPatternType "constant expression pattern of non-integral type {} is non-standard"
 warning lhs-pattern-width LValuePatternElemType "left-hand assignment pattern element of type {} should be a bit-stream type with the same number of bits as {}"
@@ -1395,7 +1396,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   automatic-class-property nonprocedural-assign blocking-in-always-ff
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
                   qualifier-not-first empty-class-params
-                  const-no-initializer generic-class-scope }
+                  const-no-initializer generic-class-scope nonstandard-pattern-context }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1456,13 +1457,14 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          missing-global-clocking qualified-pure-virtual-call
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
-                         empty-class-params const-no-initializer generic-class-scope }
+                         empty-class-params const-no-initializer generic-class-scope
+                         nonstandard-pattern-context }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign }
+                     nonprocedural-assign nonstandard-pattern-context }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

@@ -572,10 +572,37 @@ Expression& BinaryExpression::fromSyntax(Compilation& compilation,
     auto& syntaxRight = *syntax.right;
 
     auto op = OpInfo::getBinary(syntax.kind);
-    if (op == BinaryOperator::Equality || op == BinaryOperator::Inequality ||
-        op == BinaryOperator::CaseEquality || op == BinaryOperator::CaseInequality) {
+    const bool isEquality = op == BinaryOperator::Equality || op == BinaryOperator::Inequality ||
+                            op == BinaryOperator::CaseEquality ||
+                            op == BinaryOperator::CaseInequality;
+    if (isEquality)
         flags |= ASTFlags::AllowTypeReferences;
 
+    auto isUntypedPattern = [](const ExpressionSyntax& expr) {
+        return expr.kind == SyntaxKind::AssignmentPatternExpression &&
+               !expr.as<AssignmentPatternExpressionSyntax>().type;
+    };
+
+    if (isEquality && isUntypedPattern(syntaxLeft) != isUntypedPattern(syntaxRight)) {
+        // An assignment pattern without an explicit type has no context here, but
+        // other tools infer its type from the other operand. Support that with a
+        // diagnostic that is an error by default but can be downgraded.
+        const bool leftIsPattern = isUntypedPattern(syntaxLeft);
+        auto& patternSyntax = leftIsPattern ? syntaxLeft : syntaxRight;
+        auto& other = create(compilation, leftIsPattern ? syntaxRight : syntaxLeft, context, flags);
+
+        // If the other operand is bad its error type will suppress further
+        // errors from binding the pattern.
+        auto& pattern = create(compilation, patternSyntax, context, flags, other.type);
+        if (!other.bad() && !pattern.bad()) {
+            context.addDiag(diag::ComparisonPatternInferredType, patternSyntax.sourceRange())
+                << *other.type;
+        }
+
+        lhs = leftIsPattern ? &pattern : &other;
+        rhs = leftIsPattern ? &other : &pattern;
+    }
+    else if (isEquality) {
         // Special case to handle comparing a virtual interface with an
         // actual instance. We can't normally bind to an instance from
         // an expression so we need to explicitly try that separately here.

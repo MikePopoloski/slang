@@ -4538,6 +4538,43 @@ endmodule
     CHECK(diags[1].code == diag::BareAssociativePattern);
 }
 
+TEST_CASE("Untyped assignment pattern in comparison infers type from other operand") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef int unsigned coords_t[4];
+    typedef struct { int a; logic [3:0] b; } S;
+
+    localparam coords_t c = '{1, 1, 8, 8};
+    localparam S s = '{3, 4'd5};
+
+    localparam bit p1 = c != '{1, 1, 8, 8};
+    localparam bit p2 = '{1, 1, 8, 9} == c;
+    localparam bit p3 = s === '{a: 3, b: 5};
+    localparam bit p4 = '{1, 2} == '{1, 2};
+    localparam bit p5 = foo == '{1, 2};
+    localparam bit p6 = c == '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p1").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p2").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p3").getValue().integer() == 1);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[1].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[2].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[3].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[4].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[5].code == diag::UndeclaredIdentifier);
+    CHECK(diags[6].code == diag::WrongNumberAssignmentPatterns);
+}
+
 TEST_CASE("Bare associative pattern in unpacked array concat -- without option") {
     // Without the flag, each inner bare pattern raises BareAssociativePattern.
     // The element type is not propagated, so AssignmentPatternNoContext fires too.

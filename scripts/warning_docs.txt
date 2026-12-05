@@ -3347,6 +3347,19 @@ function automatic int get_value();
 endfunction
 ```
 
+-Wnonstandard-pattern-context
+An assignment pattern without an explicit type is used as an operand of an equality
+comparison. The LRM only allows such patterns in contexts where the target type can be
+deduced, which does not include comparisons, so this is an error by default. Some tools
+accept it by inferring the pattern's type from the other operand, so it can be
+downgraded to a warning to get that behavior.
+```
+module m;
+    int arr[2];
+    initial if (arr == '{1, 2}) $display("equal");
+endmodule
+```
+
 -Winvalid-clocking-delay
 A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
 time literal or a constant expression that evaluates to a non-negative integer value,
