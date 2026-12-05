@@ -49,6 +49,10 @@ public:
                                                bool enableLegacyProtect);
     static std::string_view getDirectiveText(syntax::SyntaxKind kind);
 
+    /// Gets the name of a directive from its raw token text, stripping off
+    /// the leading grave character and any whitespace that follows it.
+    static std::string_view getDirectiveName(std::string_view rawText);
+
     /// This checks all keywords, regardless of the current keyword table. Should
     /// only be used when it is ok to get a false positive for a keyword that may
     /// not currently be in the keyword table (such as handling macro arguments).

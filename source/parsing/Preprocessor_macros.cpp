@@ -20,7 +20,7 @@ using namespace syntax;
 using LF = LexerFacts;
 
 Preprocessor::MacroDef Preprocessor::findMacro(Token directive) {
-    std::string_view name = directive.valueText().substr(1);
+    std::string_view name = LF::getDirectiveName(directive.valueText());
     if (!name.empty() && name[0] == '\\')
         name = name.substr(1);
 
@@ -363,7 +363,7 @@ private:
 std::pair<MacroActualArgumentListSyntax*, Trivia> Preprocessor::handleTopLevelMacro(
     Token directive, const MacroDef& macro) {
     if (!macro.valid()) {
-        if (options.ignoreDirectives.find(directive.valueText().substr(1)) !=
+        if (options.ignoreDirectives.find(LF::getDirectiveName(directive.valueText())) !=
             options.ignoreDirectives.end()) {
             SmallVector<Token, 4> ignoreTokens;
             while (peekSameLine() && peek().kind != TokenKind::EndOfFile)
@@ -565,7 +565,7 @@ bool Preprocessor::expandMacro(MacroDef macro, MacroExpansion& expansion,
             // `define FOO(bar) `bar
             // `define ONE 1
             // `FOO(ONE)   // expands to 1
-            text = text.substr(1);
+            text = LF::getDirectiveName(text);
         }
 
         // check for formal param

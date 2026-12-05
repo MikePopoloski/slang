@@ -242,6 +242,9 @@ void Driver::addStandardArgs() {
     cmdLine.add("--allow-macro-trailing-space", options.allowMacroTrailingSpace,
                 "If true, the preprocessor will allow trailing whitespaces after the continuation "
                 "character in a macro definition");
+    cmdLine.add("--allow-directive-space", options.allowDirectiveSpace,
+                "If true, the preprocessor will allow whitespace between the grave character "
+                "and the name of a directive or macro usage");
 
     cmdLine.add("--allow-missing-protected-scope-end", options.allowMissingProtectedScopeEnd,
                 "If true, the preprocessor will assume that a missing end of scope keyword for a "
@@ -1226,6 +1229,8 @@ void Driver::addParseOptions(Bag& bag) const {
 
     loptions.allowMacroTrailingSpace = options.allowMacroTrailingSpace.value_or(options.compat ==
                                                                                 CompatMode::Vcs);
+    loptions.allowDirectiveSpace = options.allowDirectiveSpace.value_or(
+        options.compat.has_value() && options.compat != CompatMode::Default);
 
     for (auto& [common, start, end] : translateOffFormats)
         loptions.commentHandlers[common][start] = {CommentHandler::TranslateOff, end};

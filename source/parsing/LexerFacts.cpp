@@ -9,6 +9,7 @@
 
 #include "slang/parsing/TokenKind.h"
 #include "slang/syntax/SyntaxKind.h"
+#include "slang/text/CharInfo.h"
 
 namespace slang::parsing {
 
@@ -654,6 +655,16 @@ TokenKind LexerFacts::getSystemKeywordKind(std::string_view text) {
     if (auto it = systemIdentifierKeywords.find(text); it != systemIdentifierKeywords.end())
         return it->second;
     return TokenKind::Unknown;
+}
+
+std::string_view LexerFacts::getDirectiveName(std::string_view rawText) {
+    if (!rawText.empty() && rawText[0] == '`')
+        rawText.remove_prefix(1);
+
+    while (!rawText.empty() && isTabOrSpace(rawText[0]))
+        rawText.remove_prefix(1);
+
+    return rawText;
 }
 
 SyntaxKind LexerFacts::getDirectiveKind(std::string_view directive, bool enableLegacyProtect) {

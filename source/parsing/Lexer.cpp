@@ -1002,11 +1002,27 @@ Token Lexer::lexDirective() {
 
     // if length is 1, we just have a grave character on its own, which is an error
     if (lexemeLength() == 1) {
-        // Error issued in the Preprocessor
-        return create(TokenKind::Unknown);
+        // Some tools allow whitespace between the grave character and the
+        // directive name, so support that if we've been asked to.
+        if (options.allowDirectiveSpace) {
+            int i = 0;
+            while (isTabOrSpace(peek(i)))
+                i++;
+
+            if (i > 0 && isValidCIdChar(peek(i)) && !isDecimalDigit(peek(i))) {
+                advance(i);
+                scanIdentifier();
+            }
+        }
+
+        if (lexemeLength() == 1) {
+            // Error issued in the Preprocessor
+            return create(TokenKind::Unknown);
+        }
     }
 
-    SyntaxKind directive = LF::getDirectiveKind(lexeme().substr(1), options.enableLegacyProtect);
+    SyntaxKind directive = LF::getDirectiveKind(LF::getDirectiveName(lexeme()),
+                                                options.enableLegacyProtect);
     return create(TokenKind::Directive, directive);
 }
 

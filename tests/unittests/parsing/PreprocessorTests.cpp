@@ -3929,6 +3929,35 @@ endmodule
     CHECK_DIAGNOSTICS_EMPTY;
 }
 
+TEST_CASE("allowDirectiveSpace compat option") {
+    auto& text = R"(
+`define SET_VALUE(VALUE) value = VALUE;
+`define ID(x) ` x
+`define ONE 1
+` ifdef ONE
+	` SET_VALUE(`ID(ONE))
+`	else
+	` SET_VALUE(2)
+`  endif
+)";
+
+    auto& expected = R"(
+	value = 1;
+)";
+
+    LexerOptions lo;
+    lo.allowDirectiveSpace = true;
+
+    std::string result = preprocess(text, lo);
+    CHECK(result == expected);
+    CHECK_DIAGNOSTICS_EMPTY;
+
+    // Without the option the grave is an error.
+    preprocess(text);
+    REQUIRE(!diagnostics.empty());
+    CHECK(diagnostics[0].code == diag::MisplacedDirectiveChar);
+}
+
 TEST_CASE("allowMissingProtectedScopeEnd - module") {
     // Include file where the module's endmodule is inside a protected region.
     SyntaxTree::getDefaultSourceManager().assignText(
