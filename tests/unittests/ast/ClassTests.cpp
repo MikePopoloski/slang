@@ -4557,6 +4557,42 @@ endclass
         CHECK(diag.isError());
 }
 
+TEST_CASE("Non-public pre/post randomize overrides") {
+    auto tree = SyntaxTree::fromText(R"(
+class item;
+    protected function void pre_randomize();
+    endfunction
+
+    extern local function void post_randomize();
+endclass
+
+function void item::post_randomize();
+endfunction
+
+class bad;
+    protected function int pre_randomize();
+    endfunction
+endclass
+
+module top;
+    item transaction;
+    initial begin
+        transaction = new;
+        void'(transaction.randomize());
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::NonPublicRandomizeOverride);
+    CHECK(diags[1].code == diag::NonPublicRandomizeOverride);
+    CHECK(diags[2].code == diag::InvalidRandomizeOverride);
+}
+
 TEST_CASE("Enum value initializers can refer to this in methods") {
     auto tree = SyntaxTree::fromText(R"(
 class C;

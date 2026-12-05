@@ -155,6 +155,7 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::ParameterDoesNotExist,
                  diag::Redefinition,
                  diag::RedefinitionDifferentType,
+                 diag::NonPublicRandomizeOverride,
                  diag::GenericClassScopeResolution,
                  diag::ConstVarNoInitializer,
                  diag::EmptyClassParamAssignment,
