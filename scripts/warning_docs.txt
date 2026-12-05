@@ -3320,6 +3320,17 @@ module m;
 endmodule
 ```
 
+-Wconst-no-initializer
+A `const` variable is declared without an initializer. The LRM requires one, so this is
+an error by default, but other tools accept it so it can be downgraded to a warning, in
+which case the variable holds the default value of its type.
+```
+function automatic int get_value();
+    const static int value;
+    return value;
+endfunction
+```
+
 -Winvalid-clocking-delay
 A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
 time literal or a constant expression that evaluates to a non-negative integer value,

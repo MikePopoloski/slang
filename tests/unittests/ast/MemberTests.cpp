@@ -888,6 +888,29 @@ endmodule
     CHECK(diags[0].code == diag::ConstVarNoInitializer);
 }
 
+TEST_CASE("Const variable without initializer can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    function automatic int get_value();
+        const static int value;
+        return value;
+    endfunction
+
+    localparam int p = get_value();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p").getValue().integer() == 0);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstVarNoInitializer);
+}
+
 TEST_CASE("specparams") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
