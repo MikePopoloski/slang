@@ -889,6 +889,8 @@ TEST_CASE("Type matching") {
     declare("bit aa4[int];");
     declare("logic q1[$:1];");
     declare("logic q2[$];");
+    declare("logic q3[$:1];");
+    declare("logic q4[$];");
     CHECK(matching("memBytes", "myMemBytes"));
     CHECK(!matching("nibbles", "myNibbles"));
     CHECK(!matching("fooArray", "reverseFoo"));
@@ -899,7 +901,9 @@ TEST_CASE("Type matching") {
     CHECK(!matching("aa2", "aa1"));
     CHECK(!matching("aa1", "aa3"));
     CHECK(matching("aa1", "aa4"));
-    CHECK(matching("q1", "q2"));
+    CHECK(!matching("q1", "q2"));
+    CHECK(matching("q1", "q3"));
+    CHECK(matching("q2", "q4"));
     CHECK(!matching("q1", "da1"));
 
     // g) Adding default signedness keyword doesn't change anything
@@ -4147,4 +4151,77 @@ endmodule
     CHECK(!s1.isIdenticalStructUnion(s2));
     CHECK(s1.isIdenticalStructUnion(s3));
     CHECK(!u1.isIdenticalStructUnion(u2));
+}
+
+TEST_CASE("Bounded queues with different bounds are not matching types") {
+    auto tree = SyntaxTree::fromText(R"(
+class box #(type T = int);
+    typedef enum { empty, full } state_t;
+endclass
+
+class base;
+    typedef int q5_t[$:5];
+    virtual function void f(q5_t x); endfunction
+endclass
+
+class derived extends base;
+    typedef int q10_t[$:10];
+    virtual function void f(q10_t x); endfunction
+endclass
+
+class c;
+    typedef int q5_t[$:5];
+    typedef int q10_t[$:10];
+    extern function void f(q5_t x);
+endclass
+
+function void c::f(q10_t x);
+endfunction
+
+module m #(parameter type T = int);
+endmodule
+
+module top;
+    typedef int q5_t[$:5];
+    typedef int q5b_t[$:5];
+    typedef int q10_t[$:10];
+    typedef int qu_t[$];
+
+    localparam bit a = type(q5_t) == type(q10_t);
+    localparam bit b = type(q5_t) == type(qu_t);
+    localparam bit c = type(q5_t) == type(q5b_t);
+
+    box#(q5_t)::state_t s1;
+    box#(q5b_t)::state_t s2;
+    initial s1 = s2;
+
+    q5_t x;
+    q10_t y;
+    qu_t z;
+    initial begin
+        x = y;
+        x = z;
+    end
+
+    m #(q5_t) m1();
+    m #(q10_t) m2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::VirtualArgTypeMismatch);
+    CHECK(diags[1].code == diag::MethodArgTypeMismatch);
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(top.find<ParameterSymbol>("a").getValue().integer() == 0);
+    CHECK(top.find<ParameterSymbol>("b").getValue().integer() == 0);
+    CHECK(top.find<ParameterSymbol>("c").getValue().integer() == 1);
+
+    auto& m1 = top.find<InstanceSymbol>("m1");
+    auto& m2 = top.find<InstanceSymbol>("m2");
+    CHECK(&m1.body != &m2.body);
 }

@@ -559,6 +559,13 @@ bool Type::isMatching(const Type& rhs) const {
                 return false;
             }
         }
+        else if (l->kind == SymbolKind::QueueType) {
+            // The standard doesn't say whether the bounds of bounded queues need to
+            // be the same for the types to match, but the bound affects behavior
+            // so we require them to be the same.
+            if (l->as<QueueType>().maxBound != r->as<QueueType>().maxBound)
+                return false;
+        }
         else if (l->kind == SymbolKind::DPIOpenArrayType) {
             // Packed and unpacked open arrays don't match.
             if (l->as<DPIOpenArrayType>().isPacked != r->as<DPIOpenArrayType>().isPacked)
@@ -853,6 +860,11 @@ bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
     if (lt.isArray()) {
         if (lt.hasFixedRange() && lt.getFixedRange() != rt.getFixedRange())
             return false;
+
+        if (lt.kind == SymbolKind::QueueType &&
+            lt.as<QueueType>().maxBound != rt.as<QueueType>().maxBound) {
+            return false;
+        }
 
         auto li = lt.getAssociativeIndexType();
         auto ri = rt.getAssociativeIndexType();
