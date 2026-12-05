@@ -635,6 +635,7 @@ error NotBooleanConvertible "value of type {} is not convertible to a boolean pr
 error EnumValueSizeMismatch "expression width of {} does not exactly match declared enum type width of {}"
 error NoCommonComparisonType "{} expression of type {} is not comparable to common type {}"
 error AssignmentPatternNoContext "assignment pattern target type cannot be deduced in this context"
+warning nonstandard-pattern-context ComparisonPatternInferredType "inferring type {} for an assignment pattern in a comparison is non-standard"
 error BadAssignmentPatternType "invalid target type {} for assignment pattern"
 error WrongNumberAssignmentPatterns "assignment pattern for {} requires {} elements but {} were provided"
 error AssignmentPatternKeyExpr "expression is not a valid assignment pattern member name or type"
@@ -1321,7 +1322,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   redefinition redefinition-different-type command-line
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope
-                  generic-class-scope }
+                  generic-class-scope
+                  nonstandard-pattern-context }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

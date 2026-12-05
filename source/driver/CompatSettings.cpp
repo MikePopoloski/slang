@@ -102,6 +102,7 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::MisplacedTrailingSeparator,
                  diag::InitializerRequired,
                  diag::ConcatWithStringInt,
+                 diag::ComparisonPatternInferredType,
              }) {
             diagEngine.setBaselineSeverity(d, DiagnosticSeverity::Error);
         }
