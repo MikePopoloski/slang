@@ -1460,6 +1460,13 @@ bool InstanceBodySymbol::hasSameType(const InstanceBodySymbol& other) const {
     if (&definition != &other.definition)
         return false;
 
+    // Make sure both bodies are elaborated before resolving parameter values.
+    // Otherwise a lookup from within a parameter initializer can trigger elaboration,
+    // which resolves port types that may in turn refer back to that same parameter,
+    // resulting in a spurious recursive definition error.
+    ensureElaborated();
+    other.ensureElaborated();
+
     auto nonlocal = std::views::filter([](auto& paramBase) { return !paramBase->isLocalParam(); });
     auto getSym = std::views::transform([](auto& paramBase) { return &paramBase->symbol; });
     return ParameterSymbolBase::allMatching(parameters | nonlocal | getSym,
