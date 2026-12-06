@@ -2533,6 +2533,16 @@ module m(input a);
 endmodule
 ```
 
+-Wnonstandard-stream-size-cast
+A size cast of a streaming concatenation is non-standard, since a streaming concatenation has
+no integral type of its own. Some tools accept it and treat it as an assignment of the stream to
+a packed vector of the given width, so the stream is left justified and zero filled on the right.
+```
+module m(input [3:0] x, output [15:0] y);
+    assign y = 16'({>>{x}});
+endmodule
+```
+
 @category Macros
 
 -Wignored-macro-paste

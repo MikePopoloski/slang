@@ -723,6 +723,7 @@ error BadStreamSourceType "source type {} of streaming concatenation is not a bi
 error BadStreamContext "streaming operator can only be used in an assignment or bit-stream cast argument"
 error BadStreamSize "streaming operator target size {} does not fit source size {}"
 error BadStreamCast "streaming concatenation cannot be converted to type {}"
+warning nonstandard-stream-size-cast NonstandardStreamSizeCast "size cast of a streaming concatenation is non-standard"
 error BadStreamWithType "stream expression type before 'with' must be a one-dimensional unpacked array"
 error BadStreamWithOrder "'with' expression cannot appear after unconstrained dynamically sized stream expression"
 error NewVirtualClass "cannot create instance of virtual class '{}'"
@@ -1405,7 +1406,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
-                  nonstandard-null-edge }
+                  nonstandard-null-edge nonstandard-stream-size-cast }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1469,7 +1470,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
-                         nonrand-struct-member nonstandard-config-select nonstandard-null-edge }
+                         nonrand-struct-member nonstandard-config-select nonstandard-null-edge
+                         nonstandard-stream-size-cast }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

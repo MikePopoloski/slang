@@ -384,6 +384,20 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
             return badExpr(comp, result(bindOperand()));
         }
 
+        if (syntax.right->expression->kind == SyntaxKind::StreamingConcatenationExpression) {
+            // A streaming concatenation has no integral type of its own, so this is an
+            // error by default. Other tools treat the cast as an assignment of the stream
+            // to a packed vector of the given width, so it's left justified.
+            context.addDiag(diag::NonstandardStreamSizeCast, syntax.apostrophe.location())
+                << targetExpr.sourceRange;
+
+            type = &comp.getType(width, IntegralFlags::FourState);
+            operand = &bindOperand(type);
+            if (operand->bad())
+                return badExpr(comp, result(*operand));
+            return *result(*operand);
+        }
+
         operand = &bindOperand();
         if (operand->bad())
             return badExpr(comp, result(*operand));

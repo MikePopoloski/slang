@@ -5632,3 +5632,29 @@ endmodule
     for (auto& d : diags)
         CHECK(d.code == diag::BadBinaryExpression);
 }
+
+TEST_CASE("Size cast of streaming concatenation") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam logic [3:0] x = 4'hA;
+    localparam p = 16'({>>{x}});
+    localparam q = 8'({<<4{x, 4'h5}});
+    wire [2:0] r = 3'({>>{x}});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[1].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[2].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[3].code == diag::BadStreamSize);
+
+    // The stream is left justified, like an assignment to a wider target.
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 0xA000);
+    CHECK(root.lookupName<ParameterSymbol>("m.q").getValue().integer() == 0x5A);
+}
