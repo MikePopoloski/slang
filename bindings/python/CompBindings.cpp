@@ -268,7 +268,13 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
         .def("getSourceLibrary", &Compilation::getSourceLibrary, byrefint, "name"_a)
         .def("tryGetDefinition", &Compilation::tryGetDefinition, byrefint, "name"_a, "scope"_a)
         .def("getDefinitions", &Compilation::getDefinitions, byrefint)
-        .def("getPackage", &Compilation::getPackage, byrefint, "name"_a)
+        .def("getPackage",
+             nb::overload_cast<std::string_view>(&Compilation::getPackage, nb::const_), byrefint,
+             "name"_a)
+        .def("getPackage",
+             nb::overload_cast<std::string_view, const Scope&>(&Compilation::getPackage,
+                                                               nb::const_),
+             byrefint, "name"_a, "lookupScope"_a)
         .def("getStdPackage", &Compilation::getStdPackage, byrefint)
         .def("getPackages", &Compilation::getPackages, byrefint)
         .def("getGateType", &Compilation::getGateType, byrefint, "name"_a)

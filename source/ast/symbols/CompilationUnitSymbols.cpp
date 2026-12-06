@@ -175,7 +175,7 @@ static const PackageSymbol* findPackageForExport(std::string_view packageName,
                                                  const PackageSymbol& lookupScope,
                                                  SourceLocation errorLoc) {
     auto& comp = lookupScope.getCompilation();
-    auto package = comp.getPackage(packageName);
+    auto package = comp.getPackage(packageName, lookupScope);
     if (!package) {
         if (!packageName.empty() && !comp.hasFlag(CompilationFlags::LintMode))
             lookupScope.addDiag(diag::UnknownPackage, errorLoc) << packageName;

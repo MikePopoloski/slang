@@ -189,7 +189,7 @@ Compilation::Compilation(const Bag& options, const SourceLibrary* defaultLib) :
 
     // Register the built-in std package.
     stdPkg = &builtins::createStdPackage(*this);
-    packageMap.emplace(stdPkg->name, stdPkg);
+    packageMap[stdPkg->name].push_back(stdPkg);
 
     // Register the built-in gate types.
     builtins::registerGateTypes(*this);
@@ -327,9 +327,10 @@ std::vector<const Symbol*> Compilation::getDefinitions() const {
 
 std::vector<const PackageSymbol*> Compilation::getPackages() const {
     std::vector<const PackageSymbol*> result;
-    for (auto& [name, pkg] : packageMap) {
-        result.insert(
-            std::ranges::upper_bound(result, name, {}, [](auto item) { return item->name; }), pkg);
+    for (auto& [name, pkgs] : packageMap) {
+        result.insert(std::ranges::upper_bound(result, name, {},
+                                               [](auto item) { return item->name; }),
+                      pkgs.begin(), pkgs.end());
     }
     return result;
 }
@@ -351,9 +352,11 @@ TimeScaleValue Compilation::getSimulationTimeUnit() const {
     }
 
     // Note that the built-in std package never participates here.
-    for (auto& [name, pkg] : packageMap) {
-        if (pkg->usesTimeScale)
-            check(pkg->timeScale);
+    for (auto& [name, pkgs] : packageMap) {
+        for (auto pkg : pkgs) {
+            if (pkg->usesTimeScale)
+                check(pkg->timeScale);
+        }
     }
 
     for (auto& [key, val] : definitionMap) {
@@ -1045,9 +1048,28 @@ void Compilation::insertDefinition(Symbol& symbol, const Scope& scope) {
 
 const PackageSymbol* Compilation::getPackage(std::string_view lookupName) const {
     auto it = packageMap.find(lookupName);
-    if (it == packageMap.end())
+    if (it == packageMap.end() || it->second.empty())
         return nullptr;
-    return it->second;
+    return it->second.front();
+}
+
+const PackageSymbol* Compilation::getPackage(std::string_view lookupName,
+                                             const Scope& lookupScope) const {
+    auto it = packageMap.find(lookupName);
+    if (it == packageMap.end() || it->second.empty())
+        return nullptr;
+
+    // Prefer a package in the same library as the scope doing the lookup.
+    auto& pkgs = it->second;
+    if (pkgs.size() > 1) {
+        if (auto lib = lookupScope.asSymbol().getSourceLibrary()) {
+            for (auto pkg : pkgs) {
+                if (pkg->getSourceLibrary() == lib)
+                    return pkg;
+            }
+        }
+    }
+    return pkgs.front();
 }
 
 const PackageSymbol& Compilation::createPackage(const Scope& scope,
@@ -1061,16 +1083,33 @@ const PackageSymbol& Compilation::createPackage(const Scope& scope,
     auto& package = PackageSymbol::fromSyntax(scope, syntax, *metadata.defaultNetType,
                                               metadata.timeScale);
 
-    auto [it, inserted] = packageMap.emplace(package.name, &package);
-    if (!inserted && !package.name.empty() &&
-        scope.asSymbol().kind == SymbolKind::CompilationUnit) {
+    // Each library has its own package namespace, so look for an existing package
+    // with this name in the same library (taken from the scope, since the package
+    // hasn't been added to it yet). The built-in std package conflicts with a
+    // package of the same name in any library.
+    auto& pkgs = packageMap[package.name];
+    auto lib = scope.asSymbol().getSourceLibrary();
+    auto existing = std::ranges::find_if(pkgs, [&](const PackageSymbol* pkg) {
+        return pkg == stdPkg || pkg->getSourceLibrary() == lib;
+    });
+
+    if (existing == pkgs.end()) {
+        auto priority = [](const SourceLibrary* pkgLib) {
+            return pkgLib ? pkgLib->priority : INT_MIN;
+        };
+        auto it = std::ranges::upper_bound(pkgs, priority(lib), {}, [&](const PackageSymbol* pkg) {
+            return priority(pkg->getSourceLibrary());
+        });
+        pkgs.insert(it, &package);
+    }
+    else if (!package.name.empty() && scope.asSymbol().kind == SymbolKind::CompilationUnit) {
         auto& diag = scope.addDiag(diag::DuplicateDefinition, package.location);
         diag << package.name;
-        diag.addNote(diag::NotePreviousDefinition, it->second->location);
+        diag.addNote(diag::NotePreviousDefinition, (*existing)->location);
 
         // The last definition encountered wins [33.3.1.1].
-        if (it->second != stdPkg)
-            it->second = &package;
+        if (*existing != stdPkg)
+            *existing = &package;
     }
 
     checkElemTimeScale(package.timeScale, syntax.header->name.range());
@@ -2316,10 +2355,12 @@ void Compilation::checkElemTimeScale(std::optional<TimeScale> timeScale, SourceR
             checkElemTimeScale(def->timeScale, syntax.header->name.range());
         }
 
-        for (auto [name, package] : packageMap) {
-            if (auto syntax = package->getSyntax()) {
-                checkElemTimeScale(package->timeScale,
-                                   syntax->as<ModuleDeclarationSyntax>().header->name.range());
+        for (auto& [name, pkgs] : packageMap) {
+            for (auto package : pkgs) {
+                if (auto syntax = package->getSyntax()) {
+                    checkElemTimeScale(package->timeScale,
+                                       syntax->as<ModuleDeclarationSyntax>().header->name.range());
+                }
             }
         }
     }

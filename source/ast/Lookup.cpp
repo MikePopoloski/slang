@@ -862,7 +862,7 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
     }
 
     if (lookForPackage) {
-        symbol = context.getCompilation().getPackage(name.text);
+        symbol = context.getCompilation().getPackage(name.text, *context.scope);
         if (!symbol) {
             if (!context.scope->isUninstantiated()) {
                 result.addDiag(*context.scope, diag::UnknownClassOrPackage, name.range)
