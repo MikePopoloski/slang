@@ -2522,6 +2522,17 @@ function automatic int get_value();
 endfunction
 ```
 
+-Wnonstandard-null-edge
+Using 'null' as the expression of an edge event is non-standard, since edge expressions must
+be integral. Some tools accept it and treat it as a constant that never triggers.
+```
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+endmodule
+```
+
 @category Macros
 
 -Wignored-macro-paste

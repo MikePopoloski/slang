@@ -975,6 +975,7 @@ warning empty-stmt EmptyStatement "extra ';' has no effect"
 warning pointless-void-cast PointlessVoidCast "cast to void for void-returning function '{}' has no effect"
 warning unused-result UnusedResult "ignoring return value of '{}', cast to void to suppress"
 warning bad-procedural-force BadProceduralForce "lvalue of force/release must be a net, a variable, a constant select of a net, or a concatenation of these"
+warning nonstandard-null-edge NonstandardNullEdge "use of 'null' as an edge event expression is non-standard; it will never trigger"
 warning multibit-edge MultiBitEdge "edge of expression of type {} will only trigger on changes to the first bit"
 warning vacuous-cover VacuousCover "cover property can succeed vacuously, which can cause confusing coverage results"
 note NoteWhileExpanding "while expanding {} '{}'"
@@ -1403,7 +1404,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
-                  format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select }
+                  format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
+                  nonstandard-null-edge }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1467,13 +1469,14 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
-                         nonrand-struct-member nonstandard-config-select }
+                         nonrand-struct-member nonstandard-config-select nonstandard-null-edge }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member }
+                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
+                     nonstandard-null-edge }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

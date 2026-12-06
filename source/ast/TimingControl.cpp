@@ -12,6 +12,7 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/Lookup.h"
+#include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/types/AllTypes.h"
@@ -408,6 +409,20 @@ static TimingControl& cloneClockingEvent(Compilation& comp, const TimingControl&
 TimingControl& SignalEventControl::fromExpr(Compilation& compilation, EdgeKind edge,
                                             const Expression& expr, const Expression* iffCondition,
                                             const ASTContext& context, SourceRange sourceRange) {
+    if (edge != EdgeKind::None && expr.kind == ExpressionKind::NullLiteral) {
+        // Some tools accept 'null' as an edge event expression and treat it as
+        // a constant that never triggers. This is an error by default.
+        context.addDiag(diag::NonstandardNullEdge, expr.sourceRange);
+        auto& zero = *compilation.emplace<IntegerLiteral>(compilation, compilation.getBitType(),
+                                                          SVInt(1, 0, false), false,
+                                                          expr.sourceRange);
+        auto result = compilation.emplace<SignalEventControl>(edge, zero, iffCondition,
+                                                              sourceRange);
+        if (iffCondition && !context.requireBooleanConvertible(*iffCondition))
+            return badCtrl(compilation, result);
+        return *result;
+    }
+
     auto result = compilation.emplace<SignalEventControl>(edge, expr, iffCondition, sourceRange);
     if (expr.bad())
         return badCtrl(compilation, result);
