@@ -1103,9 +1103,9 @@ error UnknownFormatSpecifier "unknown format specifier '%{}'"
 error FormatSpecifierWidthNotAllowed "field width not allowed on '%{}' format specifiers"
 error FormatSpecifierInvalidWidth "field width is invalid"
 error FormatSpecifierNotFloat "floating point format specifier options used on non-floating point field"
-error FormatUnspecifiedType "cannot format values of type {} without a specification string"
-error FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
-error FormatNoArgument "no argument provided for '%{}' format specifier"
+warning format-unspecified-type FormatUnspecifiedType "cannot format values of type {} without a specification string"
+warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
+warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
 error InvalidStringArg "value of type {} is not a valid string argument"
@@ -1398,7 +1398,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
-                  randomize-override-visibility bind-type-not-found }
+                  randomize-override-visibility bind-type-not-found format-type
+                  format-unspecified-type format-no-arg }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1461,7 +1462,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
-                         bind-type-not-found }
+                         bind-type-not-found format-type format-unspecified-type format-no-arg }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

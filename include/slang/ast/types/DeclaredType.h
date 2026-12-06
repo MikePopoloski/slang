@@ -138,6 +138,9 @@ public:
     /// type and initializer that target has.
     void setLink(const DeclaredType& target);
 
+    /// Gets the parent symbol that owns this declared type.
+    const Symbol& getParent() const { return parent; }
+
     /// Gets the declared type that this one links to, if any.
     const DeclaredType* getLinkTarget() const { return hasLink ? typeOrLink.link : nullptr; }
 

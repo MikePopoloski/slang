@@ -225,15 +225,6 @@ module m;
 endmodule
 ```
 
--Wformat-real
-A string formatting function was passed a real value for an integer format specifier,
-which will force the value to round to an integer.
-```
-module m;
-    initial $display("%d", 3.14);
-endmodule
-```
-
 @category Port Connections
 
 -Wunconnected-input-port
@@ -1040,16 +1031,6 @@ The actual call to $finish in this case passed something other than one of those
 ```
 module m;
     initial $finish("Hello");
-endmodule
-```
-
--Wmissing-format
-A string formatting function has a lone '%%' at the end of the format string,
-implying that the rest of the specifier is missing. If a literal '%%' is intended
-in the output, use the standard '%%%' to achieve that.
-```
-module m;
-    initial $display("Hello World %");
 endmodule
 ```
 
@@ -2167,29 +2148,6 @@ module m;
 endmodule
 ```
 
--Wformat-empty-arg
-An empty argument (produced by a trailing or stray comma) was passed to a string
-formatting function in a position where the format string expects a value. Some tools
-accept this and substitute a blank.
-```
-module m;
-    string s;
-    int x = 5;
-    initial s = $sformatf("value=%0d", );
-endmodule
-```
-
--Wformat-too-many-args
-More arguments were provided to a string formatting function than the format string
-consumed. Some tools accept this and silently ignore the extra arguments.
-```
-module m;
-    string s;
-    int x = 5;
-    initial s = $sformatf("value=%0d", x, x);
-endmodule
-```
-
 -Wclockvar-target-assign
 The LRM explicitly prohibits writing to a variable with a continuous assignment when
 it is associated with an output clockvar. Some tools accept this construct with a warning.
@@ -2626,16 +2584,6 @@ primitive d_edge_ff (q, clock, data);
         // missed edge specifications for data signal
     endtable
 endprimitive
-```
-
--Wformat-multibit-strength
-Formatting multibit nets with the %%v specifier is not allowed in SystemVerilog
-but most tools allow it anyway as an extension.
-```
-module m;
-    wire [3:0] w;
-    initial $display("%v", w);
-endmodule
 ```
 
 -Wnonstandard-sys-func
@@ -3160,6 +3108,92 @@ config cfg;
 endconfig
 
 module top;
+endmodule
+```
+
+@category String Formatting
+
+-Wformat-real
+A string formatting function was passed a real value for an integer format specifier,
+which will force the value to round to an integer.
+```
+module m;
+    initial $display("%d", 3.14);
+endmodule
+```
+
+-Wmissing-format
+A string formatting function has a lone '%%' at the end of the format string,
+implying that the rest of the specifier is missing. If a literal '%%' is intended
+in the output, use the standard '%%%' to achieve that.
+```
+module m;
+    initial $display("Hello World %");
+endmodule
+```
+
+-Wformat-empty-arg
+An empty argument (produced by a trailing or stray comma) was passed to a string
+formatting function in a position where the format string expects a value. Some tools
+accept this and substitute a blank.
+```
+module m;
+    string s;
+    int x = 5;
+    initial s = $sformatf("value=%0d", );
+endmodule
+```
+
+-Wformat-too-many-args
+More arguments were provided to a string formatting function than the format string
+consumed. Some tools accept this and silently ignore the extra arguments.
+```
+module m;
+    string s;
+    int x = 5;
+    initial s = $sformatf("value=%0d", x, x);
+endmodule
+```
+
+-Wformat-type
+An argument passed to a string formatting function has a type that is not valid for its
+corresponding format specifier. Other tools accept this since it only affects the output
+at runtime (and the call may never be reached). Arguments whose types come from type
+parameters are not checked, since their validity depends on the specialization.
+```
+module m;
+    string s, t;
+    initial s = $sformatf("%t", t);
+endmodule
+```
+
+-Wformat-unspecified-type
+A value of an aggregate type was passed to a display task without a format specifier.
+Such values can only be printed with an explicit format specifier like '%%p'.
+```
+module m;
+    int arr[2];
+    initial $display(arr);
+endmodule
+```
+
+-Wformat-no-arg
+A format string contains a format specifier for which no corresponding argument was
+provided. Some tools accept this and print nothing for the missing value.
+```
+module m;
+    string s;
+    initial s = $sformatf("value=%0d");
+endmodule
+```
+
+-Wformat-multibit-strength
+Formatting multibit nets with the %%v specifier is not allowed in SystemVerilog
+but most tools allow it anyway as an extension.
+```
+module m;
+    wire [3:0] w;
+    initial $display("%v", w);
 endmodule
 ```
 

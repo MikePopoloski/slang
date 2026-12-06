@@ -4,8 +4,12 @@
 #include "Test.h"
 
 #include "slang/ast/Expression.h"
+#include "slang/ast/Statement.h"
+#include "slang/ast/statements/LoopStatements.h"
+#include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/types/Type.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -2495,8 +2499,74 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UnusedResult);
+    CHECK(diags[1].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Format args with type parameter types are not checked -- GH #2173") {
+    auto tree = SyntaxTree::fromText(R"(
+class formatter #(type T = string);
+  typedef T U;
+  static function string render(T value, U value2, bit as_time);
+    if (as_time) return $sformatf("%0t %0t", value, value2);
+    $display(value);
+    return $sformatf("%s", value);
+  endfunction
+endclass
+
+module n #(type T = string, parameter T p = "hello");
+  $info("%t", p);
+endmodule
+
+module top;
+  typedef int arr_t[2];
+  string text;
+  arr_t arr;
+  initial begin
+    text = formatter#(string)::render("hello", "world", 0);
+    text = formatter#(time)::render($time, 0, 1);
+    text = formatter#(arr_t)::render(arr, arr, 0);
+  end
+
+  n n1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Format arg errors don't invalidate the call") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+  string s;
+  int arr[2];
+  function automatic string f;
+    $display(arr);
+    return $sformatf("%t %d", s);
+  endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::FormatUnspecifiedType);
+    CHECK(diags[1].code == diag::FormatNoArgument);
+    CHECK(diags[2].code == diag::FormatMismatchedType);
+
+    auto& f = compilation.getRoot().lookupName<SubroutineSymbol>("m.f");
+    auto& stmts = f.getBody().as<StatementList>().list;
+    REQUIRE(stmts.size() == 2);
+    CHECK(!stmts[0]->as<ExpressionStatement>().expr.bad());
+    CHECK(!stmts[1]->as<ReturnStatement>().expr->bad());
 }
 
 TEST_CASE("$sformat eval corner cases") {
@@ -2941,13 +3011,13 @@ endmodule
 source:3:5: note: $info encountered: 3
     $info($sformatf("""\x250d""", 3));
     ^
-source:8:34: error: no argument provided for '%d' format specifier
+source:8:34: warning: no argument provided for '%d' format specifier [-Wformat-no-arg]
         s = $sformatf("""\t\n %d \x250d \1 \xf""", a);
                                  ^~~~~~
-source:8:52: error: value of type 'int$[]' is invalid for '%d' format specifier
+source:8:52: warning: value of type 'int$[]' is invalid for '%d' format specifier [-Wformat-type]
         s = $sformatf("""\t\n %d \x250d \1 \xf""", a);
                               ~~                   ^
-source:11:1: error: no argument provided for '%d' format specifier
+source:11:1: warning: no argument provided for '%d' format specifier [-Wformat-no-arg]
 \45d""");
 ^~~~
 )");

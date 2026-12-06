@@ -44,13 +44,24 @@ static bool isValidForRaw(const Type& type) {
     return false;
 }
 
-template<typename TContext, typename TRangeGetter>
-static bool checkArgType(TContext& context, const Expression& arg, char spec,
-                         TRangeGetter&& rangeGetter) {
-    if (arg.bad())
-        return false;
+// Returns true if the given type is (an alias of) a type parameter. The validity
+// of format arguments with such types can depend on the specialization, and code
+// that uses them may only be reachable for some of them, so they aren't diagnosed.
+static bool isFromTypeParam(const Type& type) {
+    auto curr = &type;
+    while (curr->isAlias()) {
+        auto& alias = curr->as<TypeAliasType>();
+        if (auto link = alias.targetType.getLinkTarget();
+            link && link->getParent().kind == SymbolKind::TypeParameter) {
+            return true;
+        }
+        curr = &alias.targetType.getType();
+    }
+    return false;
+}
 
-    auto& type = *arg.type;
+// Checks whether a value of the given type is valid for the given format specifier.
+static bool isValidArgType(const Type& type, char spec) {
     switch (charToLower(spec)) {
         case 'h':
         case 'x':
@@ -58,48 +69,60 @@ static bool checkArgType(TContext& context, const Expression& arg, char spec,
         case 'o':
         case 'b':
         case 'c':
-            if (type.isIntegral() || type.isString() || type.isClass() || type.isNull() ||
-                type.isCHandle())
-                return true;
-            if (type.isFloating()) {
-                // Just a warning, we will implicitly convert.
-                context.addDiag(diag::FormatRealInt, arg.sourceRange) << spec << rangeGetter();
-                return true;
-            }
-            break;
+            // Floating point values are implicitly converted (with a warning).
+            return type.isIntegral() || type.isString() || type.isClass() || type.isNull() ||
+                   type.isCHandle() || type.isFloating();
         case 'e':
         case 'f':
         case 'g':
         case 't':
-            if (type.isNumeric())
-                return true;
-            break;
+            return type.isNumeric();
         case 'v':
-            if (type.isIntegral()) {
-                if (type.getBitWidth() > 1)
-                    context.addDiag(diag::FormatMultibitStrength, arg.sourceRange) << rangeGetter();
-                return true;
-            }
-            break;
+            return type.isIntegral();
         case 'u':
         case 'z':
-            if (isValidForRaw(type))
-                return true;
-            break;
+            return isValidForRaw(type);
         case 'p':
-            if (!type.isVoid())
-                return true;
-            break;
+            return !type.isVoid();
         case 's':
-            if (type.canBeStringLike())
-                return true;
+            return type.canBeStringLike();
+        default:
+            return false;
+    }
+}
+
+// Checks whether the given argument is valid for the given format specifier,
+// issuing diagnostics for invalid or questionable arguments.
+template<typename TContext, typename TRangeGetter>
+static bool checkArgType(TContext& context, const Expression& arg, char spec,
+                         TRangeGetter&& rangeGetter) {
+    auto& type = *arg.type;
+    if (!isValidArgType(type, spec)) {
+        context.addDiag(diag::FormatMismatchedType, arg.sourceRange)
+            << type << spec << rangeGetter();
+        return false;
+    }
+
+    switch (charToLower(spec)) {
+        case 'h':
+        case 'x':
+        case 'd':
+        case 'o':
+        case 'b':
+        case 'c':
+            if (type.isFloating()) {
+                // Just a warning, we will implicitly convert.
+                context.addDiag(diag::FormatRealInt, arg.sourceRange) << spec << rangeGetter();
+            }
+            break;
+        case 'v':
+            if (type.getBitWidth() > 1)
+                context.addDiag(diag::FormatMultibitStrength, arg.sourceRange) << rangeGetter();
             break;
         default:
             break;
     }
-
-    context.addDiag(diag::FormatMismatchedType, arg.sourceRange) << type << spec << rangeGetter();
-    return false;
+    return true;
 }
 
 static bool checkFormatString(const ASTContext& context, const StringLiteral& arg,
@@ -126,9 +149,9 @@ static bool checkFormatString(const ASTContext& context, const StringLiteral& ar
             }
 
             if (argIt == argEnd) {
-                // If we've run out of arguments, this is an error.
+                // If we've run out of arguments, this is an error by default,
+                // but it can be downgraded since it only matters at runtime.
                 context.addDiag(diag::FormatNoArgument, getRange(offset, len)) << spec;
-                ok = false;
                 return;
             }
 
@@ -141,7 +164,17 @@ static bool checkFormatString(const ASTContext& context, const StringLiteral& ar
                 return;
             }
 
-            ok &= checkArgType(context, *arg, spec, [&]() { return getRange(offset, len); });
+            if (arg->bad()) {
+                ok = false;
+                return;
+            }
+
+            // Mismatched types are an error by default, but they can be
+            // downgraded since they only matter at runtime, so they don't
+            // invalidate the call. Types that come from type parameters
+            // aren't checked here; see isFromTypeParam.
+            if (!isFromTypeParam(*arg->type) || isValidArgType(*arg->type, spec))
+                checkArgType(context, *arg, spec, [&]() { return getRange(offset, len); });
         },
         [&](DiagCode code, size_t offset, size_t len, std::optional<char> specifier) {
             auto& diag = context.addDiag(code, getRange(offset, len));
@@ -166,10 +199,8 @@ bool FmtHelpers::checkDisplayArgs(const ASTContext& context, const Args& args) {
         }
         else {
             const Type& type = *arg->type;
-            if (type.isAggregate() && !type.isByteArray()) {
+            if (type.isAggregate() && !type.isByteArray() && !isFromTypeParam(type))
                 context.addDiag(diag::FormatUnspecifiedType, arg->sourceRange) << type;
-                return false;
-            }
         }
     }
 
@@ -247,7 +278,8 @@ std::optional<std::string> FmtHelpers::formatArgs(std::string_view formatString,
                 return;
             }
 
-            if (!checkArgType(context, *arg, spec, [&]() { return formatExpr.sourceRange; })) {
+            if (arg->bad() ||
+                !checkArgType(context, *arg, spec, [&]() { return formatExpr.sourceRange; })) {
                 ok = false;
                 return;
             }
@@ -330,6 +362,19 @@ std::optional<std::string> FmtHelpers::formatDisplay(
 
                     if (argIt != args.end()) {
                         auto currentArg = *argIt++;
+                        if (currentArg->kind != ExpressionKind::EmptyArgument &&
+                            !isValidArgType(*currentArg->type, specifier)) {
+                            // Mismatched types were already diagnosed when the
+                            // arguments were checked, unless the type came from a
+                            // type parameter, in which case it was deferred to now.
+                            if (isFromTypeParam(*currentArg->type)) {
+                                context.addDiag(diag::FormatMismatchedType, currentArg->sourceRange)
+                                    << *currentArg->type << specifier << arg->sourceRange;
+                            }
+                            ok = false;
+                            return;
+                        }
+
                         auto&& value = currentArg->eval(context);
                         if (!value) {
                             ok = false;
