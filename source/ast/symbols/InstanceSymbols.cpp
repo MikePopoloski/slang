@@ -261,11 +261,9 @@ void resolveInstanceOverrides(const ResolvedConfig& resolvedConfig, const ASTCon
     // Then through child nodes.
     auto overrideNode = &rootIt->second;
     for (size_t i = parentStack.size() - 1; i > 0; i--) {
-        auto childIt = overrideNode->childNodes.find(parentStack[i - 1]->name);
-        if (childIt == overrideNode->childNodes.end())
+        overrideNode = overrideNode->findChild(*parentStack[i - 1]);
+        if (!overrideNode)
             return;
-
-        overrideNode = &childIt->second;
     }
 
     // If we reached this point and have child nodes then there's more work

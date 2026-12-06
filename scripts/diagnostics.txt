@@ -323,6 +323,7 @@ warning foreach-call-expr ForeachCallExpr "foreach array expression is not a nam
 warning lifetime-prototype LifetimeForPrototype "lifetime specifier is not allowed on prototype declaration"
 warning nonstandard-dist NonstandardDist "use of parentheses around 'dist' expression is non-standard"
 warning nonstandard-inside NonstandardInside "use of 'inside' without braces is non-standard"
+warning nonstandard-config-select NonstandardConfigInstanceSelect "selecting a generate loop iteration in a config instance path is non-standard"
 warning nonstandard-constraint-block NonstandardConstraintBlock "use of nested constraint block as a constraint item is non-standard"
 warning empty-body EmptyBody "{} has empty body (put the semicolon on a separate line to silence this warning)"
 warning dangling-else DanglingElse "ambiguous dangling 'else'; add begin/end to clarify which 'if' the 'else' belongs to"
@@ -559,6 +560,7 @@ error NetAliasCommonNetType "all nets in a net alias statement must have a commo
 error MissingExternWildcardPorts "could not find extern declaration for '{}' from which to take port list"
 error ExternIfaceArrayMethod "cannot connect extern subroutine to interface array"
 error ConfigInstanceWrongTop "config instance path must start with one of the cells named in the 'design' statement"
+error ConfigInstanceRangeSelect "only a single generate loop iteration can be selected in a config instance path"
 error ConfigDupTop "config design specifies more than one top cell named '{}'"
 error ConfigOverrideTop "config rule can't override a top cell with a different target"
 error ConfigInstanceUnderOtherConfig "config instance rule applies to an instance that is within a hierarchy specified by another config"
@@ -1401,7 +1403,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
-                  format-unspecified-type format-no-arg nonrand-struct-member }
+                  format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1465,7 +1467,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
-                         nonrand-struct-member }
+                         nonrand-struct-member nonstandard-config-select }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

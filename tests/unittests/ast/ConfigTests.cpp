@@ -1485,3 +1485,40 @@ endconfig
     auto& p = compilation.getRoot().lookupName<ParameterSymbol>("top.l.P");
     CHECK(p.getValue().integer() == 5);
 }
+
+TEST_CASE("Config instance path with generate loop select") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf; endmodule
+module alt; endmodule
+module top;
+    for (genvar i = 0; i < 2; i++) begin : g
+        leaf u ();
+    end
+endmodule
+
+config cfg;
+    localparam int N = 1;
+    design top;
+    instance top.g[N].u use alt;
+    instance top.g[5].u use alt;
+    instance top.g[0:1].u use alt;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    CHECK(diags[0].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[1].code == diag::UnusedConfigInstance);
+    CHECK(diags[2].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[3].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[4].code == diag::ConfigInstanceRangeSelect);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.g[0].u").getDefinition().name == "leaf");
+    CHECK(root.lookupName<InstanceSymbol>("top.g[1].u").getDefinition().name == "alt");
+}

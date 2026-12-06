@@ -2340,6 +2340,7 @@ token semi
 ConfigInstanceIdentifier
 token dot
 token name
+ElementSelect? select
 
 InstanceConfigRule base=ConfigRule
 token instance

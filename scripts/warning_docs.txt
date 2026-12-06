@@ -3334,6 +3334,26 @@ module top;
 endmodule
 ```
 
+-Wnonstandard-config-select
+Selecting an iteration of a generate loop in a config instance path is non-standard, but
+some tools allow it as an extension. The rule applies only to instances within the selected
+loop iteration.
+@options --top=cfg
+```
+module leaf; endmodule
+module alt; endmodule
+module top;
+    for (genvar i = 0; i < 2; i++) begin : g
+        leaf u ();
+    end
+endmodule
+
+config cfg;
+    design top;
+    instance top.g[1].u use alt;
+endconfig
+```
+
 @category String Formatting
 
 -Wformat-real

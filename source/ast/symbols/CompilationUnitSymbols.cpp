@@ -12,6 +12,7 @@
 
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/types/NetType.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
@@ -656,6 +657,31 @@ ConfigBlockSymbol& ConfigBlockSymbol::fromSyntax(const Scope& scope,
     return *result;
 }
 
+static std::string formatLoopIndexKey(int64_t index) {
+    return fmt::format("[{}]", index);
+}
+
+const ConfigBlockSymbol::InstanceOverride* ConfigBlockSymbol::InstanceOverride::findChild(
+    const Symbol& symbol) const {
+    std::string indexKey;
+    std::string_view key = symbol.name;
+    if (symbol.kind == SymbolKind::GenerateBlock) {
+        if (auto index = symbol.as<GenerateBlockSymbol>().getArrayIndex()) {
+            auto value = index->as<int64_t>();
+            if (!value)
+                return nullptr;
+
+            indexKey = formatLoopIndexKey(*value);
+            key = indexKey;
+        }
+    }
+
+    auto it = childNodes.find(key);
+    if (it == childNodes.end())
+        return nullptr;
+    return &it->second;
+}
+
 static void checkRuleUnused(const Scope& scope, const ConfigRule& rule, bool isCell) {
     if (!rule.isUsed) {
         scope.addDiag(isCell ? diag::UnusedConfigCell : diag::UnusedConfigInstance,
@@ -753,6 +779,23 @@ void ConfigBlockSymbol::resolve() const {
         return result;
     };
 
+    auto getLoopIndexKey = [&](const ElementSelectSyntax& select) -> std::string_view {
+        if (!select.selector || select.selector->kind != SyntaxKind::BitSelect) {
+            scope->addDiag(diag::ConfigInstanceRangeSelect, select.sourceRange());
+            return {};
+        }
+
+        ASTContext context(*this, LookupLocation::max);
+        auto index = context.evalInteger(*select.selector->as<BitSelectSyntax>().expr);
+        if (!index)
+            return {};
+
+        auto key = formatLoopIndexKey(*index);
+        auto mem = reinterpret_cast<char*>(comp.allocate(key.size(), alignof(char)));
+        memcpy(mem, key.data(), key.size());
+        return std::string_view(mem, key.size());
+    };
+
     auto mergeRules = [&](ConfigRule& curRule, const ConfigRule& newRule, auto&& nameGetter) {
         if ((bool(newRule.paramOverrides) && bool(curRule.paramOverrides)) ||
             (newRule.liblist.has_value() && curRule.liblist.has_value()) ||
@@ -832,6 +875,13 @@ void ConfigBlockSymbol::resolve() const {
                     auto partName = part->name.valueText();
                     bad |= partName.empty();
                     node = &node->childNodes[partName];
+
+                    if (part->select) {
+                        // A (non-standard) select of a generate loop iteration.
+                        auto key = getLoopIndexKey(*part->select);
+                        bad |= key.empty();
+                        node = &node->childNodes[key];
+                    }
                 }
 
                 if (bad)
@@ -850,6 +900,8 @@ void ConfigBlockSymbol::resolve() const {
                         for (auto& part : icr.instanceNames) {
                             name.push_back('.');
                             name += part->name.valueText();
+                            if (part->select)
+                                name += part->select->toString();
                         }
                         name.push_back('\'');
                         return name;

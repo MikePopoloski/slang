@@ -291,11 +291,9 @@ const ConfigBlockSymbol::InstanceOverride* getConfigInstanceOverrideNode(
 
     auto node = &rootIt->second;
     for (size_t i = parentStack.size() - 1; i > 0; i--) {
-        auto childIt = node->childNodes.find(parentStack[i - 1]->name);
-        if (childIt == node->childNodes.end())
+        node = node->findChild(*parentStack[i - 1]);
+        if (!node)
             return nullptr;
-
-        node = &childIt->second;
     }
 
     return node;
