@@ -1043,9 +1043,9 @@ error UnknownFormatSpecifier "unknown format specifier '%{}'"
 error FormatSpecifierWidthNotAllowed "field width not allowed on '%{}' format specifiers"
 error FormatSpecifierInvalidWidth "field width is invalid"
 error FormatSpecifierNotFloat "floating point format specifier options used on non-floating point field"
-error FormatUnspecifiedType "cannot format values of type {} without a specification string"
-error FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
-error FormatNoArgument "no argument provided for '%{}' format specifier"
+warning format-unspecified-type FormatUnspecifiedType "cannot format values of type {} without a specification string"
+warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
+warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
 error InvalidStringArg "value of type {} is not a valid string argument"
@@ -1326,7 +1326,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   generic-class-scope
                   nonstandard-pattern-context
                   randomize-override-visibility
-                  bind-type-not-found }
+                  bind-type-not-found
+                  format-no-arg format-type format-unspecified-type }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

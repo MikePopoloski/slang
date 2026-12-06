@@ -2011,6 +2011,38 @@ module m;
 endmodule
 ```
 
+-Wformat-type
+An argument passed to a string formatting function has a type that is not valid for its
+corresponding format specifier. Other tools accept this since it only affects the output
+at runtime (and the call may never be reached). Arguments whose types come from type
+parameters are not checked, since their validity depends on the specialization.
+```
+module m;
+    string s, t;
+    initial s = $sformatf("%t", t);
+endmodule
+```
+
+-Wformat-unspecified-type
+A value of an aggregate type was passed to a display task without a format specifier.
+Such values can only be printed with an explicit format specifier like '%%p'.
+```
+module m;
+    int arr[2];
+    initial $display(arr);
+endmodule
+```
+
+-Wformat-no-arg
+A format string contains a format specifier for which no corresponding argument was
+provided. Some tools accept this and print nothing for the missing value.
+```
+module m;
+    string s;
+    initial s = $sformatf("value=%0d");
+endmodule
+```
+
 -Wclockvar-target-assign
 The LRM explicitly prohibits writing to a variable with a continuous assignment when
 it is associated with an output clockvar. Some tools accept this construct with a warning,
