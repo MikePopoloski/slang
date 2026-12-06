@@ -1415,3 +1415,36 @@ TEST_CASE("Token equality with mixed inline and info locations") {
     CHECK(!(first == *second));
     CHECK(!(*second == first));
 }
+
+TEST_CASE("Bare carriage return in line comment and string literal") {
+    auto text = "module m;\n  wire a; // note\r  this is a comment\n"
+                "  string s = \"a\rb\";\nendmodule\n"sv;
+
+    // By default the carriage return ends the comment and the string.
+    auto tree1 = SyntaxTree::fromText(text);
+    CHECK(!tree1->diagnostics().empty());
+
+    // With the compat option they continue to the newline.
+    LexerOptions lo;
+    lo.allowBareCR = true;
+    Bag options;
+    options.set(lo);
+
+    auto tree2 = SyntaxTree::fromText(text, options);
+    CHECK(tree2->diagnostics().empty());
+
+    // The carriage return is part of the string's value.
+    auto& literal = tree2->root()
+                        .as<ModuleDeclarationSyntax>()
+                        .members[1]
+                        ->as<DataDeclarationSyntax>()
+                        .declarators[0]
+                        ->initializer->expr->as<LiteralExpressionSyntax>()
+                        .literal;
+    CHECK(literal.valueText() == "a\rb");
+
+    // CRLF line endings are unaffected.
+    auto tree3 = SyntaxTree::fromText(
+        "module m;\r\n  wire a; // note\r\n  wire b;\r\nendmodule\r\n"sv, options);
+    CHECK(tree3->diagnostics().empty());
+}

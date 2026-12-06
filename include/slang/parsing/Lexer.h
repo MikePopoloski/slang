@@ -90,6 +90,10 @@ struct SLANG_EXPORT LexerOptions {
     /// If true, the lexer will allow horizontal whitespace between the grave
     /// character and the name of a directive or macro usage.
     bool allowDirectiveSpace = false;
+
+    /// If true, a carriage return that is not followed by a newline does not end
+    /// a line comment or string literal; it continues until the next newline.
+    bool allowBareCR = false;
 };
 
 /// Possible encodings for encrypted text used in a pragma protect region.
@@ -185,6 +189,7 @@ private:
 
     void scanBlockComment();
     void scanLineComment();
+    bool isAllowedBareCR(const char* ptr) const;
     void scanWhitespace();
     void scanIdentifier();
     bool scanUTF8Char(bool alreadyErrored);

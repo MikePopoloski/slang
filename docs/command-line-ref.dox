@@ -230,6 +230,13 @@ If true, the preprocessor will allow whitespace (spaces and tabs, but not newlin
 the grave character and the name of a directive or macro usage, e.g. `` ` FOO``. This is
 enabled by default when any `--compat` mode is specified.
 
+`--allow-bare-cr`
+
+If true, a carriage return character that is not followed by a newline does not end a
+line comment or string literal; it instead continues until the next newline, as in several
+other tools. In a string literal the carriage return becomes part of the string's value.
+Elsewhere, such as in preprocessor directives, a bare carriage return still ends the line.
+
 `--allow-missing-protected-scope-end`
 If true, the preprocessor will assume that a missing end of scope keyword for a
 module/program/package/class inside an include file with protected code has the end of scope

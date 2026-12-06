@@ -296,7 +296,7 @@ const char* Lexer::skipWhitespaceAndComments(const char* ptr, bool stopAtNewline
             case '/':
                 if (ptr[1] == '/') {
                     ptr += 2;
-                    while (ptr < end && !isNewline(*ptr))
+                    while (ptr < end && (!isNewline(*ptr) || isAllowedBareCR(ptr)))
                         ptr++;
                 }
                 else if (ptr[1] == '*') {
@@ -841,6 +841,12 @@ Token Lexer::lexStringLiteral() {
             }
         }
         else if (isNewline(c) && !tripleQuoted) {
+            if (isAllowedBareCR(sourceBuffer)) {
+                advance();
+                stringBuffer.push_back(c);
+                continue;
+            }
+
             addDiag(diag::ExpectedClosingQuote, offset);
             break;
         }
@@ -1338,6 +1344,12 @@ void Lexer::scanWhitespace() {
     addTrivia(TriviaKind::Whitespace);
 }
 
+bool Lexer::isAllowedBareCR(const char* ptr) const {
+    // Some tools only end line comments and string literals at a newline
+    // character, so a bare carriage return is part of their text.
+    return options.allowBareCR && ptr[0] == '\r' && ptr[1] != '\n';
+}
+
 void Lexer::scanLineComment() {
     if (tryApplyCommentHandler()) [[unlikely]] {
         addTrivia(TriviaKind::DisabledText);
@@ -1348,8 +1360,13 @@ void Lexer::scanLineComment() {
     while (true) {
         char c = peek();
         if (isASCII(c)) {
-            if (isNewline(c))
+            if (isNewline(c)) {
+                if (isAllowedBareCR(sourceBuffer)) {
+                    advance();
+                    continue;
+                }
                 break;
+            }
 
             sawUTF8Error = false;
             if (c == '\0') {
