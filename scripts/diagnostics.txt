@@ -903,6 +903,7 @@ error TaskInConstraint "cannot invoke tasks in constraints"
 error OutRefFuncConstraint "cannot call a function with ref or output arguments in constraints"
 error BadDisableSoft "target of 'disable soft' constraint must be a 'rand' variable"
 error BadSolveBefore "target of 'solve before' constraint must be a random variable"
+warning nonrand-struct-member NonRandStructMember "'{}' is not a random variable because it is an unpacked struct or union member that is not declared 'rand'"
 error BadProceduralAssign "lvalue of procedural assign/deassign must be a variable or concatenation of variables -- bit-selects, part-selects, and references to nets are disallowed"
 error TimingInFuncNotAllowed "statements that pass time are not allowed in this context"
 error AssertionExprType "expression of type {} is not valid in concurrent assertions; type must be cast compatible with an integral type"
@@ -1399,7 +1400,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
-                  format-unspecified-type format-no-arg }
+                  format-unspecified-type format-no-arg nonrand-struct-member }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1462,13 +1463,14 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
                          empty-class-params const-no-initializer generic-class-scope
                          nonstandard-pattern-context randomize-override-visibility
-                         bind-type-not-found format-type format-unspecified-type format-no-arg }
+                         bind-type-not-found format-type format-unspecified-type format-no-arg
+                         nonrand-struct-member }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign nonstandard-pattern-context }
+                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

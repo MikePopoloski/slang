@@ -123,6 +123,52 @@ void ConstraintList::serializeTo(ASTSerializer& serializer) const {
     serializer.endArray();
 }
 
+// Gets the symbol whose rand mode determines whether the given expression
+// refers to a random variable. A packed structure or union is treated as a single
+// integral variable whose members cannot be individually rand [18.4], so members
+// and selects of packed values refer to the containing variable.
+static const Symbol* getRandVarReference(const Expression& expr) {
+    const Expression* value = nullptr;
+    switch (expr.kind) {
+        case ExpressionKind::ElementSelect:
+            value = &expr.as<ElementSelectExpression>().value();
+            break;
+        case ExpressionKind::RangeSelect:
+            value = &expr.as<RangeSelectExpression>().value();
+            break;
+        case ExpressionKind::MemberAccess:
+            value = &expr.as<MemberAccessExpression>().value();
+            break;
+        case ExpressionKind::Conversion:
+            if (auto& conv = expr.as<ConversionExpression>(); conv.isImplicit())
+                return getRandVarReference(conv.operand());
+            break;
+        default:
+            break;
+    }
+
+    if (value && value->type->isIntegral())
+        return getRandVarReference(*value);
+
+    return expr.getSymbolReference();
+}
+
+// Reports that a constraint target is not a random variable. Members of unpacked
+// structs and unions are only random if they are individually declared rand [18.4];
+// other tools accept references to such members and simply don't randomize them,
+// so that case gets its own downgradable diagnostic.
+// Returns true if the reported diagnostic is a hard error.
+static bool reportNonRandom(const ASTContext& context, const Symbol* sym, DiagCode code,
+                            SourceRange range) {
+    if (sym && sym->kind == SymbolKind::Field && context.getRandMode(*sym) == RandMode::None) {
+        context.addDiag(diag::NonRandStructMember, range) << sym->name;
+        return false;
+    }
+
+    context.addDiag(code, range);
+    return true;
+}
+
 struct ConstraintExprVisitor {
     const ASTContext& context;
     bool failed = false;
@@ -139,7 +185,7 @@ struct ConstraintExprVisitor {
             return fail();
 
         if constexpr (std::is_base_of_v<Expression, T>) {
-            if (auto sym = expr.getSymbolReference()) {
+            if (auto sym = getRandVarReference(expr)) {
                 RandMode mode = context.getRandMode(*sym);
                 if (mode != RandMode::None)
                     sawRandVars = true;
@@ -453,35 +499,34 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
             bad = true;
         }
         else {
-            auto sym = expr.getSymbolReference();
-            if (!sym || !isAllowedForUniqueness(sym->getDeclaredType()->getType(), lv)) {
-                if (!sym) {
+            // Item types are compared after stripping unpacked array dimensions,
+            // since whole arrays contribute their elements to the set.
+            const Type* itemType = expr.type;
+            while (itemType->isUnpackedArray())
+                itemType = itemType->getArrayElementType();
+
+            auto sym = getRandVarReference(expr);
+            if (!sym || !isAllowedForUniqueness(*itemType, lv)) {
+                if (!sym)
                     context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
-                }
-                else {
-                    context.addDiag(diag::BadUniquenessType, expr.sourceRange)
-                        << sym->getDeclaredType()->getType();
-                }
+                else
+                    context.addDiag(diag::BadUniquenessType, expr.sourceRange) << *expr.type;
                 bad = true;
             }
             else {
-                const Type* symType = &sym->getDeclaredType()->getType();
-                while (symType->isUnpackedArray())
-                    symType = symType->getArrayElementType();
-
                 RandMode mode = context.getRandMode(*sym);
                 if (mode == RandMode::RandC)
                     context.addDiag(diag::RandCInUnique, expr.sourceRange);
                 else if (mode == RandMode::None)
-                    context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
+                    reportNonRandom(context, sym, diag::InvalidUniquenessExpr, expr.sourceRange);
                 else if (!commonType)
-                    commonType = symType;
-                else if (!commonType->isEquivalent(*symType)) {
+                    commonType = itemType;
+                else if (!commonType->isEquivalent(*itemType)) {
                     // All variables used in a uniqueness constraint must have equivalent types.
-                    if (!bad && !commonType->isError() && !symType->isError()) {
+                    if (!bad && !commonType->isError() && !itemType->isError()) {
                         auto& diag = context.addDiag(diag::InequivalentUniquenessTypes,
                                                      expr.sourceRange);
-                        diag << sym->name << *symType << *commonType;
+                        diag << sym->name << *itemType << *commonType;
                         bad = true;
                     }
                 }
@@ -510,7 +555,7 @@ void UniquenessConstraint::serializeTo(ASTSerializer& serializer) const {
 }
 
 static std::pair<const Symbol*, SourceRange> getConstraintPrimary(const Expression& expr) {
-    auto sym = expr.getSymbolReference();
+    auto sym = getRandVarReference(expr);
     if (expr.kind == ExpressionKind::Call) {
         auto& call = expr.template as<CallExpression>();
         if (call.getKnownSystemName() == parsing::KnownSystemName::ArraySize &&
@@ -520,7 +565,7 @@ static std::pair<const Symbol*, SourceRange> getConstraintPrimary(const Expressi
             auto& arg0 = *call.arguments()[0];
             if (arg0.type->isAssociativeArray())
                 return {nullptr, expr.sourceRange};
-            return {arg0.getSymbolReference(), arg0.sourceRange};
+            return {getRandVarReference(arg0), arg0.sourceRange};
         }
     }
     return {sym, expr.sourceRange};
@@ -536,8 +581,8 @@ Constraint& DisableSoftConstraint::fromSyntax(const DisableConstraintSyntax& syn
 
     auto [sym, sourceRange] = getConstraintPrimary(expr);
     if (!sym || context.getRandMode(*sym) != RandMode::Rand) {
-        context.addDiag(diag::BadDisableSoft, sourceRange);
-        return badConstraint(comp, result);
+        if (reportNonRandom(context, sym, diag::BadDisableSoft, sourceRange))
+            return badConstraint(comp, result);
     }
 
     return *result;
@@ -566,7 +611,7 @@ Constraint& SolveBeforeConstraint::fromSyntax(const SolveBeforeConstraintSyntax&
 
             auto [sym, sourceRange] = getConstraintPrimary(expr);
             if (!sym || context.getRandMode(*sym) == RandMode::None)
-                context.addDiag(diag::BadSolveBefore, sourceRange);
+                reportNonRandom(context, sym, diag::BadSolveBefore, sourceRange);
             else if (sym && context.getRandMode(*sym) == RandMode::RandC)
                 context.addDiag(diag::RandCInSolveBefore, sourceRange);
             else if (!expr.type->isNumeric())

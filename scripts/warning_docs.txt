@@ -2460,6 +2460,20 @@ class C;
 endclass
 ```
 
+-Wnonrand-struct-member
+A `solve before`, `unique`, or `disable soft` constraint names a member of an unpacked
+struct or union that is not itself declared `rand`. Such members are not randomized even
+when the containing variable is `rand` [18.4], so the LRM does not consider them random
+variables. Some tools accept this anyway, so it can be downgraded to a warning, but the
+member will not be randomized and should probably be declared `rand`.
+```
+class C;
+    typedef struct { int a; int b; } data_t;
+    rand data_t data;
+    constraint c { solve data.a before data.b; }
+endclass
+```
+
 -Wbind-type-not-found
 A type parameter override in a bind directive names a type that is resolved in the
 target scope but cannot be found in the scope containing the bind directive. The LRM

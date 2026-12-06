@@ -6637,3 +6637,79 @@ endclass
     CHECK(diags[1].code == diag::UndeclaredIdentifier);
     CHECK(diags[2].code == diag::UnknownMember);
 }
+
+TEST_CASE("Packed struct members and selects are random variables in constraints") {
+    // A rand packed struct or union is a single integral random variable [18.4], so
+    // members of it can be named anywhere a select of it can.
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    typedef struct packed { bit [3:0] hi; bit [3:0] lo; } w_t;
+    typedef union packed { bit [31:0] raw; } d_t;
+    typedef struct packed { int first; bit [3:0][1:0] ids; } p_t;
+    typedef struct { rand w_t p; } u_t;
+    rand w_t word;
+    rand d_t data;
+    rand p_t pd;
+    rand u_t u;
+    randc w_t rc;
+    rand int x;
+    constraint c1 { solve word[7:4] before x; solve word.hi before x; }
+    constraint c2 { soft word.lo == 1; disable soft word.lo; }
+    constraint c3 { unique {data.raw[31:16], data.raw[15:0]}; }
+    constraint c4 { solve pd.first before x; unique {pd.ids[0], pd.ids[1]}; }
+    constraint c5 { solve u.p.hi before x; disable soft u.p.lo; }
+    constraint c6 { soft rc.lo == 1; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::RandCInSoft);
+}
+
+TEST_CASE("Non-rand unpacked struct members in constraints") {
+    // Members of an unpacked struct are only random if they are declared rand [18.4].
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    typedef struct { int first; int second; bit [3:0][1:0] ids; rand int r; } data_t;
+    rand data_t data;
+    constraint c1 { solve data.first before data.r; }
+    constraint c2 { unique {data.ids[0], data.ids[1]}; }
+    constraint c3 { disable soft data.second; disable soft data.r; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NonRandStructMember);
+    CHECK(diags[1].code == diag::NonRandStructMember);
+    CHECK(diags[2].code == diag::NonRandStructMember);
+    CHECK(diags[3].code == diag::NonRandStructMember);
+}
+
+TEST_CASE("Uniqueness constraint item types come from the item expression") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    rand bit [31:0] a;
+    rand bit [3:0] b;
+    rand int arr[4];
+    rand int q[$];
+    constraint c1 { unique {a[3:0], b, a[7:4]}; }
+    constraint c2 { unique {arr, arr[1], q[2], q}; }
+    constraint c3 { unique {a[3:0], a[7:0]}; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InequivalentUniquenessTypes);
+}
