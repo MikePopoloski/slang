@@ -984,6 +984,15 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
         }
 
         if (!symbol) {
+            // Don't report missing members of a class whose base class failed
+            // to resolve, since the member may be expected to come from that base.
+            // This is common for classes that inherit from a type parameter,
+            // which is invalid in the uninstantiated version of a generic class.
+            if (savedSymbol->kind == SymbolKind::ClassType &&
+                savedSymbol->as<ClassType>().hasInvalidBaseClass()) {
+                return false;
+            }
+
             DiagCode code = diag::UnknownClassMember;
             const Scope* searchScope;
             if (savedSymbol->kind == SymbolKind::Package) {
