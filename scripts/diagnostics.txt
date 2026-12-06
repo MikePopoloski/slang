@@ -1226,7 +1226,7 @@ error MissingExternImpl "no implementation found for extern {} {}.{}"
 error MissingExportImpl "no implementation for modport export '{}' provided by '{}'"
 error InvalidBindTarget "'{}' is not a valid bind target; only modules and interfaces are allowed"
 error WrongBindTargetDef "bind target '{}' is not an instance of '{}'"
-error BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
+warning bind-type-not-found BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
 error BindTypeParamMismatch "bind type parameter '{}' resolves to {} in source scope but {} in target scope"
 error MissingTimeScale "design element does not have a time scale defined but others in the design do"
 error MissingExternModuleImpl "missing implementation for extern {} '{}'"
@@ -1398,7 +1398,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
                   qualifier-not-first empty-class-params
                   const-no-initializer generic-class-scope nonstandard-pattern-context
-                  randomize-override-visibility }
+                  randomize-override-visibility bind-type-not-found }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1460,7 +1460,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          automatic-class-property nonprocedural-assign blocking-in-always-ff
                          lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
                          empty-class-params const-no-initializer generic-class-scope
-                         nonstandard-pattern-context randomize-override-visibility }
+                         nonstandard-pattern-context randomize-override-visibility
+                         bind-type-not-found }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

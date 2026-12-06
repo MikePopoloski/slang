@@ -3331,6 +3331,28 @@ class C;
 endclass
 ```
 
+-Wbind-type-not-found
+A type parameter override in a bind directive names a type that is resolved in the
+target scope but cannot be found in the scope containing the bind directive. The LRM
+requires the names in a bind instantiation to be resolvable in both scopes, so this
+is an error by default, but other tools accept it so it can be downgraded to a warning.
+```
+package types;
+    typedef struct packed { int value; } data_t;
+endpackage
+
+module dut #(parameter type T = types::data_t);
+endmodule
+
+module monitor #(parameter type T = logic);
+endmodule
+
+module top;
+    dut u_dut();
+    bind dut monitor #(.T(T)) u_monitor();
+endmodule
+```
+
 -Wgeneric-class-scope
 A generic class is referenced with the `::` scope operator without providing parameter
 assignments, outside of the class itself. The LRM requires parameter assignments here

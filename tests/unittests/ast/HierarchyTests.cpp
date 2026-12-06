@@ -2271,6 +2271,36 @@ endmodule
     CHECK(diags[0].code == diag::BindTypeParamNotFound);
 }
 
+TEST_CASE("Bind type param that only resolves in the target scope") {
+    auto tree = SyntaxTree::fromText(R"(
+package types;
+  typedef struct packed {int value;} data_t;
+endpackage
+
+module dut #(parameter type T = types::data_t)();
+endmodule
+
+module monitor #(parameter type T = logic)();
+endmodule
+
+module top;
+  dut u_dut();
+  bind dut monitor #(.T(T)) u_monitor();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BindTypeParamNotFound);
+
+    auto type = compilation.getRoot().lookupName("top.u_dut.u_monitor.T");
+    REQUIRE(type);
+    CHECK(type->as<Type>().getBitWidth() == 32);
+}
+
 TEST_CASE("Binds with invalid qualified type params") {
     auto tree = SyntaxTree::fromText(R"(
 typedef bit word_t;
@@ -2380,7 +2410,7 @@ endmodule
 source:16:21: error: bind type parameter 't' resolves to 'top.asdf' in source scope but 'm.asdf' in target scope
     bind top.m1 n #(asdf, bar, baz) n1();
                     ^~~~
-source:16:27: error: bind type parameter 'u' resolves to 'bar' which cannot be found in source scope
+source:16:27: warning: bind type parameter 'u' resolves to 'bar' which cannot be found in source scope [-Wbind-type-not-found]
     bind top.m1 n #(asdf, bar, baz) n1();
                           ^~~
 )");
