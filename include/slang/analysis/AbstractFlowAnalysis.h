@@ -1003,6 +1003,18 @@ protected:
 
     void visitExpr(const ConversionExpression& expr) { visitNoJoin(expr.operand()); }
 
+    void visitExpr(const StreamingConcatenationExpression& expr) {
+        // A with range is a select of its stream's operand, so only the range
+        // is visited. Visiting the operand too would treat the whole of it as
+        // accessed, and as written when the stream is an assignment target.
+        for (auto& stream : expr.streams()) {
+            if (stream.withExpr)
+                visit(*stream.withExpr);
+            else
+                visit(*stream.operand);
+        }
+    }
+
     void visitExpr(const AssertionInstanceExpression&) {
         // The assertion instance doesn't affect control flow but
         // we may want to model the argument passing in the future.
@@ -1027,8 +1039,7 @@ protected:
 
     // These all just use the default behavior of visiting their children.
     template<typename T>
-        requires(IsAnyOf<T, ConcatenationExpression, ReplicationExpression,
-                         StreamingConcatenationExpression, ElementSelectExpression,
+        requires(IsAnyOf<T, ConcatenationExpression, ReplicationExpression, ElementSelectExpression,
                          RangeSelectExpression, MemberAccessExpression,
                          SimpleAssignmentPatternExpression, StructuredAssignmentPatternExpression,
                          ReplicatedAssignmentPatternExpression, ValueRangeExpression,

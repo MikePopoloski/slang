@@ -1864,6 +1864,33 @@ endmodule
     CHECK(diags[1].code == diag::MultipleContAssigns);
 }
 
+TEST_CASE("Multi-assign through the with range of a streaming unpack") {
+    // The with range drives only the elements it names, not the whole array.
+    auto& code = R"(
+module m(input logic clk, input logic [15:0] x, input logic [7:0] y);
+    logic [7:0] a [4];
+    assign {>>{a with [2:3]}} = x;
+    assign a[0] = y;
+    assign a[3] = y;
+
+    logic [7:0] b [4];
+    always_comb {>>{b with [1 +: 2]}} = x;
+    always_comb b[0] = y;
+
+    logic [7:0] c [4];
+    always_ff @(posedge clk) {>>{c with [0]}} <= y;
+    always_ff @(posedge clk) c[1] <= y;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MultipleContAssigns);
+}
+
 TEST_CASE("Methods that modify their object are tracked as drivers") {
     auto& code = R"(
 module m(input logic clk);
