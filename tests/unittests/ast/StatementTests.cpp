@@ -3025,3 +3025,24 @@ endmodule
     CHECK(diags[2].code == diag::UndeclaredIdentifier);
     CHECK(diags[3].code == diag::UndeclaredIdentifier);
 }
+
+TEST_CASE("Null edge event expression") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+    assert property (p);
+
+    always @(negedge null iff a) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NonstandardNullEdge);
+    CHECK(diags[1].code == diag::NonstandardNullEdge);
+}
