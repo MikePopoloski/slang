@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Signed packed arrays are now distinguished from unsigned arrays of signed elements when checking type matching
 * Array and string methods that modify their object (like `push_back`, `sort`, `delete`, `putc`) now require a modifiable lvalue, so they can no longer modify parameters, `const` variables, or `const ref` arguments
 * Calls to a pure virtual method through `super` or a superclass scope are now an error, since there is no implementation to call. This can be downgraded via [-Wqualified-pure-virtual-call](https://sv-lang.com/warning-ref.html#qualified-pure-virtual-call) (thanks to @hankhsu1996)
-* `solve before` items whose type is neither integral nor real (like whole unpacked arrays, queues, or class handles) are now an error. This can be downgraded via [-Wsolve-before-type](https://sv-lang.com/warning-ref.html#solve-before-type), and is a warning in the compat modes (thanks to @hankhsu1996)
+* `solve before` items whose type is neither integral nor real (like whole unpacked arrays, queues, or class handles) are now diagnosed via [-Wsolve-before-type](https://sv-lang.com/warning-ref.html#solve-before-type). Since all major tools accept them this is only enabled by `-Wpedantic` (thanks to @hankhsu1996)
+* [-Wnested-solve-before](https://sv-lang.com/warning-ref.html#nested-solve-before) is no longer an error by default and is now only enabled by `-Wpedantic`, since all major tools accept nested `solve before` constraints
 * `$timeunit` and `$timeprecision` are now allowed in constant expressions, as required by the LRM
 * Parameters declared in named blocks, tasks, and functions are now regular parameters that can be overridden with `defparam`, instead of always being treated as localparams
 * Simple names of tasks, functions, named blocks, and generate blocks are now searched for upward through the hierarchy, including tasks called without parentheses and `disable` targets in a parent module. Calls with parentheses now only find those kinds of symbols upward (plus named sequences and properties). The scope arguments of `$dumpvars`, `$sdf_annotate`, and the assertion control tasks can also now name instances in a parent instance
@@ -50,6 +51,36 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Reads that only occur in immediate assertion conditions no longer prevent inferring a procedure's clock
 * Bin values of coverpoints are now statically cast to the coverpoint's type, so bins for enum coverpoints can use integer values or values of a different enum type
 * Interconnect ports and nets with packed dimensions are now untyped and take their type from their connections
+* Instance constants (`const` class properties without an initializer) can now only be assigned in a constructor of the class that declares them, on the object being constructed. Assigning one more than once in a constructor is reported via the new [-Wconst-reassign](https://sv-lang.com/warning-ref.html#const-reassign) warning
+* Class properties declared `automatic` are now an error, downgradeable via [-Wautomatic-class-property](https://sv-lang.com/warning-ref.html#automatic-class-property) (and disabled in the compat modes)
+* `const ref` and `ref static` arguments are now treated as distinct from `ref` when checking virtual method overrides, interface class implementations, and out-of-block method definitions against their prototypes
+* Static methods that have the same name as a virtual or final method in a base class are now an error
+* Selecting a type with `::` through a type parameter or interface-based typedef is now only allowed in typedefs, type operators, and type parameter assignments
+* Timing controls and task calls in `randsequence` code blocks are now checked against the restrictions of the enclosing function, final block, or `always_comb` procedure
+* Assignment, increment, and decrement operators in the initializers of module, generate block, and class scope variables and in coverpoint expressions are now diagnosed via [-Wnonprocedural-assign](https://sv-lang.com/warning-ref.html#nonprocedural-assign), which is an error by default
+* `expect` statements no longer infer their clock from the enclosing procedure; only explicit and default clocking apply
+* Writes from tasks and class methods called by `always_comb`, `always_latch`, and `always_ff` procedures are now attributed to the calling procedure when checking for other drivers of its variables, as was already done for functions
+* `wait`, `wait_order`, and `expect` statements in `always_ff` procedures are now diagnosed via [-Wblocking-in-always-ff](https://sv-lang.com/warning-ref.html#blocking-in-always-ff), which is an error by default
+* Width mismatches in left-hand assignment patterns are now diagnosed via [-Wlhs-pattern-width](https://sv-lang.com/warning-ref.html#lhs-pattern-width) and [-Wlhs-pattern-rhs-width](https://sv-lang.com/warning-ref.html#lhs-pattern-rhs-width), which are errors by default
+* Constant expression patterns of non-integral type are now diagnosed via [-Wnonstandard-pattern-type](https://sv-lang.com/warning-ref.html#nonstandard-pattern-type), which is only enabled by `-Wpedantic`
+* The error for using a type reference as a variable's data type without a preceding `var` keyword is now downgradeable via [-Wtype-ref-var](https://sv-lang.com/warning-ref.html#type-ref-var), and is now also applied to `for` loop variables
+* Constant negative or unknown clocking skews and cycle delays are now diagnosed via the new [-Winvalid-clocking-delay](https://sv-lang.com/warning-ref.html#invalid-clocking-delay) warning
+* Coverage bin values that are negative for an unsigned coverpoint, change value when converted to the coverpoint type, or have x or z bits outside of wildcard bins are now diagnosed via the new [-Wcoverage-bin-value](https://sv-lang.com/warning-ref.html#coverage-bin-value) warning, and constant bin counts that aren't positive are diagnosed via the new [-Wcoverage-bin-count](https://sv-lang.com/warning-ref.html#coverage-bin-count) warning
+* Bounded queues with different bounds are no longer considered matching types
+* Packages with the same name can now exist in different libraries. A package reference resolves to the package in the referencing code's own library if there is one, and otherwise to the one from the highest priority library
+* The following errors are now downgradeable, since other tools accept the corresponding code. They are errors by default but warnings in the vcs and all compat modes:
+  * Out-of-order `pure` and `extern` qualifiers on class members, via [-Wqualifier-not-first](https://sv-lang.com/warning-ref.html#qualifier-not-first)
+  * Empty parameter assignments (`#()`) on a class that isn't generic, via [-Wempty-class-params](https://sv-lang.com/warning-ref.html#empty-class-params)
+  * `const` variables without an initializer, via [-Wconst-no-initializer](https://sv-lang.com/warning-ref.html#const-no-initializer)
+  * Referring to a generic class with `::` without parameter assignments, via [-Wgeneric-class-scope](https://sv-lang.com/warning-ref.html#generic-class-scope)
+  * `pre_randomize` and `post_randomize` overrides that aren't public, via [-Wrandomize-override-visibility](https://sv-lang.com/warning-ref.html#randomize-override-visibility)
+  * Bind type parameter overrides whose types can't be found in the source scope, via [-Wbind-type-not-found](https://sv-lang.com/warning-ref.html#bind-type-not-found)
+  * Format argument type errors in display and string formatting tasks, via [-Wformat-type](https://sv-lang.com/warning-ref.html#format-type), [-Wformat-unspecified-type](https://sv-lang.com/warning-ref.html#format-unspecified-type), and [-Wformat-no-arg](https://sv-lang.com/warning-ref.html#format-no-arg). These no longer invalidate the call expression
+* Added support for the following non-standard constructs accepted by other tools, each reported by a diagnostic that is an error by default:
+  * Untyped assignment patterns as an operand of an equality comparison, which infer their type from the other operand, via [-Wnonstandard-pattern-context](https://sv-lang.com/warning-ref.html#nonstandard-pattern-context) (a warning in the all compat mode)
+  * Generate loop selects in config instance paths (like `instance top.g[0].u`), via [-Wnonstandard-config-select](https://sv-lang.com/warning-ref.html#nonstandard-config-select) (a warning in the compat modes)
+  * `null` as an edge event expression, which never triggers, via [-Wnonstandard-null-edge](https://sv-lang.com/warning-ref.html#nonstandard-null-edge) (a warning in the all compat mode)
+  * Size casts of streaming concatenations, like `16'({>>{x}})`, via [-Wnonstandard-stream-size-cast](https://sv-lang.com/warning-ref.html#nonstandard-stream-size-cast) (a warning in the compat modes)
 * The following are now reported as errors, as required by the LRM:
   * Casts to a predefined type with a signing keyword, like `int unsigned'(x)`
   * Net alias statements that only have one net
@@ -63,6 +94,51 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   * Compiler directives in the middle of another directive's arguments
   * Escaped identifiers used as macro formal argument names
   * `` `begin_keywords `` directives without a matching `` `end_keywords ``
+  * An interface class that extends itself
+  * Non-constant default argument values in interface class methods
+  * Constant negative `randsequence` weights and constant `rand join` biases outside of 0.0 to 1.0
+  * Associative array sizes in `solve before` and `disable soft` constraints
+  * `foreach` loops and constraints with one more loop variable than the dimensions of an array of non-integral elements
+  * `foreach` constraints that repeat a loop variable name
+  * Element and range selects of a method call written without parentheses, like `s.toupper[0]`
+  * Increment and decrement operators applied to enum variables
+  * Event controls on a `chandle`, like `@(c)`
+  * Class handle and `string` members of untagged unions, and tagged unions with dynamic members nested inside untagged unions
+  * Packed dimensions on a typedef or type parameter whose type is a predefined integer type, like `myint [1:0]`
+  * Floating point indexes into associative arrays with an integral index type
+  * Calling the default `index` method of an array method iterator after `index_argument` has renamed it
+  * Let instances with arguments that appear before the let declaration, and assignments to let instances
+  * Wildcard equality operators (`==?` and `!=?`) with non-integral operands
+  * Hierarchical and upward calls in constant function calls
+  * `for` loop conditions that aren't boolean convertible
+  * `void` values passed to untyped arguments, and non-singular messages passed to typeless mailbox methods
+  * Nested patterns on `void` tagged union members
+  * Drive strengths on continuous assignments to variables, and multi-value delays on continuous assignments to nets with a user-defined nettype
+  * Nonblocking assignments to dynamic arrays nested inside fixed-size arrays
+  * References to `ref` arguments in initializers of blocks nested inside `fork`-`join_any` / `join_none`
+  * Automatic variables passed as sequence arguments in event controls
+  * Virtual method calls in event controls, and calls to functions with output arguments in `wait` conditions
+  * Clocking block inputs without `#1step` input skew used in concurrent assertions and sampled value functions
+  * Non-static class properties, chandles, and nested assignment, increment, and decrement operators in sequence match items
+  * Non-constant selects in variables assigned by sequence match items
+  * Compound assignments to assertion local variables that haven't been assigned yet
+  * `min:typ:max` expressions in cycle delays, and a single value in brackets as a cycle delay (like `##[2]`)
+  * Sampled value functions without an explicit clock in default `disable iff` declarations, assertion clocking events, and property abort conditions
+  * Global clocking future sampled value functions in `disable iff` conditions
+  * The `triggered` sequence method in property abort conditions
+  * Repetition and `first_match` of multiclocked sequences
+  * Property expressions in `cover sequence` statements
+  * Modifying automatic variables declared outside of the action block of a procedural concurrent assertion
+  * `$inferred_clock` and `$inferred_disable` as let formal argument defaults
+  * Assertion variable declarations without an explicit data type
+  * Sequence, property, and let declarations as arguments to assertion control tasks
+  * Non-constant coverage bin counts, transition repeat counts, and cross bin `matches` values
+  * Transitions with nonconsecutive or goto repetition in multiple transition bins and in ignore and illegal bins, and zero-length transitions
+  * Coverage bin `with` expressions that aren't integral-compatible
+  * Real coverpoints whose only explicit bins are ignore or illegal bins
+  * Calling covergroup instance methods other than `get_coverage` through the covergroup type with `::`
+  * `binsof` targets that aren't items of the enclosing cross
+  * PLA system task output terms that aren't variables
 
 ### Notable Breaking Changes
 * Enum element ranges (like `enum { A[N] }`) must now be integer literals, as required by the LRM. Non-literal ranges were previously accepted with a warning; they are now a hard error and the `-Wenum-range` warning has been removed
@@ -77,6 +153,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   * [-Wtautological-bitwise-compare](https://sv-lang.com/warning-ref.html#tautological-bitwise-compare) warns about masks that make an equality impossible, like `(a & 4) == 8`
   * [-Wtautological-overlap-compare](https://sv-lang.com/warning-ref.html#tautological-overlap-compare) warns about combinations of comparisons like `a != 1 || a != 2`
   * [-Wtautological-negation-compare](https://sv-lang.com/warning-ref.html#tautological-negation-compare) warns about combinations like `a || !a`
+* Added [-Wqueue-bound](https://sv-lang.com/warning-ref.html#queue-bound) which warns when elements beyond the bound of a bounded queue are discarded, by assignment patterns and unpacked array concatenations that are too long or during constant evaluation
+* Added a `--relax-array-state-conversions` compatibility option which allows assignments between unpacked arrays whose element types differ only in four-statedness (included in the vcs and all compat modes)
+* Added a `--allow-directive-space` compatibility option which allows whitespace between the grave character and a directive or macro name (included in all compat modes)
+* Added a `--allow-bare-cr` option which keeps a carriage return that isn't followed by a newline from ending a line comment or string literal
 * Added a flag `--allow-multi-driven-dynamically-sized-arrays` which suppresses errors for dynamic arrays, associative arrays, and queues that are driven from multiple always_comb/always_ff blocks (thanks to @hankhsu1996)
 * Added [-Wundriven-port-instance](https://sv-lang.com/warning-ref.html#undriven-port-instance) and [-Wpartially-undriven-port](https://sv-lang.com/warning-ref.html#partially-undriven-port), which warn about output ports that are not driven, or only partially driven, in a specific instance given its parameter values and the generate blocks they select
 * Added a new `lint_waive` comment directive, which waives a list of warnings for a single line. See the [user manual](https://sv-lang.com/user-manual.html) for details
@@ -94,6 +174,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Qualified calls to non-static methods of classes the caller doesn't derive from now get a more specific error message, and the AST records the class qualifier used for qualified calls to non-static methods
 * Sorting diagnostics is now much faster when there are many diagnostics inside deeply nested macro expansions (thanks to @vorsicht80)
 * Warnings and errors issued while processing command line options from a command file now include the location of the option
+* Local variable flow rules and the rules for referencing property-typed formals are now checked on sequence and property declarations even if they are never instantiated
+* Unknown module errors caused by a config that restricts the library search now include a note pointing to definitions of that name in other libraries
 * Release packages now include `slang-hier`, `slang-reflect`, `slang-tidy`, and `slang-unifdef` in addition to the main `slang` binary
 
 ### Fixes
@@ -167,7 +249,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Fixed `$assertcontrol` rejecting empty optional arguments
 * Fixed empty clocking event arguments being rejected in sampled value functions like `$rose` and `$past`
 * Fixed the semicolon before `endsequence` being required
-* Fixed coverpoint names hiding outer identifiers of the same name in coverpoint and cross bin expressions
+* Fixed coverpoint and coverage bin names hiding outer identifiers of the same name in coverpoint and cross bin expressions
 * Fixed block events (`@@(begin obj.method)`) on class methods named through a class handle being rejected
 * Fixed checker output port initializers being bound without the port's type as a target
 * Fixed checker variables being rejected in generate blocks inside checkers, and `for` loops that declare loop variables being rejected in checker procedures
@@ -190,6 +272,33 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Fixed single-bit vectored and scalared nets with an explicit packed dimension (like `[0:0]`) being rejected
 * Fixed force and release of whole nets with a user-defined nettype being rejected
 * Fixed casts of string literals to unpacked byte arrays of a different size being rejected
+* Fixed parsing of an `iff` clause after a parenthesized event expression operand, like `@((a) iff b)`
+* Fixed subroutines declared in generate blocks not inheriting the default lifetime of their enclosing module, interface, or program
+* Fixed unsized literals wider than 32 bits with a leading x or z digit (like `'hz_0000_0000`) being truncated to 32 bits
+* Fixed variables declared after their use being hidden by a top-level instance of the same name in lookups that allow later declarations (like dotted calls, system task scope arguments, bind targets, and everything under `--allow-use-before-declare`). Bind targets can now also be instances found by upward name resolution
+* Fixed coverpoint expressions and cross items with `--allow-use-before-declare` binding to a later coverpoint or cross instead of an earlier declaration of the same name
+* Fixed a cascading error for coverage set expressions when the coverpoint's type is already invalid
+* Fixed constant evaluation of function calls whose default argument values refer to earlier formal arguments
+* Fixed `for` loops with a non-constant stop condition being treated as never executing during analysis, which hid multiple driver and inferred latch diagnostics in their bodies
+* Fixed nested modules and programs that have parameter ports, all with default values, not being implicitly instantiated
+* Fixed a macro paste that is immediately followed by another paste (like ``` x````y ```) not being ignored
+* Fixed spurious type mismatch errors in uninstantiated generic classes, for example when assigning between nominal types of the class and another specialization of it
+* Fixed generic class specializations with matching integral type arguments (like `int unsigned` and `bit [31:0]`) not being shared
+* Fixed DPI imports with the same C name not being diagnosed when they differ only in using packed vs unpacked open arrays, and identical packed structs and unions with different signedness being considered matching
+* Fixed DPI imports and exports in uninstantiated scopes being compared against the design's, and exports from them being reported by `getDPIExports()` (thanks to @hankhsu1996)
+* Fixed name lookup from inside an interface used as a virtual interface type continuing past the interface instance, which made the reported error depend on where the virtual interface type was written; `$root` paths inside such interfaces are now also reported (thanks to @hankhsu1996)
+* Fixed coverage option structures (like `cg::type_option`) not having any fields
+* Fixed `super.new` calls nested inside `begin`-`end` blocks in constructors not being recognized
+* Fixed spurious recursive definition errors for parameters when comparing virtual interface types whose port types depend on those parameters
+* Fixed spurious unknown member errors for qualified lookups in classes whose base class is invalid, such as uninstantiated generic classes that extend a type parameter
+* Fixed non-static, protected, and local members of the enclosing class not being accessible from cross bin expressions in class covergroups
+* Fixed the `with` range of a streaming concatenation being analyzed as accessing or driving the whole array, which caused false multiple driver errors (thanks to @hankhsu1996)
+* Format argument types that come from type parameters are no longer checked against their format specifier (except in elaboration tasks), since validity depends on the specialization
+* Fixed members of `rand` packed structs and unions being rejected in `solve before`, `unique`, and `disable soft` constraints. Non-`rand` members of unpacked structs and unions in these constraints are now reported via [-Wnonrand-struct-member](https://sv-lang.com/warning-ref.html#nonrand-struct-member), which is an error by default
+* Fixed X/Z-extended values (like `'hx`) being rejected for enums with an unsigned 4-state base type
+* Fixed actual arguments of sequences and properties that admit an empty match (like `a[*0]`) being rejected even when the formal is used where an empty match is allowed, such as in a concatenation
+* Fixed local variable flow analysis through zero-minimum repetitions (like `R[*0:n]`), which missed some uses of unassigned local variables
+* Fixed detection of clock changes in multiclocked sequence concatenations, which missed changes back to an earlier clock and reported false errors for delays next to a multiclocked operand that starts or ends on its neighbor's clock
 * Fixed line continuations of directives being dropped in `--directives` preprocessor output when comments aren't included (thanks to @AndrewNolte)
 
 ### Tools & Bindings
