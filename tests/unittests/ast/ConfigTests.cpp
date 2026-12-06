@@ -997,6 +997,41 @@ endmodule
     CHECK(diags[0].code == diag::InvalidTopModule);
 }
 
+TEST_CASE("Config liblist omits library of instantiated cell") {
+    auto lib1 = std::make_unique<SourceLibrary>("lib1", 1);
+
+    auto tree1 = SyntaxTree::fromText(R"(
+module leaf;
+endmodule
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source", "", {},
+                                      lib1.get());
+    auto tree2 = SyntaxTree::fromText(R"(
+module top;
+    leaf u();
+endmodule
+
+config cfg;
+    design top;
+    default liblist work;
+endconfig
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree1);
+    compilation.addSyntaxTree(tree2);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UnknownModule);
+    REQUIRE(diags[0].notes.size() == 1);
+    CHECK(diags[0].notes[0].code == diag::NoteDefInUnsearchedLib);
+    CHECK(report(diags).find("'leaf' is defined in library 'lib1'") != std::string::npos);
+}
+
 TEST_CASE("Config target multiple primitives") {
     auto tree = SyntaxTree::fromText(R"(
 config cfg1;

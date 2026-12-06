@@ -2769,6 +2769,18 @@ Diagnostic* Compilation::errorMissingDef(std::string_view name, const Scope& sco
     }
 
     auto& diag = scope.addDiag(code, sourceRange) << name;
+
+    // Definitions with this name can exist and still not be found if
+    // a config restricted the set of libraries that were searched.
+    if (auto it = definitionMap.find({name, root.get()}); it != definitionMap.end()) {
+        for (auto def : it->second.first) {
+            if (auto lib = def->getSourceLibrary()) {
+                auto& note = diag.addNote(diag::NoteDefInUnsearchedLib, def->location);
+                note << name << lib->name;
+            }
+        }
+    }
+
     return &diag;
 }
 
