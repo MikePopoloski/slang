@@ -539,11 +539,12 @@ const Type& EnumType::create(const EnumDeclaration& decl, const ASTContext& type
         // type shall be an error. For an unsigned base type, this occurs if the cast truncates the
         // value and any of the discarded bits are nonzero. For a signed base type, this occurs if
         // the cast truncates the value and any of the discarded bits are not equal to the sign bit
-        // of the result.
+        // of the result. Discarded bits that are uniformly X or Z are also allowed for
+        // unsigned types, since that is how an unsized literal like 'hx gets extended.
         if (value.getBitWidth() > bitWidth) {
             bool good = true;
             if (!base->isSigned()) {
-                good = exactlyEqual(value[int32_t(bitWidth)], logic_t(false)) &&
+                good = !exactlyEqual(value[int32_t(bitWidth)], logic_t(true)) &&
                        value.isSignExtendedFrom(bitWidth);
             }
             else {

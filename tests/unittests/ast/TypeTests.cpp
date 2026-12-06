@@ -1262,6 +1262,8 @@ module m;
     enum logic signed[3:0] { e=p1, f=p2, g=p3, h=p4, i=p5} foo3;
     localparam logic [69:0] p6 = 70'h1;
     enum bit[64:0] {j=p6} foo4;
+    enum logic[1:0] {k=0, l='hx, m='bz, n='bx01} foo5;
+    enum logic[1:0] {o={30'bx, 2'b01}, p={30'b1x, 2'b01}, q={30'bxz, 2'b01}} foo6;
 endmodule
 )");
 
@@ -1269,7 +1271,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    const int numOfErrors = 6; // a, b, c, d, e, g
+    const int numOfErrors = 7; // a, c, d, e, g, p, q
     REQUIRE(diags.size() == numOfErrors);
     for (int i = 0; i < numOfErrors; i++)
         CHECK(diags[i].code == diag::EnumValueOutOfRange);
