@@ -10,6 +10,7 @@
 #include "slang/analysis/AnalysisOptions.h"
 #include "slang/ast/Compilation.h"
 #include "slang/diagnostics/AnalysisDiags.h"
+#include "slang/diagnostics/CompilationDiags.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
@@ -156,6 +157,7 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::ParameterDoesNotExist,
                  diag::Redefinition,
                  diag::RedefinitionDifferentType,
+                 diag::BindTypeParamNotFound,
                  diag::NonPublicRandomizeOverride,
                  diag::GenericClassScopeResolution,
                  diag::ConstVarNoInitializer,

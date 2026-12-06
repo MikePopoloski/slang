@@ -1161,7 +1161,7 @@ error MissingExternImpl "no implementation found for extern {} {}.{}"
 error MissingExportImpl "no implementation for modport export '{}' provided by '{}'"
 error InvalidBindTarget "'{}' is not a valid bind target; only modules and interfaces are allowed"
 error WrongBindTargetDef "bind target '{}' is not an instance of '{}'"
-error BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
+warning bind-type-not-found BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
 error BindTypeParamMismatch "bind type parameter '{}' resolves to {} in source scope but {} in target scope"
 error MissingTimeScale "design element does not have a time scale defined but others in the design do"
 error MissingExternModuleImpl "missing implementation for extern {} '{}'"
@@ -1325,7 +1325,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   const-no-initializer generic-class-scope
                   generic-class-scope
                   nonstandard-pattern-context
-                  randomize-override-visibility }
+                  randomize-override-visibility
+                  bind-type-not-found }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
