@@ -1238,6 +1238,7 @@ bool withinCovergroup(const Symbol& symbol, const Scope& initialScope) {
             case SymbolKind::CovergroupBody:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
                 if (symbol.getParentScope() == nextScope)
                     return true;
 
@@ -1743,6 +1744,7 @@ std::pair<const ClassType*, bool> Lookup::getContainingClass(const Scope& scope)
             case SymbolKind::CovergroupType:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
             case SymbolKind::EnumType:
                 return true;
             default:
