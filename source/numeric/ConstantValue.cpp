@@ -725,7 +725,10 @@ std::partial_ordering operator<=>(const ConstantValue& lhs, const ConstantValue&
                 if (!rhs.isUnion())
                     return unordered;
 
-                return *arg <=> *rhs.unionVal();
+                auto& rhu = rhs.unionVal();
+                if (auto order = arg->activeMember <=> rhu->activeMember; order != 0)
+                    return order;
+                return arg->value <=> rhu->value;
             }
             else {
                 static_assert(always_false<T>::value, "Missing case");

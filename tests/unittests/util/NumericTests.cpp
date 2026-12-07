@@ -927,3 +927,19 @@ value = value >> 1
     compilation.addSyntaxTree(tree);
     compilation.getAllDiagnostics();
 }
+
+TEST_CASE("Unpacked union constant ordering") {
+    SVUnion lhs, rhs;
+    lhs.value = ConstantValue(SVInt(32, 1, false));
+    rhs.value = ConstantValue(SVInt(32, 2, false));
+    CHECK(ConstantValue(lhs) < ConstantValue(rhs));
+    CHECK((ConstantValue(lhs) <=> ConstantValue(lhs)) == std::partial_ordering::equivalent);
+    lhs.activeMember = 1;
+    rhs.activeMember = 0;
+    CHECK(ConstantValue(lhs) > ConstantValue(rhs));
+    rhs.activeMember.reset();
+    CHECK(ConstantValue(lhs) > ConstantValue(rhs));
+    lhs.activeMember.reset();
+    lhs.value = ConstantValue{};
+    CHECK((ConstantValue(lhs) <=> ConstantValue(rhs)) == std::partial_ordering::unordered);
+}

@@ -1416,6 +1416,21 @@ TEST_CASE("Token equality with mixed inline and info locations") {
     CHECK(!(*second == first));
 }
 
+TEST_CASE("Explicit trivia locations preserve natural alignment") {
+    BumpAllocator arena;
+    // Leave the next free address four bytes past a naturally aligned address.
+    arena.allocate(4, alignof(std::string_view));
+    SourceLocation location(BufferID(1, "trivia.sv"), 20);
+    auto trivia = Trivia(TriviaKind::BlockComment, "/* text */").withLocation(arena, location);
+    CHECK(trivia.getRawText() == "/* text */");
+    CHECK(trivia.getExplicitLocation() == location - 10);
+    BumpAllocator other;
+    other.allocate(4, alignof(std::string_view));
+    auto clone = trivia.clone(other);
+    CHECK(clone.getRawText() == trivia.getRawText());
+    CHECK(clone.getExplicitLocation() == trivia.getExplicitLocation());
+}
+
 TEST_CASE("Bare carriage return in line comment and string literal") {
     auto text = "module m;\n  wire a; // note\r  this is a comment\n"
                 "  string s = \"a\rb\";\nendmodule\n"sv;
