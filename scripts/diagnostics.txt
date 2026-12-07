@@ -15,6 +15,7 @@ note NoteAssignedHere "also assigned here"
 note NoteDrivenHere "driven here"
 note NoteOriginalAssign "original assignment here"
 note NoteConfigRule "from configuration here"
+note NoteDefInUnsearchedLib "'{}' is defined in library '{}', which is not searched by the active configuration"
 note NoteFromHere2 "from '{}' and '{}'"
 note NoteExpandedHere "expanded here"
 error AttributesNotAllowed "attributes are not allowed here"
@@ -193,7 +194,6 @@ error DeclModifierOrdering "modifier '{}' must come before '{}' in a declaration
 error DeclModifierConflict "modifier '{}' cannot be used together with '{}' in a declaration"
 error DuplicateQualifier "duplicate '{}' qualifier in declaration"
 error QualifierConflict "qualifier '{}' cannot be used together with '{}' in a declaration"
-error QualifierNotFirst "'{}' must come first in a list of qualifiers"
 error PureRequiresVirtual "'pure' keyword must be followed by 'virtual'"
 error InvalidMethodQualifier "invalid method qualifier '{}'"
 error InvalidPropertyQualifier "invalid property qualifier '{}'"
@@ -202,7 +202,6 @@ error InvalidQualifierForMember "invalid qualifier for member"
 error InvalidQualifierForIfaceMember "invalid qualifier for interface class member"
 error InvalidQualifierForConstructor "invalid qualifier for constructor"
 error MethodStaticLifetime "class methods cannot have static lifetime"
-error TypeRefDeclVar "a type reference cannot be used in a variable declaration without a preceeding 'var' keyword"
 error TypoKeyword "unexpected identifier '{}'; did you mean '{}'?"
 error ScopedClassCopy "typed constructor calls are not allowed for a shallow copy"
 error NotAllowedInCU "member not allowed at compilation unit scope"
@@ -316,12 +315,15 @@ warning dpi-pure-task DPIPureTask "DPI tasks cannot be marked 'pure'"
 warning nonstandard-generate NonStandardGenBlock "standalone generate block without loop or condition is not allowed in SystemVerilog"
 warning empty-pattern EmptyAssignmentPattern "empty assignment patterns are disallowed by SystemVerilog"
 warning nonstandard-bare-assoc-pattern BareAssociativePattern "associative array literal is missing the required apostrophe prefix"
+warning qualifier-not-first QualifierNotFirst "'{}' must come first in a list of qualifiers"
+warning type-ref-var TypeRefDeclVar "a type reference cannot be used in a variable declaration without a preceding 'var' keyword"
 warning nonstandard-foreach NonstandardForeach "non-standard foreach loop variable list"
 warning nonstandard-hierarchical-cross NonstandardHierarchicalCross "non-standard hierarchical reference in cover cross item"
 warning foreach-call-expr ForeachCallExpr "foreach array expression is not a name"
 warning lifetime-prototype LifetimeForPrototype "lifetime specifier is not allowed on prototype declaration"
 warning nonstandard-dist NonstandardDist "use of parentheses around 'dist' expression is non-standard"
 warning nonstandard-inside NonstandardInside "use of 'inside' without braces is non-standard"
+warning nonstandard-config-select NonstandardConfigInstanceSelect "selecting a generate loop iteration in a config instance path is non-standard"
 warning nonstandard-constraint-block NonstandardConstraintBlock "use of nested constraint block as a constraint item is non-standard"
 warning empty-body EmptyBody "{} has empty body (put the semicolon on a separate line to silence this warning)"
 warning dangling-else DanglingElse "ambiguous dangling 'else'; add begin/end to clarify which 'if' the 'else' belongs to"
@@ -411,7 +413,7 @@ error VirtualArgNoDerivedDefault "virtual method argument '{}' does not provide 
 error VirtualArgDirectionMismatch "direction of virtual method argument '{}' differs from the direction given in its superclass method"
 error BaseConstructorDuplicate "cannot provide both 'super.new' as well as class constructor arguments in 'extends' clause"
 error BaseConstructorNotCalled "class '{}' must provide arguments for constructing base class '{}' via 'super.new' or the 'extends' clause"
-error ConstVarNoInitializer "constant variable must have an initializer"
+warning const-no-initializer ConstVarNoInitializer "constant variable must have an initializer"
 error StaticConstNoInitializer "static constant class properties must have initializers"
 error PureInAbstract "pure virtual methods can only be declared in virtual classes"
 error PureConstraintInAbstract "pure constraints can only be declared in virtual classes"
@@ -441,6 +443,7 @@ error VarDeclWithDelay "cannot specify a net delay for a variable declaration"
 error InvalidRandType "{} is not a valid type for a '{}' property"
 error InvalidMethodOverride "cannot override built-in method '{}'"
 error InvalidRandomizeOverride "override for '{}' should be a public non-static function that returns void and takes no parameters"
+warning randomize-override-visibility NonPublicRandomizeOverride "override for '{}' should be public"
 error MismatchStaticConstraint "mismatch of 'static' keyword between constraint prototype and declaration"
 error MismatchConstraintSpecifiers "mismatch of override specifiers between constraint prototype and declaration"
 error DPIRefArg "DPI subroutines cannot have 'ref' arguments"
@@ -449,6 +452,8 @@ error DPIPureReturn "DPI imports marked 'pure' cannot return 'void'"
 error InvalidDPIReturnType "{} is not a valid return type for a DPI subroutine"
 error InvalidDPIArgType "{} is not a valid argument type in a DPI subroutine"
 error Delay3OnVar "continuous assignments to variables cannot have multi-value delays"
+error StrengthOnVar "continuous assignments to variables cannot have drive strengths"
+error Delay3OnUDNT "continuous assignments to nets with a user-defined nettype cannot have multi-value delays"
 error DefParamTarget "target of defparam must be a parameter"
 error DefParamLocal "'{}' is a localparam and so cannot be the target of a defparam"
 error DefParamImplicitType "defparam value of type {} cannot be assigned to untyped parameter '{}' -- only integral, real, and string values are supported"
@@ -472,6 +477,7 @@ error PackageNetInit "net declarations in packages cannot have assignments"
 error MultipleDefaultInputSkew "default input skew already defined for this clocking block"
 error MultipleDefaultOutputSkew "default output skew already defined for this clocking block"
 error InvalidClockingSignal "clocking signal '{}' must refer to a net or variable"
+warning invalid-clocking-delay InvalidClockingSkew "clocking skew must be a time literal or a constant expression that evaluates to a non-negative integer"
 error GlobalClockingGenerate "global clocking cannot be declared in a generate block"
 error PropertyPortInSeq "port of type 'property' is not allowed in a sequence"
 error PropertyPortInLet "port of type '{}' is not allowed in a 'let' declaration"
@@ -485,7 +491,15 @@ error NotAClockingBlock "'{}' is not a clocking block"
 error CovergroupOutArg "covergroups cannot have 'output' or 'inout' arguments"
 error CoverageOptionDup "duplicate option assignment for '{}'"
 error CoverageSetType "invalid set covergroup expression type {} -- expected non-associative array of coverpoint type {}"
+error CoverageWithExprType "invalid 'with' expression type {} -- expected a type that is assignment compatible with an integral type"
 error CoverageBinTargetName "expected 'with' target name to match the name of the parent coverpoint"
+error CoverageCountNotConst "{} can only reference constants, instance constants, and non-ref covergroup arguments"
+error CoverageBinTransUnbounded "transitions with nonconsecutive or goto repetition have unbounded length and cannot be used {}"
+error CoverageBinTransZeroLength "transitions of length zero are not allowed in transition bins"
+warning coverage-bin-value CoverageBinValueChanged "bin value {} is not representable in coverpoint type {} and becomes {}"
+warning coverage-bin-value CoverageBinRangeChanged "bin range includes values that are not representable in coverpoint type {}"
+warning coverage-bin-value CoverageBinValueUnknown "bin value {} has x or z bits and is not in a wildcard bin"
+warning coverage-bin-count CoverageBinCountNotPositive "bin count must be a positive value, but is {}"
 error ConstPortNotAllowed "'const' is not allowed on port declarations"
 error StaticPortNotAllowed "'static' is not allowed on port declarations"
 error IfacePortInExpr "invalid use of interface port '{}' in port expression"
@@ -546,6 +560,7 @@ error NetAliasCommonNetType "all nets in a net alias statement must have a commo
 error MissingExternWildcardPorts "could not find extern declaration for '{}' from which to take port list"
 error ExternIfaceArrayMethod "cannot connect extern subroutine to interface array"
 error ConfigInstanceWrongTop "config instance path must start with one of the cells named in the 'design' statement"
+error ConfigInstanceRangeSelect "only a single generate loop iteration can be selected in a config instance path"
 error ConfigDupTop "config design specifies more than one top cell named '{}'"
 error ConfigOverrideTop "config rule can't override a top cell with a different target"
 error ConfigInstanceUnderOtherConfig "config instance rule applies to an instance that is within a hierarchy specified by another config"
@@ -652,7 +667,11 @@ error NotBooleanConvertible "value of type {} is not convertible to a boolean pr
 error EnumValueSizeMismatch "expression width of {} does not exactly match declared enum type width of {}"
 error NoCommonComparisonType "{} expression of type {} is not comparable to common type {}"
 error AssignmentPatternNoContext "assignment pattern target type cannot be deduced in this context"
+warning nonstandard-pattern-context ComparisonPatternInferredType "inferring type {} for an assignment pattern in a comparison is non-standard"
 error BadAssignmentPatternType "invalid target type {} for assignment pattern"
+warning nonstandard-pattern-type NonstandardPatternType "constant expression pattern of non-integral type {} is non-standard"
+warning lhs-pattern-width LValuePatternElemType "left-hand assignment pattern element of type {} should be a bit-stream type with the same number of bits as {}"
+warning lhs-pattern-rhs-width LValuePatternRhsWidth "right-hand side of type {} should have the same number of bits as the left-hand assignment pattern type {}"
 error WrongNumberAssignmentPatterns "assignment pattern for {} requires {} elements but {} were provided"
 error AssignmentPatternKeyExpr "expression is not a valid assignment pattern member name or type"
 error AssignmentPatternKeyDupDefault "assignment pattern has multiple default keys"
@@ -668,6 +687,7 @@ error NamedArgNotAllowed "named argument not allowed"
 error DuplicateArgAssignment "duplicate assignment for argument '{}'"
 error MixingOrderedAndNamedArgs "ordered arguments are not allowed after named arguments"
 error ArgDoesNotExist "argument '{}' does not exist in '{}'"
+error UntypedArgNotSingular "argument '{}' must be a singular expression, but has type {}"
 error ArgCannotBeEmpty "argument '{}' cannot be empty because it does not have a default value"
 error CheckerArgCannotBeEmpty "checker port connection for '{}' cannot be empty"
 error UnconnectedArg "argument '{}' is missing a value"
@@ -682,6 +702,7 @@ error AssignmentRequiresParens "assignment expressions must be parenthesized"
 error PortConnArrayMismatch "cannot connect {} to each port of type {} in '{}'"
 error AutoFromStaticInit "cannot refer to automatic variable '{}' from static initializer"
 error NonblockingAssignmentToAuto "nonblocking assignment to automatic variable '{}' is not allowed"
+error AutoVarModifiedInActionBlock "automatic variable '{}' cannot be modified in the action block of a concurrent assertion"
 error AutoFromNonProcedural "cannot refer to automatic variable '{}' from non-procedural context"
 error AutoFromNonBlockingTiming "cannot refer to automatic variable '{}' from intra-assignment event control of nonblocking assignment"
 error CantModifyConst "constant '{}' is not modifiable"
@@ -702,6 +723,7 @@ error BadStreamSourceType "source type {} of streaming concatenation is not a bi
 error BadStreamContext "streaming operator can only be used in an assignment or bit-stream cast argument"
 error BadStreamSize "streaming operator target size {} does not fit source size {}"
 error BadStreamCast "streaming concatenation cannot be converted to type {}"
+warning nonstandard-stream-size-cast NonstandardStreamSizeCast "size cast of a streaming concatenation is non-standard"
 error BadStreamWithType "stream expression type before 'with' must be a one-dimensional unpacked array"
 error BadStreamWithOrder "'with' expression cannot appear after unconstrained dynamically sized stream expression"
 error NewVirtualClass "cannot create instance of virtual class '{}'"
@@ -728,10 +750,12 @@ error SpecparamInConstant "specparams cannot be used in general constant express
 error TaskFromFunction "cannot invoke a task from within a function"
 error TaskFromFinal "cannot invoke a task from within a final block"
 error NonProceduralFuncArg "cannot call a function with output, inout, or ref arguments outside of a procedural context"
-error EventExpressionFuncArg "cannot call a function with output, inout, or ref arguments from an event expression"
+error EventExpressionFuncArg "cannot call a function with output, inout, or ref arguments from an event or wait control"
+error EventExpressionVirtualCall "virtual method '{}' cannot be called from an event or wait control"
 error AssertionFuncArg "cannot call a function with output, inout, or ref arguments from a concurrent assertion expression"
 error CHandleInAssertion "cannot reference variable of type 'chandle' in concurrent assertion expressions"
 error ClassMemberInAssertion "cannot reference non-static class members in concurrent assertion expressions"
+error ClockVarSkewInAssertion "cannot use the sampled value of clocking block input '{}' because it is not sampled with #1step skew"
 error InvalidArgumentExpr "sequence and property expressions are not valid in this context"
 error UnexpectedClockingExpr "unexpected expression after clocking event"
 error ClockVarAssignConcat "clocking signal '{}' cannot be part of a concatenation or assignment pattern lvalue"
@@ -758,6 +782,7 @@ error CoverOptionImmutable "the '{}' option cannot be modified outside of the co
 error ValueRangeUnbounded "value range cannot be unbounded on both sides"
 error CoverageSampleFormal "sample formal argument '{}' can only be referenced in a coverpoint, cross, or conditional guard expression"
 error InvalidBinsTarget "binsof target '{}' is not a coverpoint or coverpoint bin"
+error BinsTargetNotInCross "binsof target coverpoint '{}' is not one of the items of the enclosing cross"
 error InvalidBinsMatches "'matches' expression is invalid here"
 error InOutVarPortConn "'{}' cannot be connected to 'inout' port (only nets are allowed)"
 error InOutUWireConn "'uwire' net '{}' cannot be connected to 'inout' port"
@@ -766,6 +791,7 @@ error GateUDNTConn "gate cannot connect to net '{}' with user-defined net type"
 error UserDefPartialDriver "net '{}' with user-defined nettype cannot be partially driven"
 error LocalVarEventExpr "local variable '{}' cannot be referenced in an event expression"
 error PatternTaggedType "expected pattern type {} is not a tagged union"
+error PatternTaggedVoid "tagged union member '{}' has type void and cannot have a nested pattern"
 error PatternStructType "structure pattern type {} is not a struct"
 error PatternStructTooFew "structure pattern has too few members for target type {}"
 error PatternStructTooMany "structure pattern has too many members for target type {}"
@@ -847,7 +873,9 @@ error ReturnNotInSubroutine "return statement is only valid inside task and func
 error ReturnInParallel "return statement is not allowed in fork-join block"
 error DelayNotNumeric "delay expression type {} is not numeric"
 error InvalidEventExpression "invalid type {} for event expression"
+error SeqEventAutoVarArg "automatic variable '{}' cannot be passed as an argument to a sequence in an event expression"
 error CoverStmtNoFail "cover statement cannot have a fail statement"
+error CoverSequenceProperty "property expressions are not allowed in a cover sequence statement"
 error RestrictStmtNoFail "restrict statement cannot have an action block"
 error StatementNotInLoop "statement can only be used inside a loop"
 error ExprNotStatement "expression is not allowed as a statement"
@@ -879,12 +907,15 @@ error TaskInConstraint "cannot invoke tasks in constraints"
 error OutRefFuncConstraint "cannot call a function with ref or output arguments in constraints"
 error BadDisableSoft "target of 'disable soft' constraint must be a 'rand' variable"
 error BadSolveBefore "target of 'solve before' constraint must be a random variable"
+warning nonrand-struct-member NonRandStructMember "'{}' is not a random variable because it is an unpacked struct or union member that is not declared 'rand'"
 error BadProceduralAssign "lvalue of procedural assign/deassign must be a variable or concatenation of variables -- bit-selects, part-selects, and references to nets are disallowed"
 error TimingInFuncNotAllowed "statements that pass time are not allowed in this context"
 error AssertionExprType "expression of type {} is not valid in concurrent assertions; type must be cast compatible with an integral type"
 error SeqRangeMinMax "sequence range minimum '{}' is greater than specified maximum '{}'"
+error CycleDelayMinTypMax "min:typ:max expressions are not allowed in a cycle delay"
 error ClockingBlockEventEdge "cannot specify an edge when waiting on a clocking item"
 error NoDefaultClocking "cycle delay cannot be used because no default clocking has been specified"
+warning invalid-clocking-delay InvalidCycleDelay "cycle delay must evaluate to a non-negative integer value"
 error WriteToInputClockVar "cannot write to input clocking signal '{}'"
 error ClockVarSyncDrive "clocking signal '{}' can only be written via a synchronous drive (with the '<=' operator)"
 error InvalidDeferredAssertAction "deferred assertion action must be a subroutine call"
@@ -893,6 +924,7 @@ error DeferredAssertOutArg "cannot invoke a subroutine with 'output' or 'inout' 
 error DeferredAssertAutoRefArg "cannot pass automatic variable '{}' to 'ref' argument '{}' in a deferred assertion action"
 error InvalidMatchItem "sequence match item must be a local variable assignment, increment/decrement operator, or subroutine call"
 error LocalVarMatchItem "sequence match items can only modify local variables"
+error MatchItemNonConstSelect "selects in a local variable assigned by a sequence match item must be constant expressions"
 error InvalidSignalEventInSeq "invalid use of event expression in sequence"
 error InvalidSyntaxInEventExpr "expression is not valid in an event expression"
 error InvalidCommaInPropExpr "invalid comma-separated list in property expression"
@@ -911,6 +943,7 @@ error DisableIffLocalVar "local variables cannot be used in disable iff conditio
 error DisableIffMatched "'matched' method cannot be used in disable iff conditions"
 error PropAbortLocalVar "local variables cannot be used in property abort conditions"
 error PropAbortMatched "'matched' method cannot be used in property abort conditions"
+error PropAbortTriggered "'triggered' method cannot be used in property abort conditions"
 error RecursivePropDisableIff "recursive properties cannot have disable iff conditions"
 error ConcurrentAssertActionBlock "cannot have '{}' statement in the action block of another concurrent assertion"
 error InvalidForStepExpression "for loop step expression must be an assignment, increment/decrement operator, or a subroutine call"
@@ -918,6 +951,7 @@ error InvalidBlockEventTarget "block event must specify a task, function, or nam
 error ForkJoinAlwaysComb "fork-join is not allowed in {} procedure"
 error BlockingInAlwaysFF "always_ff procedures cannot have blocking timing controls"
 error AlwaysFFEventControl "always_ff procedure must have one and only one event control"
+warning blocking-in-always-ff BlockingStmtInAlwaysFF "'{}' statements are not allowed in always_ff procedures"
 error SeqEmptyMatch "sequence must not admit an empty match"
 error SeqOnlyEmpty "sequence admits only empty matches"
 error ExplicitClockInClockingBlock "sequences and properties declared within clocking blocks cannot specify an explicit clock event"
@@ -942,6 +976,7 @@ warning empty-stmt EmptyStatement "extra ';' has no effect"
 warning pointless-void-cast PointlessVoidCast "cast to void for void-returning function '{}' has no effect"
 warning unused-result UnusedResult "ignoring return value of '{}', cast to void to suppress"
 warning bad-procedural-force BadProceduralForce "lvalue of force/release must be a net, a variable, a constant select of a net, or a concatenation of these"
+warning nonstandard-null-edge NonstandardNullEdge "use of 'null' as an edge event expression is non-standard; it will never trigger"
 warning multibit-edge MultiBitEdge "edge of expression of type {} will only trigger on changes to the first bit"
 warning vacuous-cover VacuousCover "cover property can succeed vacuously, which can cause confusing coverage results"
 note NoteWhileExpanding "while expanding {} '{}'"
@@ -1010,6 +1045,7 @@ error NotAnInterfaceOrPort "'{}' is not an interface instance or interface port 
 error NotAGenvar "'{}' is not a genvar"
 error NotAClass "'{}' is not a class type"
 error NotAGenericClass "'{}' is not a generic class type"
+warning empty-class-params EmptyClassParamAssignment "'{}' is not a generic class type; an empty parameter assignment for it is non-standard"
 error NotASubroutine "'{}' is not a task or function"
 error DotOnType "cannot use dot operator on a type name"
 error UnknownMember "no member named '{}' in {}"
@@ -1036,7 +1072,7 @@ error NestedNonStaticClassMethod "call to non-static member function without obj
 error NonStaticClassPropertyNotDerived "invalid use of non-static class property '{}' from class '{}', which does not derive from '{}'"
 error NonStaticClassMethodNotDerived "call to non-static member function '{}' without object handle from class '{}', which does not derive from '{}'"
 error NoDefaultSpecialization "generic class '{}' does not have a default specialization because some parameters have no default value"
-error GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
+warning generic-class-scope GenericClassScopeResolution "cannot refer to generic class with '::' without providing parameter assignments"
 error InvalidThisHandle "invalid use of 'this' outside of a non-static method"
 error LocalMemberAccess "'{}' is a local member of '{}'"
 error ProtectedMemberAccess "'{}' is a protected member of '{}'"
@@ -1073,9 +1109,9 @@ error UnknownFormatSpecifier "unknown format specifier '%{}'"
 error FormatSpecifierWidthNotAllowed "field width not allowed on '%{}' format specifiers"
 error FormatSpecifierInvalidWidth "field width is invalid"
 error FormatSpecifierNotFloat "floating point format specifier options used on non-floating point field"
-error FormatUnspecifiedType "cannot format values of type {} without a specification string"
-error FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
-error FormatNoArgument "no argument provided for '%{}' format specifier"
+warning format-unspecified-type FormatUnspecifiedType "cannot format values of type {} without a specification string"
+warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' format specifier"
+warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
 error InvalidStringArg "value of type {} is not a valid string argument"
@@ -1101,7 +1137,7 @@ error ArrayLocatorWithClause "'{}' requires 'with' expression for searching"
 error AutoVarTraced "automatic variable '{}' cannot be traced"
 warning missing-global-clocking MissingGlobalClocking "no global clocking is available in this scope"
 error GlobalClockEventExpr "$global_clock system function can only be called as an event expression"
-error InferredValDefArg "the {} system function can only be used as the entire default value expression for a sequence or property formal argument"
+error InferredValDefArg "the {} system function can only be used as the entire default value expression for a sequence, property, or checker formal argument"
 error PastNumTicksInvalid "'number_of_ticks' argument must be greater than or equal to 1"
 error SeqMethodInputLocalVar "cannot call '{}' on a sequence that has 'input' or 'inout' local variable formal arguments"
 error SampledValueLocalVar "local variables cannot be used in sampled value system functions"
@@ -1196,7 +1232,7 @@ error MissingExternImpl "no implementation found for extern {} {}.{}"
 error MissingExportImpl "no implementation for modport export '{}' provided by '{}'"
 error InvalidBindTarget "'{}' is not a valid bind target; only modules and interfaces are allowed"
 error WrongBindTargetDef "bind target '{}' is not an instance of '{}'"
-error BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
+warning bind-type-not-found BindTypeParamNotFound "bind type parameter '{}' resolves to {} which cannot be found in source scope"
 error BindTypeParamMismatch "bind type parameter '{}' resolves to {} in source scope but {} in target scope"
 error MissingTimeScale "design element does not have a time scale defined but others in the design do"
 error MissingExternModuleImpl "missing implementation for extern {} '{}'"
@@ -1334,7 +1370,7 @@ note NoteCommandLine "{}"
 // Following are groups of diagnostics, to make it easy to control them from the command line.
 // The default group is the set of warnings that are enabled by default.
 
-group default = { real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
+group default = { invalid-clocking-delay real-underflow real-overflow vector-overflow int-overflow unconnected-input-port
                   unconnected-output-port unconnected-inout-port null-port
                   unconnected-unnamed-port redef-macro unknown-pragma unknown-warning-option
                   extra-pragma-args expected-diag-arg unknown-diag-arg pragma-diag-level explicit-static
@@ -1364,7 +1400,13 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   tautological-range-compare tautological-bitwise-compare tautological-overlap-compare
                   tautological-negation-compare nonstandard-instance-array-query
                   missing-global-clocking qualified-pure-virtual-call const-reassign
-                  automatic-class-property nonprocedural-assign }
+                  automatic-class-property nonprocedural-assign blocking-in-always-ff
+                  lhs-pattern-width lhs-pattern-rhs-width type-ref-var coverage-bin-value coverage-bin-count
+                  qualifier-not-first empty-class-params
+                  const-no-initializer generic-class-scope nonstandard-pattern-context
+                  randomize-override-visibility bind-type-not-found format-type
+                  format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
+                  nonstandard-null-edge nonstandard-stream-size-cast }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1381,7 +1423,7 @@ group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-
 
 group pedantic = { empty-pattern implicit-net-port nonstandard-escape-code nonstandard-generate format-multibit-strength
                    nonstandard-sys-func nonstandard-foreach nonstandard-dist nonstandard-randomize isunbounded-param-arg udp-coverage
-                   nested-solve-before solve-before-type }
+                   nested-solve-before solve-before-type nonstandard-pattern-type }
 
 group conversion = { width-trunc width-expand port-width-trunc port-width-expand implicit-conv
                      constant-conversion sign-conversion float-bool-conv int-bool-conv float-int-conv
@@ -1423,13 +1465,20 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          virtual-arg-name-mismatch virtual-visibility-mismatch undefined-param-override
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call
-                         automatic-class-property nonprocedural-assign }
+                         automatic-class-property nonprocedural-assign blocking-in-always-ff
+                         lhs-pattern-width lhs-pattern-rhs-width type-ref-var qualifier-not-first
+                         empty-class-params const-no-initializer generic-class-scope
+                         nonstandard-pattern-context randomize-override-visibility
+                         bind-type-not-found format-type format-unspecified-type format-no-arg
+                         nonrand-struct-member nonstandard-config-select nonstandard-null-edge
+                         nonstandard-stream-size-cast }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
-                     nonprocedural-assign }
+                     nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
+                     nonstandard-null-edge }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

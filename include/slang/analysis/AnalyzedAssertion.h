@@ -67,8 +67,17 @@ public:
     /// must examine its subexpressions to know how to evaluate the full expression.
     const ast::TimingControl* getClock(const ast::AssertionExpr& expr) const;
 
+    /// Checks the local variable flow rules [16.10] for a sequence or property
+    /// declaration, using its default instance. These rules depend only on the
+    /// declaration itself, so they can be checked even when it is never used.
+    static void checkDeclaration(AnalysisContext& context, const ast::Symbol& symbol);
+
 private:
     friend struct AssertionVisitor;
+
+    AnalyzedAssertion(const ast::Symbol& containingSymbol,
+                      const ast::AssertionInstanceExpression& expr) :
+        containingSymbol(&containingSymbol), astNode(&expr) {}
 
     const ast::TimingControl* firstClock = nullptr;
     flat_hash_map<const ast::AssertionExpr*, const ast::TimingControl*> clocksForExpr;

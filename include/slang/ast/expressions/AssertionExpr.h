@@ -95,9 +95,10 @@ struct SequenceRange {
     std::optional<uint32_t> max;
 
     static SequenceRange fromSyntax(const syntax::SelectorSyntax& syntax, const ASTContext& context,
-                                    bool allowUnbounded);
+                                    bool allowUnbounded, bool isCycleDelay = false);
     static SequenceRange fromSyntax(const syntax::RangeSelectSyntax& syntax,
-                                    const ASTContext& context, bool allowUnbounded);
+                                    const ASTContext& context, bool allowUnbounded,
+                                    bool isCycleDelay = false);
 
     bool isEquivalentTo(const SequenceRange& other) const {
         return min == other.min && max == other.max;
@@ -149,6 +150,11 @@ public:
         /// or followed-by operator shall admit at least one match. Such a sequence can
         /// admit only empty matches.
         NonOverlapOp,
+
+        /// No requirement. Used for actual arguments of sequence and property
+        /// instances, which are only checked once substituted, based on how
+        /// the formal argument is used [16.8].
+        None,
     };
 
     /// A result structure for checking nondegeneracy.
@@ -209,9 +215,14 @@ public:
                                    DiagCode outArgCode, DiagCode refArgCode, DiagCode nonVoidCode,
                                    SourceRange range, bool isInsideSequence);
 
+    /// Checks an expression whose sampled value is used, such as a sampled value function
+    /// argument or a disable condition. If @a futureGlobalCode is given, calls to global
+    /// clocking future sampled value functions are reported with that code. Likewise, if
+    /// @a triggeredCode is given, uses of the sequence method triggered are reported.
     static void checkSampledValueExpr(const Expression& expr, const ASTContext& context,
-                                      bool isFutureGlobal, DiagCode localVarCode,
-                                      DiagCode matchedCode);
+                                      std::optional<DiagCode> futureGlobalCode,
+                                      DiagCode localVarCode, DiagCode matchedCode,
+                                      std::optional<DiagCode> triggeredCode = {});
 
     /// @brief Casts this expression to the given concrete derived type.
     ///

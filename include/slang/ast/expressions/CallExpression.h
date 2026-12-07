@@ -206,6 +206,11 @@ public:
     /// the dynamic type of the object. Tools disagree on whether qualifying a
     /// call with the calling class itself dispatches or not.
     const ClassType* classQualifier = nullptr;
+
+    /// If the subroutine was found via a hierarchical name or by upward name
+    /// resolution through the instance hierarchy, this is the reference that
+    /// describes the path. Otherwise nullptr.
+    const HierarchicalReference* hierRef = nullptr;
 };
 
 } // namespace slang::ast

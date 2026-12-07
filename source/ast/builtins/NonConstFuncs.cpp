@@ -13,6 +13,7 @@
 #include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
+#include "slang/diagnostics/StatementsDiags.h"
 #include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -321,7 +322,7 @@ public:
         if (!checkArgCount(context, false, args, range, 1, 1))
             return comp.getErrorType();
 
-        AssertionExpr::checkSampledValueExpr(*args[0], context, false, diag::SampledValueLocalVar,
+        AssertionExpr::checkSampledValueExpr(*args[0], context, {}, diag::SampledValueLocalVar,
                                              diag::SampledValueMatched);
 
         return *args[0]->type;
@@ -353,7 +354,7 @@ public:
         if (!checkArgCount(context, false, args, range, 1, 2))
             return comp.getErrorType();
 
-        AssertionExpr::checkSampledValueExpr(*args[0], context, false, diag::SampledValueLocalVar,
+        AssertionExpr::checkSampledValueExpr(*args[0], context, {}, diag::SampledValueLocalVar,
                                              diag::SampledValueMatched);
 
         if (args.size() == 2 && args[1]->kind != ExpressionKind::ClockingEvent &&
@@ -397,8 +398,7 @@ public:
             return comp.getErrorType();
 
         for (size_t i = 0; i < args.size() && i < 3; i++) {
-            AssertionExpr::checkSampledValueExpr(*args[i], context, false,
-                                                 diag::SampledValueLocalVar,
+            AssertionExpr::checkSampledValueExpr(*args[i], context, {}, diag::SampledValueLocalVar,
                                                  diag::SampledValueMatched);
         }
 
@@ -458,7 +458,11 @@ public:
             return comp.getErrorType();
         }
 
-        AssertionExpr::checkSampledValueExpr(*args[0], context, isFuture,
+        std::optional<DiagCode> futureGlobalCode;
+        if (isFuture)
+            futureGlobalCode = diag::GlobalSampledValueNested;
+
+        AssertionExpr::checkSampledValueExpr(*args[0], context, futureGlobalCode,
                                              diag::SampledValueLocalVar, diag::SampledValueMatched);
 
         // $past_gclk and $future_gclk return the sampled value of their

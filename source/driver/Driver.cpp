@@ -242,6 +242,12 @@ void Driver::addStandardArgs() {
     cmdLine.add("--allow-macro-trailing-space", options.allowMacroTrailingSpace,
                 "If true, the preprocessor will allow trailing whitespaces after the continuation "
                 "character in a macro definition");
+    cmdLine.add("--allow-directive-space", options.allowDirectiveSpace,
+                "If true, the preprocessor will allow whitespace between the grave character "
+                "and the name of a directive or macro usage");
+    cmdLine.add("--allow-bare-cr", options.allowBareCR,
+                "If true, a carriage return that is not followed by a newline does not end a "
+                "line comment or string literal; it continues until the next newline");
 
     cmdLine.add("--allow-missing-protected-scope-end", options.allowMissingProtectedScopeEnd,
                 "If true, the preprocessor will assume that a missing end of scope keyword for a "
@@ -376,6 +382,9 @@ void Driver::addStandardArgs() {
     addCompFlag(CompilationFlags::InferInputPortsAsVars, "--infer-input-ports-as-vars",
                 "Infer ANSI input ports that have an explicit data type as variables instead "
                 "of nets. By default such ports are treated as nets, following the LRM.");
+    addCompFlag(CompilationFlags::RelaxArrayStateConversions, "--relax-array-state-conversions",
+                "Allow assignments between unpacked arrays whose element types are equivalent "
+                "except for four-statedness, such as 'bit [7:0] a[4]' and 'logic [7:0] b[4]'");
 
     cmdLine.setGroup("Actions");
     addCompFlag(CompilationFlags::LintMode, "--lint-only",
@@ -1226,6 +1235,9 @@ void Driver::addParseOptions(Bag& bag) const {
 
     loptions.allowMacroTrailingSpace = options.allowMacroTrailingSpace.value_or(options.compat ==
                                                                                 CompatMode::Vcs);
+    loptions.allowDirectiveSpace = options.allowDirectiveSpace.value_or(
+        options.compat.has_value() && options.compat != CompatMode::Default);
+    loptions.allowBareCR = options.allowBareCR == true;
 
     for (auto& [common, start, end] : translateOffFormats)
         loptions.commentHandlers[common][start] = {CommentHandler::TranslateOff, end};

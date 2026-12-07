@@ -219,6 +219,14 @@ public:
         /// in macro definitions.
         std::optional<bool> allowMacroTrailingSpace;
 
+        /// If true, the preprocessor will allow whitespace between the grave
+        /// character and the name of a directive or macro usage.
+        std::optional<bool> allowDirectiveSpace;
+
+        /// If true, a carriage return that is not followed by a newline does not
+        /// end a line comment or string literal.
+        std::optional<bool> allowBareCR;
+
         /// If true, the preprocessor will print the name and kind of each file
         /// as it is parsed.
         std::optional<bool> showParsedFiles;

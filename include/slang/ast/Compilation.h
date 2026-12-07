@@ -152,8 +152,12 @@ enum class SLANG_EXPORT CompilationFlags {
     /// (untaken generate branches and uninstantiated module instances) so that
     /// additional lints, like port and parameter name checks, can run on it.
     CheckUninstantiated = 1 << 21,
+
+    /// Allow assignments between unpacked arrays whose element types are
+    /// equivalent except for four-statedness, converting each element.
+    RelaxArrayStateConversions = 1 << 22,
 };
-SLANG_BITMASK(CompilationFlags, CheckUninstantiated)
+SLANG_BITMASK(CompilationFlags, RelaxArrayStateConversions)
 
 /// Contains various options that can control compilation behavior.
 struct SLANG_EXPORT CompilationOptions {
@@ -525,8 +529,16 @@ public:
         return unreferencedDefs;
     }
 
-    /// Gets the package with the give name, or nullptr if there is no such package.
+    /// Gets the package with the given name, or nullptr if there is no such package.
+    /// If packages with this name exist in more than one library, the one from the
+    /// highest priority library is returned.
     const PackageSymbol* getPackage(std::string_view name) const;
+
+    /// Gets the package with the given name as seen from the given scope, or nullptr
+    /// if there is no such package. If packages with this name exist in more than one
+    /// library, the one in the same library as the scope is preferred, falling back to
+    /// the one from the highest priority library.
+    const PackageSymbol* getPackage(std::string_view name, const Scope& lookupScope) const;
 
     /// Gets the built-in 'std' package.
     const PackageSymbol& getStdPackage() const { return *stdPkg; }
@@ -1018,8 +1030,10 @@ private:
     flat_hash_map<parsing::TokenKind, std::unique_ptr<NetType>> knownNetTypes;
 
     // The name map for packages. Note that packages have their own namespace,
-    // which is why they can't share the definitions name table.
-    flat_hash_map<std::string_view, const PackageSymbol*> packageMap;
+    // which is why they can't share the definitions name table. Each library
+    // can have its own package with a given name, so each entry is a list
+    // sorted by library priority.
+    flat_hash_map<std::string_view, std::vector<const PackageSymbol*>> packageMap;
 
     // A list of known system subroutines, indexed via KnownSystemName values.
     std::vector<std::shared_ptr<SystemSubroutine>> systemSubroutines;

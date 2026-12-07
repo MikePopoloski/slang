@@ -342,7 +342,10 @@ public:
         if (!checkArgCount(context, false, args, range, 0, 0))
             return comp.getErrorType();
 
-        if (!context.flags.has(ASTFlags::AssertionDefaultArg)) {
+        // Only allowed as a default value for a property, sequence, or checker formal
+        // argument, which excludes let declarations [16.14.7].
+        if (!context.flags.has(ASTFlags::AssertionDefaultArg) ||
+            context.scope->asSymbol().kind == SymbolKind::LetDecl) {
             context.addDiag(diag::InferredValDefArg, range) << name;
             return comp.getErrorType();
         }

@@ -115,6 +115,23 @@ Expression& CallExpression::fromLookup(Compilation& compilation, const Subroutin
         }
     }
 
+    // Covergroup methods other than get_coverage are instance methods, so they can't
+    // be called through the covergroup type (e.g. cg::start()) from outside of the
+    // covergroup itself [19.8].
+    if (!sub->flags.has(MethodFlags::Static) && !thisClass &&
+        (subroutineParent.kind == SymbolKind::CovergroupBody ||
+         subroutineParent.kind == SymbolKind::Coverpoint ||
+         subroutineParent.kind == SymbolKind::CoverCross)) {
+        // Coverpoints and crosses are always direct children of the covergroup body.
+        auto& body = subroutineParent.kind == SymbolKind::CovergroupBody
+                         ? subroutineParent
+                         : subroutineParent.getParentScope()->asSymbol();
+        if (!Lookup::isNestedWithin(*context.scope, body)) {
+            context.addDiag(diag::NonStaticClassMethod, range);
+            return badExpr(compilation, nullptr);
+        }
+    }
+
     // The built-in randomize method is found via normal lookup but it has special syntax rules,
     // so translate that into a call to a system subroutine that can handle those rules.
     if (sub->flags.has(MethodFlags::Randomize)) {
@@ -200,7 +217,10 @@ static bool checkOutputArgs(const ASTContext& context, bool hasOutputArgs, Sourc
         return false;
     }
 
-    if (context.flags.has(ASTFlags::AssertionExpr) && hasOutputArgs) {
+    // Subroutine calls at the top level of a sequence match item have
+    // their own checks for output arguments.
+    if (context.flags.has(ASTFlags::AssertionExpr) && !context.flags.has(ASTFlags::MatchItem) &&
+        hasOutputArgs) {
         context.addDiag(diag::AssertionFuncArg, range);
         return false;
     }
@@ -306,6 +326,14 @@ bool CallExpression::bindArgs(const ArgumentListSyntax* argSyntax,
             bad = true;
         }
         else {
+            // An untyped argument (e.g. the message of a typeless mailbox)
+            // must still be a singular expression [15.4.3-15.4.8].
+            if (!expr->bad() && formal->getType().isUntypedType() && !expr->type->isSingular()) {
+                context.addDiag(diag::UntypedArgNotSingular, expr->sourceRange)
+                    << formal->name << *expr->type;
+                bad = true;
+            }
+
             bad |= expr->bad();
             boundArgs.push_back(expr);
         }
@@ -361,6 +389,12 @@ Expression& CallExpression::fromArgs(Compilation& comp, const Subroutine& subrou
 
     if (!checkOutputArgs(context, symbol.hasOutputArgs(), range))
         return badExpr(comp, result);
+
+    // Only non-virtual methods can be called from event expressions [9.4.2].
+    if (context.flags.has(ASTFlags::EventExpression) && symbol.isVirtual()) {
+        context.addDiag(diag::EventExpressionVirtualCall, range) << symbol.name;
+        return badExpr(comp, result);
+    }
 
     return *result;
 }
@@ -736,6 +770,17 @@ ConstantValue CallExpression::evalImpl(EvalContext& context) const {
     if (!checkConstant(context, symbol, sourceRange))
         return nullptr;
 
+    // A constant function call must be to a function declared in the calling
+    // design element, a package, or $unit [13.4.3], so calls by hierarchical
+    // name or upward name resolution aren't allowed. This is gated the same
+    // way as hierarchical value references in constant expressions.
+    if (hierRef && !hierRef->isViaIfacePort() &&
+        !context.getCompilation().hasFlag(CompilationFlags::AllowHierarchicalConst) &&
+        !context.astCtx.flags.has(ASTFlags::ConfigParam)) {
+        context.addDiag(diag::ConstEvalHierarchicalName, sourceRange) << symbol.name;
+        return nullptr;
+    }
+
     // Evaluate all explicitly provided arguments in the current stack frame.
     // Default argument expressions are bound in the scope of the subroutine
     // and can refer to earlier formal arguments, so they get evaluated
@@ -1086,6 +1131,9 @@ void CallExpression::serializeTo(ASTSerializer& serializer) const {
 
     if (classQualifier)
         serializer.writeLink("classQualifier", *classQualifier);
+
+    if (hierRef)
+        serializer.write("isHierarchical", true);
 
     if (!arguments().empty()) {
         serializer.startArray("arguments");

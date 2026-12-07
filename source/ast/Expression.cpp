@@ -1266,16 +1266,28 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
                 context.addDiag(diag::QualifiedPureVirtualCall, callRange) << symbol->name;
             }
 
-            if (result.flags.has(LookupResultFlags::IsHierarchical)) {
+            const bool isHierarchical = result.flags.has(LookupResultFlags::IsHierarchical);
+            if (isHierarchical || result.upwardCount > 0) {
+                auto ref = comp.emplace<HierarchicalReference>(
+                    HierarchicalReference::fromLookup(comp, result));
+                ref->target = symbol;
+                ref->upwardCount = result.upwardCount;
+                ref->expr = expr;
+
                 // A call to a subroutine via a hierarchical name needs to be counted
                 // as a potential "hierachical assignment" since we will need to
                 // descend into the call during analysis to find assignments.
-                auto ref = comp.emplace<HierarchicalReference>(
-                    HierarchicalReference::fromLookup(comp, result));
-                comp.noteHierarchicalAssignment(*ref);
-            }
+                if (isHierarchical)
+                    comp.noteHierarchicalAssignment(*ref);
 
-            noteIfUpward(*expr);
+                // An upward name can resolve to a different symbol in each instance,
+                // so the containing instance can't share a cached body.
+                if (result.upwardCount > 0)
+                    comp.noteUpwardReference(*context.scope, *ref);
+
+                if (expr->kind == ExpressionKind::Call)
+                    expr->as<CallExpression>().hierRef = ref;
+            }
             break;
         }
         case SymbolKind::Sequence:

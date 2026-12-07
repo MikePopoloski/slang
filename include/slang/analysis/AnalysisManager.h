@@ -192,10 +192,15 @@ public:
     }
 
     /// Analyzes the non-procedural expressions in the given timing control.
+    /// If @a isAssertionClock is true, the timing control is the clocking event
+    /// of an assertion, sequence, or property.
     void analyzeNonProceduralExprs(const ast::TimingControl& timing,
-                                   const ast::Symbol& containingSymbol);
+                                   const ast::Symbol& containingSymbol,
+                                   bool isAssertionClock = false);
 
-    /// Analyzes the given non-procedural expression.
+    /// Analyzes the given non-procedural expression. If @a isDisableCondition is true,
+    /// the expression is a disable iff or abort condition, where default clocking doesn't
+    /// apply and sampled value functions must be explicitly clocked.
     void analyzeNonProceduralExprs(const ast::Expression& expr, const ast::Symbol& containingSymbol,
                                    bool isDisableCondition = false);
 
@@ -246,11 +251,16 @@ private:
                             SmallVectorBase<const ValueDriver*>& drivers,
                             SmallVectorBase<ReadRange>* reads);
 
+    void getTaskDrivers(const ast::CallExpression& expr, const ast::Symbol& containingSymbol,
+                        bool inTask, SmallSet<const ast::SubroutineSymbol*, 2>& visited,
+                        SmallVectorBase<const ValueDriver*>& drivers);
+
     void getTaskTimingControls(const ast::CallExpression& expr,
                                SmallSet<const ast::SubroutineSymbol*, 2>& visited,
                                SmallVectorBase<const ast::Statement*>& controls);
 
     void addScopeResult(const ast::Scope& scope, const AnalyzedScope& result);
+    void checkDefaultDisables(const ast::Compilation& compilation);
 
     void checkInstanceDrivers();
     void handleAssertion(std::unique_ptr<AnalyzedAssertion>&& assertion);
@@ -285,9 +295,9 @@ private:
 
     struct NonProceduralExprVisitor {
         NonProceduralExprVisitor(AnalysisManager& manager, const ast::Symbol& containingSymbol,
-                                 bool isDisableCondition = false) :
+                                 bool isDisableCondition = false, bool isAssertionClock = false) :
             manager(manager), containingSymbol(containingSymbol),
-            isDisableCondition(isDisableCondition) {}
+            isDisableCondition(isDisableCondition), isAssertionClock(isAssertionClock) {}
 
         template<typename T>
         void visit(const T& expr) {
@@ -310,6 +320,7 @@ private:
         AnalysisManager& manager;
         const ast::Symbol& containingSymbol;
         bool isDisableCondition;
+        bool isAssertionClock;
 
         const ast::TimingControl* getDefaultClocking() const;
         void visitCall(const ast::CallExpression& expr);

@@ -296,7 +296,7 @@ const char* Lexer::skipWhitespaceAndComments(const char* ptr, bool stopAtNewline
             case '/':
                 if (ptr[1] == '/') {
                     ptr += 2;
-                    while (ptr < end && !isNewline(*ptr))
+                    while (ptr < end && (!isNewline(*ptr) || isAllowedBareCR(ptr)))
                         ptr++;
                 }
                 else if (ptr[1] == '*') {
@@ -841,6 +841,12 @@ Token Lexer::lexStringLiteral() {
             }
         }
         else if (isNewline(c) && !tripleQuoted) {
+            if (isAllowedBareCR(sourceBuffer)) {
+                advance();
+                stringBuffer.push_back(c);
+                continue;
+            }
+
             addDiag(diag::ExpectedClosingQuote, offset);
             break;
         }
@@ -1002,11 +1008,27 @@ Token Lexer::lexDirective() {
 
     // if length is 1, we just have a grave character on its own, which is an error
     if (lexemeLength() == 1) {
-        // Error issued in the Preprocessor
-        return create(TokenKind::Unknown);
+        // Some tools allow whitespace between the grave character and the
+        // directive name, so support that if we've been asked to.
+        if (options.allowDirectiveSpace) {
+            int i = 0;
+            while (isTabOrSpace(peek(i)))
+                i++;
+
+            if (i > 0 && isValidCIdChar(peek(i)) && !isDecimalDigit(peek(i))) {
+                advance(i);
+                scanIdentifier();
+            }
+        }
+
+        if (lexemeLength() == 1) {
+            // Error issued in the Preprocessor
+            return create(TokenKind::Unknown);
+        }
     }
 
-    SyntaxKind directive = LF::getDirectiveKind(lexeme().substr(1), options.enableLegacyProtect);
+    SyntaxKind directive = LF::getDirectiveKind(LF::getDirectiveName(lexeme()),
+                                                options.enableLegacyProtect);
     return create(TokenKind::Directive, directive);
 }
 
@@ -1322,6 +1344,12 @@ void Lexer::scanWhitespace() {
     addTrivia(TriviaKind::Whitespace);
 }
 
+bool Lexer::isAllowedBareCR(const char* ptr) const {
+    // Some tools only end line comments and string literals at a newline
+    // character, so a bare carriage return is part of their text.
+    return options.allowBareCR && ptr[0] == '\r' && ptr[1] != '\n';
+}
+
 void Lexer::scanLineComment() {
     if (tryApplyCommentHandler()) [[unlikely]] {
         addTrivia(TriviaKind::DisabledText);
@@ -1332,8 +1360,13 @@ void Lexer::scanLineComment() {
     while (true) {
         char c = peek();
         if (isASCII(c)) {
-            if (isNewline(c))
+            if (isNewline(c)) {
+                if (isAllowedBareCR(sourceBuffer)) {
+                    advance();
+                    continue;
+                }
                 break;
+            }
 
             sawUTF8Error = false;
             if (c == '\0') {

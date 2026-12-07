@@ -35,6 +35,20 @@ static void computeFlowForBinaryOp(LocalSet& flow, const LocalSet& savedVars,
 // Implements the sample(), block(), and flow() functions defined
 // in F.5.4 for purposes of finding local assertion variables that
 // are blocked from flowing out of a sequence.
+// Match items can be invalid when they reference placeholder arguments of a
+// default sequence or property instance; look through those so that the
+// local variables they assign are still known.
+static const Expression& unwrapInvalid(const Expression& expr) {
+    auto result = &expr;
+    while (result->kind == ExpressionKind::Invalid) {
+        auto child = result->as<InvalidExpression>().child;
+        if (!child)
+            break;
+        result = child;
+    }
+    return *result;
+}
+
 struct BlockedVarsVisitor {
     LocalSet blocked;
     LocalSet sampled;
@@ -72,20 +86,12 @@ struct BlockedVarsVisitor {
 
     void visit(const SimpleAssertionExpr& expr) {
         LocalSet savedBlocked, savedSampled, savedFlow;
-        if (isZeroRep(expr.repetition)) {
-            savedBlocked = blocked;
-            savedFlow = flow;
-            savedSampled = sampled;
-        }
+        saveForRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
 
         if (expr.expr.kind == ExpressionKind::AssertionInstance)
             visit(expr.expr.as<AssertionInstanceExpression>());
 
-        if (isZeroRep(expr.repetition)) {
-            blocked = std::move(savedBlocked);
-            flow = std::move(savedFlow);
-            sampled = std::move(savedSampled);
-        }
+        restoreAfterRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
     }
 
     void visit(const SequenceConcatExpr& expr) {
@@ -99,20 +105,12 @@ struct BlockedVarsVisitor {
 
     void visit(const SequenceWithMatchExpr& expr) {
         LocalSet savedBlocked, savedSampled, savedFlow;
-        if (isZeroRep(expr.repetition)) {
-            savedBlocked = blocked;
-            savedFlow = flow;
-            savedSampled = sampled;
-        }
+        saveForRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
 
         expr.expr.visit(*this);
         handleMatchItems(expr.matchItems);
 
-        if (isZeroRep(expr.repetition)) {
-            blocked = std::move(savedBlocked);
-            flow = std::move(savedFlow);
-            sampled = std::move(savedSampled);
-        }
+        restoreAfterRep(expr.repetition, savedBlocked, savedSampled, savedFlow);
     }
 
     void visit(const FirstMatchAssertionExpr& expr) {
@@ -174,10 +172,11 @@ struct BlockedVarsVisitor {
 
 private:
     void handleMatchItems(std::span<const Expression* const> matchItems) {
-        for (auto item : matchItems) {
+        for (auto itemPtr : matchItems) {
+            auto item = &unwrapInvalid(*itemPtr);
             if (item->kind == ExpressionKind::Assignment) {
                 auto& assign = item->as<AssignmentExpression>();
-                if (auto sym = assign.left().getSymbolReference()) {
+                if (auto sym = unwrapInvalid(assign.left()).getSymbolReference()) {
                     sampled.emplace(sym);
                     flow.emplace(sym);
                 }
@@ -187,6 +186,30 @@ private:
 
     static bool isZeroRep(const std::optional<SequenceRepetition>& rep) {
         return rep && rep->range.min == 0 && rep->range.max == 0;
+    }
+
+    void saveForRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedBlocked,
+                    LocalSet& savedSampled, LocalSet& savedFlow) {
+        if (rep && rep->range.min == 0) {
+            savedBlocked = blocked;
+            savedFlow = flow;
+            savedSampled = sampled;
+        }
+    }
+
+    // R[*0] leaves everything as it was. R[*0:n] is equivalent to (R[*0] or R[*1:n]),
+    // whose flow is the intersection of both sides; block and sample of an 'or' are
+    // the union, which is just what the repeated sequence contributes [F.5.4].
+    void restoreAfterRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedBlocked,
+                         LocalSet& savedSampled, LocalSet& savedFlow) {
+        if (isZeroRep(rep)) {
+            blocked = std::move(savedBlocked);
+            flow = std::move(savedFlow);
+            sampled = std::move(savedSampled);
+        }
+        else if (rep && rep->range.min == 0) {
+            erase_if(flow, [&](const Symbol* sym) { return !savedFlow.contains(sym); });
+        }
     }
 };
 
@@ -322,6 +345,24 @@ struct AssertionVisitor {
     LocalSet assignedVars;
     bool hasInferredClockCall = false;
     bool hasMatchItems = false;
+
+    // When checking a declaration on its own, only the local variable flow
+    // rules are reported; everything else depends on how it is instantiated
+    // and gets diagnosed at each instance instead. Checks that report through
+    // other paths (clock inference, nonprocedural expressions) are skipped
+    // entirely in this mode.
+    bool localVarFlowOnly = false;
+    Diagnostics discardedDiags;
+
+    // Set in localVarFlowOnly mode once a match item is found whose assigned local
+    // variable can't be determined (e.g. because it depends on a placeholder
+    // argument). It may assign anything, so later flow errors are suppressed.
+    bool unknownMatchItem = false;
+
+    void noteUnknownMatchItem() {
+        if (localVarFlowOnly)
+            unknownMatchItem = true;
+    }
 
     AssertionVisitor(AnalysisContext& context, AnalyzedAssertion& parent) :
         context(context), parent(parent) {
@@ -487,11 +528,8 @@ struct AssertionVisitor {
 
     VisitResult visit(const SimpleAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
         LocalSet savedVars;
-        if (isZeroOrMoreRep(expr.repetition)) {
-            // Variable assignments don't flow out of this subexpression
-            // when its repetition has a zero bound.
+        if (isZeroOrMoreRep(expr.repetition))
             savedVars = assignedVars;
-        }
 
         std::optional<VisitResult> result;
         if (expr.expr.kind == ExpressionKind::AssertionInstance) {
@@ -533,8 +571,10 @@ struct AssertionVisitor {
             result = inheritedClock(expr, outerClock, flags | VF::RequireSequence);
         }
 
-        if (isZeroOrMoreRep(expr.repetition))
-            assignedVars = std::move(savedVars);
+        restoreAfterZeroMinRep(expr.repetition, savedVars);
+
+        if (expr.repetition)
+            checkMulticlockedUnaryOp(expr, *result);
 
         return *result;
     }
@@ -549,14 +589,21 @@ struct AssertionVisitor {
         for (auto& elem : expr.elements) {
             auto result = elem.sequence->visit(*this, outerClock, flags | VF::RequireSequence);
             if (!result.clocks.empty()) {
+                auto prevEndClock = endClock;
                 endClock = result.endClock == nullptr ? result.clocks.back() : result.endClock;
+                if (result.isMulticlockedSeq)
+                    isMulticlockedSeq = true;
+
                 if (!firstClock) {
                     firstClock = result.clocks[0];
                 }
-                else if (result.isMulticlockedSeq ||
-                         !firstClock->isEquivalentTo(*result.clocks[0])) {
-                    // When concatenating differently clocked sequences, the maximal single-clocked
-                    // subsequences must not admit an empty match.
+                else if (!prevEndClock->isEquivalentTo(*result.clocks[0])) {
+                    // The clock changes between where the previous element ended and where
+                    // this one starts. When concatenating differently clocked sequences,
+                    // the maximal single-clocked subsequences must not admit an empty match,
+                    // and only ##1 and ##0 may join them [16.13.1]. A multiclocked operand
+                    // that ends (or starts) on the same clock as its neighbor doesn't change
+                    // the clock there, so any delay is fine, as all tools agree.
                     if (!lastWasMulticlocked)
                         requireOnlyNonEmptyMatch(*lastExpr);
                     if (!result.isMulticlockedSeq)
@@ -580,17 +627,16 @@ struct AssertionVisitor {
 
     VisitResult visit(const SequenceWithMatchExpr& expr, Clock outerClock, bitmask<VF> flags) {
         LocalSet savedVars;
-        if (isZeroOrMoreRep(expr.repetition)) {
-            // Variable assignments don't flow out of this subexpression
-            // when its repetition has a zero bound.
+        if (isZeroOrMoreRep(expr.repetition))
             savedVars = assignedVars;
-        }
 
         auto result = expr.expr.visit(*this, outerClock, flags | VF::RequireSequence);
         handleMatchItems(expr.matchItems);
 
-        if (isZeroOrMoreRep(expr.repetition))
-            assignedVars = std::move(savedVars);
+        restoreAfterZeroMinRep(expr.repetition, savedVars);
+
+        if (expr.repetition)
+            checkMulticlockedUnaryOp(expr, result);
 
         registerClock(expr, result);
         return result;
@@ -599,6 +645,7 @@ struct AssertionVisitor {
     VisitResult visit(const FirstMatchAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
         auto result = expr.seq.visit(*this, outerClock, flags | VF::RequireSequence);
         handleMatchItems(expr.matchItems);
+        checkMulticlockedUnaryOp(expr, result);
         registerClock(expr, result);
         return result;
     }
@@ -614,7 +661,7 @@ struct AssertionVisitor {
         // clocking argument we need to try to substitute calls to it from any
         // clocking expressions we find.
         auto clocking = &expr.clocking;
-        if (hasInferredClockCall) {
+        if (hasInferredClockCall && !localVarFlowOnly) {
             auto result = ClockInference::expand(context, *parent.containingSymbol, *clocking,
                                                  expansionStack, parent.procedure);
             clocking = result.clock;
@@ -624,11 +671,12 @@ struct AssertionVisitor {
             }
         }
 
-        if (clocking) {
+        if (clocking && !localVarFlowOnly) {
             // Our current clock doesn't flow into the event expression,
             // so check it separately for explicit clocking of sequence instances
             // and calls to sampled value functions.
-            context.manager->analyzeNonProceduralExprs(*clocking, *parent.containingSymbol);
+            context.manager->analyzeNonProceduralExprs(*clocking, *parent.containingSymbol,
+                                                       /* isAssertionClock */ true);
         }
 
         auto result = expr.expr.visit(*this, clocking, flags);
@@ -647,6 +695,13 @@ struct AssertionVisitor {
     }
 
     VisitResult visit(const AbortAssertionExpr& expr, Clock outerClock, bitmask<VF> flags) {
+        // Like a disable condition, sampled value functions other than $sampled
+        // in an abort condition must be explicitly clocked [16.12.14].
+        if (!localVarFlowOnly) {
+            context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
+                                                       /* isDisableCondition */ true);
+        }
+
         auto result = visitProperty(expr.expr, outerClock, flags);
         if (!expr.isSync) {
             registerClock(expr, result);
@@ -751,8 +806,10 @@ struct AssertionVisitor {
         // Our current clock doesn't flow into the disable iff condition,
         // so check it separately for explicit clocking of sequence instances
         // and calls to sampled value functions.
-        context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
-                                                   /* isDisableCondition */ true);
+        if (!localVarFlowOnly) {
+            context.manager->analyzeNonProceduralExprs(expr.condition, *parent.containingSymbol,
+                                                       /* isDisableCondition */ true);
+        }
         visitExpr(expr.condition);
 
         auto result = expr.expr.visit(*this, outerClock, flags);
@@ -776,6 +833,20 @@ private:
 
     static bool isZeroOrMoreRep(const std::optional<SequenceRepetition>& rep) {
         return rep && rep->range.min == 0;
+    }
+
+    // A repetition with a zero minimum may match empty, in which case nothing inside
+    // it happens. R[*0] flows out exactly what flowed in, and R[*0:n] is equivalent to
+    // (R[*0] or R[*1:n]), so what flows out is the intersection of what flowed in and
+    // what flows out of the repeated sequence [F.5.4].
+    void restoreAfterZeroMinRep(const std::optional<SequenceRepetition>& rep, LocalSet& savedVars) {
+        if (!isZeroOrMoreRep(rep))
+            return;
+
+        if (rep->range.max == 0u)
+            assignedVars = std::move(savedVars);
+        else
+            erase_if(assignedVars, [&](const Symbol* sym) { return !savedVars.contains(sym); });
     }
 
     void registerClock(const AssertionExpr& expr, Clock clock) {
@@ -836,6 +907,18 @@ private:
         }
     }
 
+    // Multiclocked sequences can't be operands of sequence operators other than
+    // ##1 and ##0 [16.13.1], which includes repetition and first_match.
+    void checkMulticlockedUnaryOp(const AssertionExpr& expr, const VisitResult& operandResult) {
+        if (!parent.bad && operandResult.isMulticlockedSeq) {
+            parent.bad = true;
+
+            SLANG_ASSERT(expr.syntax);
+            auto& diag = addDiag(diag::InvalidMulticlockedSeqOp, expr.syntax->sourceRange());
+            addExpansionNotes(diag);
+        }
+    }
+
     void requireOnlyNonEmptyMatch(const AssertionExpr& expr) {
         if (!parent.bad && expr.checkNondegeneracy().status.has(NondegeneracyStatus::AdmitsEmpty)) {
             parent.bad = true;
@@ -861,12 +944,24 @@ private:
             checkGFSVC();
         }
 
-        for (auto expr : matchItems) {
+        for (auto exprPtr : matchItems) {
+            auto expr = &unwrapInvalid(*exprPtr);
             if (expr->kind == ExpressionKind::Assignment) {
                 auto& assign = expr->as<AssignmentExpression>();
                 visitExpr(assign.right());
-                if (auto sym = assign.left().getSymbolReference())
+
+                // A compound assignment reads the variable, so it must already
+                // be assigned [16.10].
+                if (assign.isCompound())
+                    visitExpr(assign.left());
+
+                if (auto sym = unwrapInvalid(assign.left()).getSymbolReference())
                     assignedVars.emplace(sym);
+                else
+                    noteUnknownMatchItem();
+            }
+            else if (expr->kind == ExpressionKind::Invalid) {
+                noteUnknownMatchItem();
             }
             else {
                 visitExpr(*expr);
@@ -907,11 +1002,21 @@ private:
         expr.visit(exprVisitor);
     }
 
-    Diagnostic& addDiag(DiagCode code, SourceLocation loc) const {
+    bool isDiscarded(DiagCode code) const {
+        return localVarFlowOnly && (unknownMatchItem || (code != diag::AssertionLocalUnassigned &&
+                                                         code != diag::AssertionFormalUnassigned &&
+                                                         code != diag::AssertionFormalMultiAssign));
+    }
+
+    Diagnostic& addDiag(DiagCode code, SourceLocation loc) {
+        if (isDiscarded(code))
+            return discardedDiags.add(*parent.containingSymbol, code, loc);
         return context.addDiag(*parent.containingSymbol, code, loc);
     }
 
-    Diagnostic& addDiag(DiagCode code, SourceRange sourceRange) const {
+    Diagnostic& addDiag(DiagCode code, SourceRange sourceRange) {
+        if (isDiscarded(code))
+            return discardedDiags.add(*parent.containingSymbol, code, sourceRange);
         return context.addDiag(*parent.containingSymbol, code, sourceRange);
     }
 };
@@ -922,8 +1027,20 @@ AnalyzedAssertion::AnalyzedAssertion(AnalysisContext& context, const AnalyzedPro
 
     AssertionVisitor visitor(context, *this);
 
+    // Clocks are only inferred from the enclosing procedure for procedural concurrent
+    // assertions [16.14.6]. An expect statement isn't one of those (it blocks the
+    // procedure), so it only gets the default clocking, if any.
+    auto contextClock = procedure.getInferredClock();
+    if (stmt.assertionKind == AssertionKind::Expect) {
+        contextClock = nullptr;
+        auto scope = procedure.analyzedSymbol->getParentScope();
+        SLANG_ASSERT(scope);
+        if (auto defaultClocking = scope->getCompilation().getDefaultClocking(*scope))
+            contextClock = &defaultClocking->as<ClockingBlockSymbol>().getEvent();
+    }
+
     auto& propSpec = stmt.propertySpec;
-    auto result = propSpec.visit(visitor, procedure.getInferredClock(), VisitFlags::None);
+    auto result = propSpec.visit(visitor, contextClock, VisitFlags::None);
 
     if (!bad && result.clocks.size() > 1) {
         // There must be a unique semantic leading clock.
@@ -958,6 +1075,19 @@ AnalyzedAssertion::AnalyzedAssertion(AnalysisContext& context, const TimingContr
 
     AssertionVisitor visitor(context, *this);
     visitor.visit(expr, contextualClock, VisitFlags::None);
+}
+
+void AnalyzedAssertion::checkDeclaration(AnalysisContext& context, const Symbol& symbol) {
+    // Formal arguments are bound as placeholders in the default instance, so the
+    // flow rules checked here hold for every instance.
+    auto& expr = symbol.kind == SymbolKind::Sequence
+                     ? symbol.as<SequenceSymbol>().getDefaultInstance()
+                     : symbol.as<PropertySymbol>().getDefaultInstance();
+
+    AnalyzedAssertion result(symbol, expr);
+    AssertionVisitor visitor(context, result);
+    visitor.localVarFlowOnly = true;
+    visitor.visit(expr, nullptr, VisitFlags::None);
 }
 
 const AssertionExpr& AnalyzedAssertion::getRoot() const {

@@ -925,6 +925,11 @@ LocalVariableDeclarationSyntax& Parser::parseLocalVariableDeclaration() {
     Token semi;
     auto declarators = parseDeclarators(semi);
 
+    // The grammar allows 'var' with an implicit type here, but the data type of an
+    // assertion variable shall be specified explicitly [16.10].
+    if (dataType.kind == SyntaxKind::ImplicitType && !declarators.empty())
+        addDiag(diag::ImplicitNotAllowed, declarators[0]->name.location());
+
     return factory.localVariableDeclaration(nullptr, var, dataType, declarators, semi);
 }
 

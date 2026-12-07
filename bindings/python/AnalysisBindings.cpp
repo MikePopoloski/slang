@@ -207,7 +207,8 @@ void registerAnalysis(nb::module_& m, nb::module_& ast) {
         .value("Initializer", DriverFlags::Initializer)
         .value("FromSideEffect", DriverFlags::FromSideEffect)
         .value("HasOverrideRange", DriverFlags::HasOverrideRange)
-        .value("ViaIndirectPort", DriverFlags::ViaIndirectPort);
+        .value("ViaIndirectPort", DriverFlags::ViaIndirectPort)
+        .value("ViaTaskCall", DriverFlags::ViaTaskCall);
 
     nb::enum_<AnalysisFlags>(m, "AnalysisFlags", nb::is_arithmetic(), nb::is_flag())
         .value("None_", AnalysisFlags::None)

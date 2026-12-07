@@ -16,6 +16,7 @@
 
 namespace slang::ast {
 
+class AssertionInstanceExpression;
 class FormalArgumentSymbol;
 class PackageSymbol;
 class StatementBlockSymbol;
@@ -196,6 +197,7 @@ public:
 private:
     mutable const Expression* assign = nullptr;
     mutable std::optional<const TimingControl*> delay;
+    mutable bool strengthChecked = false;
 };
 
 /// Represents a genvar declaration.
@@ -316,11 +318,17 @@ public:
     static SequenceSymbol& fromSyntax(const Scope& scope,
                                       const syntax::SequenceDeclarationSyntax& syntax);
 
-    void makeDefaultInstance() const;
+    /// Gets an instance of the sequence with every formal argument bound as a
+    /// placeholder, even those with default values. This is used to check the
+    /// declaration even when it is never instantiated.
+    const AssertionInstanceExpression& getDefaultInstance() const;
 
     void serializeTo(ASTSerializer&) const {}
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::Sequence; }
+
+private:
+    mutable const AssertionInstanceExpression* defaultInstance = nullptr;
 };
 
 /// Represents a named property object.
@@ -333,11 +341,17 @@ public:
     static PropertySymbol& fromSyntax(const Scope& scope,
                                       const syntax::PropertyDeclarationSyntax& syntax);
 
-    void makeDefaultInstance() const;
+    /// Gets an instance of the property with every formal argument bound as a
+    /// placeholder, even those with default values. This is used to check the
+    /// declaration even when it is never instantiated.
+    const AssertionInstanceExpression& getDefaultInstance() const;
 
     void serializeTo(ASTSerializer&) const {}
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::Property; }
+
+private:
+    mutable const AssertionInstanceExpression* defaultInstance = nullptr;
 };
 
 /// Represents a let declaration.

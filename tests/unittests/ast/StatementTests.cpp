@@ -2297,6 +2297,80 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Non-integral constant expression patterns") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; real r; } S;
+    S s;
+    real r;
+    string q;
+    int i;
+    initial begin
+        case (r) matches 1.5 : ; default : ; endcase
+        if (q matches "abc") begin end
+        case (s) matches '{.*, 1.5} : ; default : ; endcase
+        case (i) matches 5 : ; default : ; endcase
+        case (s) matches '{5, .*} : ; default : ; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::NonstandardPatternType);
+}
+
+TEST_CASE("Nested patterns on void tagged union members") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef union tagged { void Invalid; int Valid; } VInt;
+    VInt v;
+    int y;
+    initial begin
+        case (v) matches tagged Invalid .x : ; default : ; endcase
+        case (v) matches tagged Invalid .* : ; default : ; endcase
+        if (v matches tagged Invalid 0) y = 1;
+        case (v) matches tagged Invalid : ; tagged Valid .z : y = z; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::PatternTaggedVoid);
+}
+
+TEST_CASE("For loop conditions must be boolean convertible") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function void vf(); endfunction
+    int ua[2];
+    initial begin
+        for (int i = 0; vf(); i++) begin end
+        for (int i = 0; ua; i++) begin end
+        for (int i = 0; ua[0] != 0; i++) begin end
+        for (int i = 0; ; i++) break;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NotBooleanConvertible);
+    CHECK(diags[1].code == diag::NotBooleanConvertible);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2457,6 +2531,108 @@ endfunction
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::RefArgForkJoin);
+}
+
+TEST_CASE("Ref args in initializers of blocks nested in fork-join") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+task automatic t1(ref int r, ref static int rs);
+    fork
+        automatic int k = r;
+        begin
+            automatic int m = r;
+            automatic int n = rs;
+            #1 $display(k, m, n);
+        end
+    join_none
+    fork
+        begin
+            automatic int m = r;
+            $display(m);
+        end
+    join_any
+    fork
+        begin
+            automatic int m = r;
+            $display(m);
+        end
+    join
+endtask
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::RefArgForkJoin);
+    CHECK(diags[1].code == diag::RefArgForkJoin);
+}
+
+TEST_CASE("Automatic variables as sequence arguments in event controls") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, s;
+    int arr[4];
+    sequence sqa(x); @(posedge clk) x; endsequence
+    sequence sqb(x, y); @(posedge clk) x ##1 y; endsequence
+
+    initial begin automatic logic x; @(sqa(x)); end
+    task automatic t1(logic y); @(sqa(y) or posedge clk); endtask
+    initial for (int j = 0; j < 1; j++) @(sqb(s, j[0]));
+
+    task automatic t2(logic y);
+        static logic z;
+        @(sqa(z));
+        @(sqa(arr.or() with (item > 0)));
+    endtask
+    initial @(sqa(s));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::SeqEventAutoVarArg);
+    CHECK(diags[1].code == diag::SeqEventAutoVarArg);
+    CHECK(diags[2].code == diag::SeqEventAutoVarArg);
+}
+
+TEST_CASE("Virtual method calls in event and wait controls") {
+    auto tree = SyntaxTree::fromText(R"(
+class A;
+    virtual function int vf(); return 1; endfunction
+endclass
+class B extends A;
+    function int vf(); return 2; endfunction
+    function bit nf(); return 1; endfunction
+endclass
+module m;
+    A a;
+    B b;
+    int x;
+    function bit of(output int o); o = 1; return 1; endfunction
+    initial @(a.vf());
+    initial @(b.vf() or posedge b.nf());
+    initial @(b.nf());
+    initial wait (b.nf());
+    initial wait (a.vf() > 0);
+    initial wait (of(x));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[1].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[2].code == diag::EventExpressionVirtualCall);
+    CHECK(diags[3].code == diag::EventExpressionFuncArg);
 }
 
 TEST_CASE("Pattern variable lookup from nested initializers") {
@@ -3352,4 +3528,25 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::InvalidEventExpression);
     CHECK(diags[1].code == diag::InvalidEventExpression);
+}
+
+TEST_CASE("Null edge event expression") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+    assert property (p);
+
+    always @(negedge null iff a) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NonstandardNullEdge);
+    CHECK(diags[1].code == diag::NonstandardNullEdge);
 }

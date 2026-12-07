@@ -225,15 +225,6 @@ module m;
 endmodule
 ```
 
--Wformat-real
-A string formatting function was passed a real value for an integer format specifier,
-which will force the value to round to an integer.
-```
-module m;
-    initial $display("%d", 3.14);
-endmodule
-```
-
 @category Port Connections
 
 -Wunconnected-input-port
@@ -922,30 +913,6 @@ class C;
 endclass
 ```
 
--Wautomatic-class-property
-A class property is declared with the `automatic` keyword. A class body is not a
-procedural context, so the LRM doesn't allow it there; class properties are instance
-members by default anyway. This is an error by default, but some tools accept it, so it
-can be downgraded to a warning. It is turned off in VCS compatibility mode.
-```
-class C;
-    automatic int h;
-endclass
-```
-
--Wnonprocedural-assign
-An assignment operator, or an increment or decrement operator, appears in the initializer
-of a variable or class property declared outside of procedural code, or in a coverpoint
-expression. These operators can only be used in procedural statements [11.3.6]. This is
-an error by default, but some tools accept some of these forms, so it can be downgraded
-to a warning.
-```
-module m;
-    int a;
-    int x = (a = 1);
-endmodule
-```
-
 -Wconst-reassign
 An instance constant (a `const` class property with no initializer) is assigned more than
 once in its class constructor. The LRM allows only one assignment. Assignments on separate
@@ -1040,16 +1007,6 @@ The actual call to $finish in this case passed something other than one of those
 ```
 module m;
     initial $finish("Hello");
-endmodule
-```
-
--Wmissing-format
-A string formatting function has a lone '%%' at the end of the format string,
-implying that the rest of the specifier is missing. If a literal '%%' is intended
-in the output, use the standard '%%%' to achieve that.
-```
-module m;
-    initial $display("Hello World %");
 endmodule
 ```
 
@@ -1728,6 +1685,55 @@ module m;
 endmodule
 ```
 
+-Winvalid-clocking-delay
+A clocking skew or cycle delay has an invalid constant value. A clocking skew must be a
+time literal or a constant expression that evaluates to a non-negative integer value,
+so a negative real or time value or a value with unknown bits is reported (a negative
+integral skew is always an error). A cycle delay (`##`) whose value is constant must
+evaluate to a non-negative integer.
+```
+module m;
+    logic clk, a, b;
+    clocking cb @(posedge clk);
+        input #(-2.0) a;
+        output #(4'bx) b;
+    endclocking
+
+    default clocking cb;
+    initial ##(-1);
+endmodule
+```
+
+-Wcoverage-bin-value
+A coverage bin value or range bound is converted to the type of its coverpoint and either
+can't be represented in that type (including a negative value for an unsigned coverpoint)
+or has x or z bits outside of a wildcard bin. The LRM requires a warning in these cases
+(see 19.5.7).
+```
+module m;
+    bit clk;
+    bit [2:0] p;
+    logic [2:0] q;
+    covergroup cg @(posedge clk);
+        coverpoint p { bins b = {-1, [6:10]}; }
+        coverpoint q { bins c = {3'b1x0}; }
+    endgroup
+endmodule
+```
+
+-Wcoverage-bin-count
+A coverage bin array has a constant size that is zero or negative. The number of bins must
+be a positive value (see 19.5.1).
+```
+module m;
+    bit clk;
+    int x;
+    covergroup cg @(posedge clk);
+        coverpoint x { bins b[0] = {[0:3]}; }
+    endgroup
+endmodule
+```
+
 @category Compatibility
 
 -Wdpi-spec
@@ -1913,19 +1919,6 @@ An unsized type is used in a concatenation. This is not allowed in SystemVerilog
 but most tools allow it anyway as an extension.
 ```
 longint i = {1, 2};
-```
-
--Wnested-solve-before
-A `solve before` constraint is nested inside another constraint. This is not allowed in
-SystemVerilog but most tools allow it anyway, so this is only enabled by -Wpedantic.
-```
-class A;
-    int arr[3];
-    rand int a, b;
-    constraint C {
-        foreach (arr[i]) solve a before b;
-    }
-endclass
 ```
 
 -Wdynamic-non-procedural
@@ -2167,29 +2160,6 @@ module m;
 endmodule
 ```
 
--Wformat-empty-arg
-An empty argument (produced by a trailing or stray comma) was passed to a string
-formatting function in a position where the format string expects a value. Some tools
-accept this and substitute a blank.
-```
-module m;
-    string s;
-    int x = 5;
-    initial s = $sformatf("value=%0d", );
-endmodule
-```
-
--Wformat-too-many-args
-More arguments were provided to a string formatting function than the format string
-consumed. Some tools accept this and silently ignore the extra arguments.
-```
-module m;
-    string s;
-    int x = 5;
-    initial s = $sformatf("value=%0d", x, x);
-endmodule
-```
-
 -Wclockvar-target-assign
 The LRM explicitly prohibits writing to a variable with a continuous assignment when
 it is associated with an output clockvar. Some tools accept this construct with a warning.
@@ -2277,7 +2247,7 @@ endclass
 -Wvirtual-visibility-mismatch
 The LRM requires virtual method overrides to have the same visibility (local,
 protected, or public) as their superclass declaration. Some tools allow overrides
-to change visibility, so the error can be downgraded for compatibility.
+to change visibility.
 ```
 class Base;
   virtual protected function void f();
@@ -2292,8 +2262,7 @@ endclass
 -Wqualified-pure-virtual-call
 Calling a method through 'super' or a base class scope (e.g. `Base::f()`) invokes
 that class's implementation directly instead of dispatching virtually. A pure virtual
-method has no implementation, so such a call is invalid. Some tools allow it anyway,
-so this error can be downgraded to a warning for compatibility.
+method has no implementation, so such a call is invalid. Some tools allow it anyway.
 ```
 virtual class Base;
   pure virtual function int f();
@@ -2309,8 +2278,7 @@ endclass
 A global clocking block must be visible from the scope of any system function that uses it,
 for example `$global_clock` or `$past_gclk`. However some tools automatically
 provide this clock in a way that is invisible to Slang, e.g. Jasper via
-`elaborate -automatic_global_clock`. This is a warning with default error severity
-so you can suppress it in those cases.
+`elaborate -automatic_global_clock`, in which case this diagnostic can be suppressed.
 ```
 module m(input logic a, b);
   assert property (@($global_clock) a != b);
@@ -2356,16 +2324,223 @@ class RegField;
 endclass
 ```
 
--Wsolve-before-type
-A `solve before` constraint names a variable that is neither integral nor real, such as an
-unpacked array. This is not allowed in SystemVerilog but most tools allow it anyway, so this
-is only enabled by -Wpedantic. An element of the array, or its size, can be named instead.
+-Wautomatic-class-property
+A class property is declared with the `automatic` keyword. A class body is not a
+procedural context, so the LRM doesn't allow it there; class properties are instance
+members by default anyway. Some tools accept it.
 ```
 class C;
-  rand int lo;
-  rand int arr[];
-  constraint c { solve lo before arr; }
+    automatic int h;
 endclass
+```
+
+-Wnonprocedural-assign
+An assignment operator, or an increment or decrement operator, appears in the initializer
+of a variable or class property declared outside of procedural code, or in a coverpoint
+expression. These operators can only be used in procedural statements [11.3.6], but some
+tools accept some of these forms.
+```
+module m;
+    int a;
+    int x = (a = 1);
+endmodule
+```
+
+-Wnonstandard-instance-array-query
+The LRM only defines array query functions (`$size`, `$left`, `$dimensions`, etc) for
+data types and data objects, and an array of instances (modules, interfaces, primitives,
+etc) is neither. Some tools accept it anyway, using the declared dimensions of the
+instance array.
+```
+module leaf;
+endmodule
+
+module m;
+    leaf l[4]();
+    localparam int n = $size(l);
+endmodule
+```
+
+-Wblocking-in-always-ff
+A `wait`, `wait_order`, or `expect` statement appears in an always_ff procedure. These
+statements block the calling process, and always_ff procedures can't contain blocking
+timing controls [9.2.2.4]. Some tools accept some of these statements anyway.
+```
+module m(input clk, input b, output logic a);
+    always_ff @(posedge clk) begin
+        a <= b;
+        wait (b);
+    end
+endmodule
+```
+
+-Wlhs-pattern-width
+A member of an assignment pattern used as the target of an assignment is not a bit-stream
+type with the same number of bits as the corresponding element on the right-hand side
+[10.9]. Some tools accept it anyway, converting the value to the member's type, which
+can lose or invent bits.
+```
+module m;
+    int b[2] = '{1, 2};
+    int a;
+    shortint s;
+    initial '{a, s} = b;
+endmodule
+```
+
+-Wlhs-pattern-rhs-width
+The right-hand side of an assignment to a typed assignment pattern has a self-determined
+width that differs from the pattern's type [10.9]. Most tools accept it anyway,
+converting the value to the pattern type before splitting it among the members.
+```
+module m;
+    typedef logic [1:0] T;
+    logic a, b;
+    logic [3:0] w;
+    initial T'{a, b} = w;
+endmodule
+```
+
+-Wnonstandard-pattern-context
+An assignment pattern without an explicit type is used as an operand of an equality
+comparison. The LRM only allows such patterns in contexts where the target type can be
+deduced, which does not include comparisons. Some tools accept it by inferring the
+pattern's type from the other operand, which is what happens when this is downgraded.
+```
+module m;
+    int arr[2];
+    initial if (arr == '{1, 2}) $display("equal");
+endmodule
+```
+
+-Wtype-ref-var
+A variable declaration uses a type reference (`type(...)`) as its data type without a
+preceding `var` keyword. The grammar requires `var` in this case (see the footnotes to
+the data_declaration and for_variable_declaration productions), but other tools
+don't enforce this.
+```
+module m;
+    int x;
+    initial begin
+        type(x) y = 1;
+        for (type(x) i = 0; i < 2; i++) begin end
+    end
+endmodule
+```
+
+-Wqualifier-not-first
+A `pure` or `extern` qualifier on a class member is not the first qualifier in the list.
+The grammar requires these qualifiers to come first, but other tools don't enforce this.
+```
+virtual class C;
+    protected pure virtual function void run();
+endclass
+```
+
+-Wempty-class-params
+An empty parameter value assignment, `#()`, is applied to a class that is not
+parameterized. The LRM only allows parameter assignments for generic classes, but
+other tools accept it.
+```
+class C;
+endclass
+
+module m;
+    C #() c;
+endmodule
+```
+
+-Wrandomize-override-visibility
+A `pre_randomize` or `post_randomize` override is declared `protected` or `local`. The LRM
+requires these overrides to be public, but other tools accept it.
+```
+class C;
+    protected function void pre_randomize();
+    endfunction
+endclass
+```
+
+-Wnonrand-struct-member
+A `solve before`, `unique`, or `disable soft` constraint names a member of an unpacked
+struct or union that is not itself declared `rand`. Such members are not randomized even
+when the containing variable is `rand` [18.4], so the LRM does not consider them random
+variables. Some tools accept this anyway, so it can be downgraded to a warning, but the
+member will not be randomized and should probably be declared `rand`.
+```
+class C;
+    typedef struct { int a; int b; } data_t;
+    rand data_t data;
+    constraint c { solve data.a before data.b; }
+endclass
+```
+
+-Wbind-type-not-found
+A type parameter override in a bind directive names a type that is resolved in the
+target scope but cannot be found in the scope containing the bind directive. The LRM
+requires the names in a bind instantiation to be resolvable in both scopes, but other
+tools accept it.
+```
+package types;
+    typedef struct packed { int value; } data_t;
+endpackage
+
+module dut #(parameter type T = types::data_t);
+endmodule
+
+module monitor #(parameter type T = logic);
+endmodule
+
+module top;
+    dut u_dut();
+    bind dut monitor #(.T(T)) u_monitor();
+endmodule
+```
+
+-Wgeneric-class-scope
+A generic class is referenced with the `::` scope operator without providing parameter
+assignments, outside of the class itself. The LRM requires parameter assignments here
+(even if empty, as in `C#()::`), but other tools accept it. When downgraded, the default
+specialization is used.
+```
+class C #(type T = int);
+    static function void run();
+    endfunction
+endclass
+
+module m;
+    initial C::run();
+endmodule
+```
+
+-Wconst-no-initializer
+A `const` variable is declared without an initializer. The LRM requires one, but other
+tools accept it. When downgraded, the variable holds the default value of its type.
+```
+function automatic int get_value();
+    const static int value;
+    return value;
+endfunction
+```
+
+-Wnonstandard-null-edge
+Using 'null' as the expression of an edge event is non-standard, since edge expressions must
+be integral. Some tools accept it and treat it as a constant that never triggers.
+```
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+endmodule
+```
+
+-Wnonstandard-stream-size-cast
+A size cast of a streaming concatenation is non-standard, since a streaming concatenation has
+no integral type of its own. Some tools accept it and treat it as an assignment of the stream to
+a packed vector of the given width, so the stream is left justified and zero filled on the right.
+```
+module m(input [3:0] x, output [15:0] y);
+    assign y = 16'({>>{x}});
+endmodule
 ```
 
 @category Macros
@@ -2628,37 +2803,12 @@ primitive d_edge_ff (q, clock, data);
 endprimitive
 ```
 
--Wformat-multibit-strength
-Formatting multibit nets with the %%v specifier is not allowed in SystemVerilog
-but most tools allow it anyway as an extension.
-```
-module m;
-    wire [3:0] w;
-    initial $display("%v", w);
-endmodule
-```
-
 -Wnonstandard-sys-func
 Indicates a call to a nonstandard system function. Currently this only applies
 to the $psprintf function, which is a synonym for $sformatf.
 ```
 module m;
     initial $psprintf("%d", 42);
-endmodule
-```
-
--Wnonstandard-instance-array-query
-The LRM only defines array query functions (`$size`, `$left`, `$dimensions`, etc) for
-data types and data objects, and an array of instances (modules, interfaces, primitives,
-etc) is neither. Some tools accept it anyway, using the declared dimensions of the
-instance array, so the error can be downgraded for compatibility.
-```
-module leaf;
-endmodule
-
-module m;
-    leaf l[4]();
-    localparam int n = $size(l);
 endmodule
 ```
 
@@ -2681,6 +2831,48 @@ module m;
         std::randomize(x[0]);
         std::randomize(s.y);
     endfunction
+endmodule
+```
+
+-Wnested-solve-before
+A `solve before` constraint is nested inside another constraint. This is not allowed in
+SystemVerilog but most tools allow it anyway, so this is only enabled by -Wpedantic.
+```
+class A;
+    int arr[3];
+    rand int a, b;
+    constraint C {
+        foreach (arr[i]) solve a before b;
+    }
+endclass
+```
+
+-Wsolve-before-type
+A `solve before` constraint names a variable that is neither integral nor real, such as an
+unpacked array. This is not allowed in SystemVerilog but most tools allow it anyway, so this
+is only enabled by -Wpedantic. An element of the array, or its size, can be named instead.
+```
+class C;
+  rand int lo;
+  rand int arr[];
+  constraint c { solve lo before arr; }
+endclass
+```
+
+-Wnonstandard-pattern-type
+A constant expression pattern in a `case ... matches` statement or a `matches` condition
+has a non-integral type, such as real or string. The LRM requires constant expression
+patterns to be of integral type [12.6], but some tools accept other types and compare them
+for equality.
+```
+module m;
+    real r;
+    initial begin
+        case (r) matches
+            1.5: ;
+            default: ;
+        endcase
+    end
 endmodule
 ```
 
@@ -3160,6 +3352,112 @@ config cfg;
 endconfig
 
 module top;
+endmodule
+```
+
+-Wnonstandard-config-select
+Selecting an iteration of a generate loop in a config instance path is non-standard, but
+some tools allow it as an extension. The rule applies only to instances within the selected
+loop iteration.
+@options --top=cfg
+```
+module leaf; endmodule
+module alt; endmodule
+module top;
+    for (genvar i = 0; i < 2; i++) begin : g
+        leaf u ();
+    end
+endmodule
+
+config cfg;
+    design top;
+    instance top.g[1].u use alt;
+endconfig
+```
+
+@category String Formatting
+
+-Wformat-real
+A string formatting function was passed a real value for an integer format specifier,
+which will force the value to round to an integer.
+```
+module m;
+    initial $display("%d", 3.14);
+endmodule
+```
+
+-Wmissing-format
+A string formatting function has a lone '%%' at the end of the format string,
+implying that the rest of the specifier is missing. If a literal '%%' is intended
+in the output, use the standard '%%%' to achieve that.
+```
+module m;
+    initial $display("Hello World %");
+endmodule
+```
+
+-Wformat-empty-arg
+An empty argument (produced by a trailing or stray comma) was passed to a string
+formatting function in a position where the format string expects a value. Some tools
+accept this and substitute a blank.
+```
+module m;
+    string s;
+    int x = 5;
+    initial s = $sformatf("value=%0d", );
+endmodule
+```
+
+-Wformat-too-many-args
+More arguments were provided to a string formatting function than the format string
+consumed. Some tools accept this and silently ignore the extra arguments.
+```
+module m;
+    string s;
+    int x = 5;
+    initial s = $sformatf("value=%0d", x, x);
+endmodule
+```
+
+-Wformat-type
+An argument passed to a string formatting function has a type that is not valid for its
+corresponding format specifier. Other tools accept this since it only affects the output
+at runtime (and the call may never be reached). Arguments whose types come from type
+parameters are not checked, since their validity depends on the specialization.
+```
+module m;
+    string s, t;
+    initial s = $sformatf("%t", t);
+endmodule
+```
+
+-Wformat-unspecified-type
+A value of an aggregate type was passed to a display task without a format specifier.
+Such values can only be printed with an explicit format specifier like '%%p'.
+```
+module m;
+    int arr[2];
+    initial $display(arr);
+endmodule
+```
+
+-Wformat-no-arg
+A format string contains a format specifier for which no corresponding argument was
+provided. Some tools accept this and print nothing for the missing value.
+```
+module m;
+    string s;
+    initial s = $sformatf("value=%0d");
+endmodule
+```
+
+-Wformat-multibit-strength
+Formatting multibit nets with the %%v specifier is not allowed in SystemVerilog
+but most tools allow it anyway as an extension.
+```
+module m;
+    wire [3:0] w;
+    initial $display("%v", w);
 endmodule
 ```
 

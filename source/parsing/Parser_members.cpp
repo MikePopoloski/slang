@@ -1264,7 +1264,6 @@ void Parser::checkClassQualifiers(std::span<const Token> qualifiers, bool isCons
                 diag << t.rawText();
                 errorFirst = true;
             }
-            continue;
         }
 
         // Pure keyword must be followed by virtual unless this is a constraint.
@@ -3933,8 +3932,19 @@ ConfigDeclarationSyntax& Parser::parseConfigDeclaration(AttrList attributes) {
             SmallVector<ConfigInstanceIdentifierSyntax*> instanceNames;
             while (peek(TokenKind::Dot)) {
                 auto dot = consume();
-                instanceNames.push_back(
-                    &factory.configInstanceIdentifier(dot, expect(TokenKind::Identifier)));
+                auto instName = expect(TokenKind::Identifier);
+
+                // Selecting a generate loop iteration in the path is non-standard
+                // but supported by other tools.
+                ElementSelectSyntax* select = nullptr;
+                if (peek(TokenKind::OpenBracket)) {
+                    select = &parseElementSelect();
+                    addDiag(diag::NonstandardConfigInstanceSelect,
+                            select->getFirstToken().location())
+                        << select->sourceRange();
+                }
+
+                instanceNames.push_back(&factory.configInstanceIdentifier(dot, instName, select));
             }
 
             ConfigRuleClauseSyntax* rule;

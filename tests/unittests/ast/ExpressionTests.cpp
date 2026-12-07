@@ -3690,9 +3690,15 @@ TEST_CASE("v1800-2023 clarification: non-blocking assignments to elements of dyn
 module m;
     int i[];
     struct { logic foo[]; } s;
+    int fa[2][];
+    int fq[2][$];
+    int fb[2][2];
     initial begin
         i[0] <= 1;
         s.foo[0] <= 1;
+        fa[0][1] <= 1;
+        fq[0][1] <= 1;
+        fb[0][1] <= 1;
     end
 endmodule
 )");
@@ -3701,9 +3707,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
-    CHECK(diags[0].code == diag::NonblockingDynamicAssign);
-    CHECK(diags[1].code == diag::NonblockingDynamicAssign);
+    REQUIRE(diags.size() == 4);
+    for (auto& d : diags)
+        CHECK(d.code == diag::NonblockingDynamicAssign);
 }
 
 TEST_CASE("v1800-2023 clarification: static casts are assignment-like contexts") {
@@ -4042,6 +4048,34 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Typed LHS assignment pattern right-hand side width") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef logic [1:0] T;
+    logic a, b;
+    logic [3:0] w4;
+    logic [1:0] w2;
+    initial begin
+        T'{a, b} = 5;
+        T'{a, b} = w4;
+        T'{a, b} = w2;
+        T'{a, b} = '{1'b1, 1'b0};
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The mismatched cases also get the usual conversion warnings.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::ConstantConversion);
+    CHECK(diags[1].code == diag::LValuePatternRhsWidth);
+    CHECK(diags[2].code == diag::LValuePatternRhsWidth);
+    CHECK(diags[3].code == diag::WidthTruncate);
+}
+
 TEST_CASE("LHS assignment pattern bit width checking") {
     auto tree = SyntaxTree::fromText(R"(
 function automatic [7:0] f();
@@ -4076,16 +4110,21 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
-    CHECK(diags[0].code == diag::WidthExpand);
+    REQUIRE(diags.size() == 14);
+    CHECK(diags[0].code == diag::LValuePatternElemType);
     CHECK(diags[1].code == diag::WidthExpand);
-    CHECK(diags[2].code == diag::SignConversion);
-    CHECK(diags[3].code == diag::WidthTruncate);
-    CHECK(diags[4].code == diag::ConstantConversion);
+    CHECK(diags[2].code == diag::LValuePatternElemType);
+    CHECK(diags[3].code == diag::WidthExpand);
+    CHECK(diags[4].code == diag::LValuePatternElemType);
     CHECK(diags[5].code == diag::SignConversion);
     CHECK(diags[6].code == diag::WidthTruncate);
     CHECK(diags[7].code == diag::ConstantConversion);
-    CHECK(diags[8].code == diag::WidthExpand);
+    CHECK(diags[8].code == diag::LValuePatternElemType);
+    CHECK(diags[9].code == diag::SignConversion);
+    CHECK(diags[10].code == diag::WidthTruncate);
+    CHECK(diags[11].code == diag::ConstantConversion);
+    CHECK(diags[12].code == diag::LValuePatternElemType);
+    CHECK(diags[13].code == diag::WidthExpand);
 
     auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
     CHECK(p.getValue().integer() == "8'b00010001"_si);
@@ -4497,6 +4536,43 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::BareAssociativePattern);
     CHECK(diags[1].code == diag::BareAssociativePattern);
+}
+
+TEST_CASE("Untyped assignment pattern in comparison infers type from other operand") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef int unsigned coords_t[4];
+    typedef struct { int a; logic [3:0] b; } S;
+
+    localparam coords_t c = '{1, 1, 8, 8};
+    localparam S s = '{3, 4'd5};
+
+    localparam bit p1 = c != '{1, 1, 8, 8};
+    localparam bit p2 = '{1, 1, 8, 9} == c;
+    localparam bit p3 = s === '{a: 3, b: 5};
+    localparam bit p4 = '{1, 2} == '{1, 2};
+    localparam bit p5 = foo == '{1, 2};
+    localparam bit p6 = c == '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p1").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p2").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p3").getValue().integer() == 1);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[1].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[2].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[3].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[4].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[5].code == diag::UndeclaredIdentifier);
+    CHECK(diags[6].code == diag::WrongNumberAssignmentPatterns);
 }
 
 TEST_CASE("Bare associative pattern in unpacked array concat -- without option") {
@@ -5555,4 +5631,30 @@ endmodule
     REQUIRE(diags.size() == 5);
     for (auto& d : diags)
         CHECK(d.code == diag::BadBinaryExpression);
+}
+
+TEST_CASE("Size cast of streaming concatenation") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam logic [3:0] x = 4'hA;
+    localparam p = 16'({>>{x}});
+    localparam q = 8'({<<4{x, 4'h5}});
+    wire [2:0] r = 3'({>>{x}});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[1].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[2].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[3].code == diag::BadStreamSize);
+
+    // The stream is left justified, like an assignment to a wider target.
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 0xA000);
+    CHECK(root.lookupName<ParameterSymbol>("m.q").getValue().integer() == 0x5A);
 }

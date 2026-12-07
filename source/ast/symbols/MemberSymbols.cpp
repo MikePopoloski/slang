@@ -73,7 +73,7 @@ const PackageSymbol* ExplicitImportSymbol::package() const {
 static const PackageSymbol* findPackage(std::string_view packageName, const Scope& lookupScope,
                                         SourceLocation errorLoc) {
     auto& comp = lookupScope.getCompilation();
-    auto package = comp.getPackage(packageName);
+    auto package = comp.getPackage(packageName, lookupScope);
     if (!package) {
         if (!packageName.empty() && !comp.hasFlag(CompilationFlags::LintMode))
             lookupScope.addDiag(diag::UnknownPackage, errorLoc) << packageName;
@@ -475,7 +475,6 @@ const Expression& ContinuousAssignSymbol::getAssignment() const {
     ASTContext context(*scope, LookupLocation::after(*this), ASTFlags::NonProcedural);
     assign = &Expression::bind(syntax->as<ExpressionSyntax>(), context,
                                ASTFlags::AssignmentAllowed);
-
     return *assign;
 }
 
@@ -499,7 +498,8 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
     ASTContext context(*scope, LookupLocation::before(*this), ASTFlags::NonProcedural);
     delay = &TimingControl::bind(*delaySyntax, context);
 
-    // A multi-delay is disallowed if the lhs references variables.
+    // A multi-delay is disallowed if the lhs references variables or
+    // nets of a user-defined nettype [10.3.3].
     auto& d = *delay.value();
     if (d.kind == TimingControlKind::Delay3) {
         auto& d3 = d.as<Delay3Control>();
@@ -509,13 +509,19 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
                 auto& left = expr.as<AssignmentExpression>().left();
 
                 bool anyVars = false;
+                bool anyUDNT = false;
                 left.visitSymbolReferences([&](const Expression&, const Symbol& sym) {
                     if (VariableSymbol::isKind(sym.kind))
                         anyVars = true;
+                    else if (sym.kind == SymbolKind::Net &&
+                             sym.as<NetSymbol>().netType.netKind == NetType::UserDefined)
+                        anyUDNT = true;
                 });
 
                 if (anyVars)
                     context.addDiag(diag::Delay3OnVar, left.sourceRange);
+                else if (anyUDNT)
+                    context.addDiag(diag::Delay3OnUDNT, left.sourceRange);
             }
         }
     }
@@ -526,12 +532,36 @@ const TimingControl* ContinuousAssignSymbol::getDelay() const {
 std::pair<std::optional<DriveStrength>, std::optional<DriveStrength>> ContinuousAssignSymbol::
     getDriveStrength() const {
     auto syntax = getSyntax();
-    if (syntax && syntax->parent) {
-        auto& cas = syntax->parent->as<ContinuousAssignSyntax>();
-        if (cas.strength)
-            return SemanticFacts::getDriveStrength(*cas.strength);
+    if (!syntax || !syntax->parent)
+        return {};
+
+    auto& cas = syntax->parent->as<ContinuousAssignSyntax>();
+    if (!cas.strength)
+        return {};
+
+    // Drive strengths are only allowed on assignments to nets (Syntax 10-1).
+    if (!strengthChecked) {
+        strengthChecked = true;
+
+        auto& expr = getAssignment();
+        if (expr.kind == ExpressionKind::Assignment) {
+            auto& left = expr.as<AssignmentExpression>().left();
+
+            bool anyVars = false;
+            left.visitSymbolReferences([&](const Expression&, const Symbol& sym) {
+                if (VariableSymbol::isKind(sym.kind))
+                    anyVars = true;
+            });
+
+            if (anyVars) {
+                auto scope = getParentScope();
+                SLANG_ASSERT(scope);
+                scope->addDiag(diag::StrengthOnVar, left.sourceRange);
+            }
+        }
     }
-    return {};
+
+    return SemanticFacts::getDriveStrength(*cas.strength);
 }
 
 void ContinuousAssignSymbol::serializeTo(ASTSerializer& serializer) const {
@@ -1828,8 +1858,13 @@ SequenceSymbol& SequenceSymbol::fromSyntax(const Scope& scope,
     return *result;
 }
 
-void SequenceSymbol::makeDefaultInstance() const {
-    AssertionInstanceExpression::makeDefault(*this);
+const AssertionInstanceExpression& SequenceSymbol::getDefaultInstance() const {
+    if (!defaultInstance) {
+        SLANG_ASSERT(!getCompilation().isFrozen());
+        defaultInstance =
+            &AssertionInstanceExpression::makeDefault(*this).as<AssertionInstanceExpression>();
+    }
+    return *defaultInstance;
 }
 
 PropertySymbol::PropertySymbol(Compilation& compilation, std::string_view name,
@@ -1853,8 +1888,13 @@ PropertySymbol& PropertySymbol::fromSyntax(const Scope& scope,
     return *result;
 }
 
-void PropertySymbol::makeDefaultInstance() const {
-    AssertionInstanceExpression::makeDefault(*this);
+const AssertionInstanceExpression& PropertySymbol::getDefaultInstance() const {
+    if (!defaultInstance) {
+        SLANG_ASSERT(!getCompilation().isFrozen());
+        defaultInstance =
+            &AssertionInstanceExpression::makeDefault(*this).as<AssertionInstanceExpression>();
+    }
+    return *defaultInstance;
 }
 
 LetDeclSymbol::LetDeclSymbol(Compilation& compilation, const ExpressionSyntax& exprSyntax,

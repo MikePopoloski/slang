@@ -102,14 +102,19 @@ StructBuilder::StructBuilder(const Scope& scope, LookupLocation lookupLocation) 
 
 void StructBuilder::addField(std::string_view name, const Type& fieldType,
                              bitmask<VariableFlags> flags) {
-    auto field = compilation.emplace<FieldSymbol>(name, NL, currBitOffset, currFieldIndex);
+    auto field = compilation.emplace<FieldSymbol>(name, NL, currBitOffset, uint32_t(fields.size()));
     field->flags = flags;
     field->setType(fieldType);
     type.addMember(*field);
+    fields.push_back(field);
 
-    currFieldIndex++;
     currBitOffset += fieldType.getSelectableWidth();
     type.selectableWidth = currBitOffset;
+}
+
+UnpackedStructType& StructBuilder::finish() {
+    type.fields = fields.copy(compilation);
+    return type;
 }
 
 } // namespace slang::ast

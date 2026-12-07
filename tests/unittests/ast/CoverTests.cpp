@@ -389,6 +389,31 @@ endmodule
     CHECK(diags[7].code == diag::CoverOptionImmutable);
 }
 
+TEST_CASE("Coverage option structures hold their fields") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit x, y;
+    covergroup cg;
+        a: coverpoint x;
+        b: coverpoint y;
+        c: cross a, b;
+    endgroup
+
+    localparam int g = $bits(type(cg::type_option));
+    localparam int p = $bits(type(cg::a::type_option));
+    localparam int c = $bits(type(cg::c::type_option));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::QueryOnDynamicType);
+}
+
 TEST_CASE("Coverage options inside class") {
     auto tree = SyntaxTree::fromText(R"(
 class txn;
@@ -447,19 +472,21 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 12);
+    REQUIRE(diags.size() == 14);
     CHECK(diags[0].code == diag::NotBooleanConvertible);
     CHECK(diags[1].code == diag::ValueRangeUnbounded);
     CHECK(diags[2].code == diag::ExprMustBeIntegral);
     CHECK(diags[3].code == diag::CoverageBinDefaultWildcard);
     CHECK(diags[4].code == diag::CoverageBinDefSeqSize);
     CHECK(diags[5].code == diag::CoverageBinDefaultIgnore);
-    CHECK(diags[6].code == diag::ExprMustBeIntegral);
-    CHECK(diags[7].code == diag::InvalidRepeatRange);
-    CHECK(diags[8].code == diag::ExpectedExpression);
-    CHECK(diags[9].code == diag::CoverageBinTransSize);
-    CHECK(diags[10].code == diag::CoverageSetType);
-    CHECK(diags[11].code == diag::CoverageBinTargetName);
+    CHECK(diags[6].code == diag::CoverageBinTransUnbounded);
+    CHECK(diags[7].code == diag::CoverageBinTransUnbounded);
+    CHECK(diags[8].code == diag::ExprMustBeIntegral);
+    CHECK(diags[9].code == diag::InvalidRepeatRange);
+    CHECK(diags[10].code == diag::ExpectedExpression);
+    CHECK(diags[11].code == diag::CoverageBinTransSize);
+    CHECK(diags[12].code == diag::CoverageSetType);
+    CHECK(diags[13].code == diag::CoverageBinTargetName);
 }
 
 TEST_CASE("Covergroup in class") {
@@ -917,6 +944,29 @@ endgroup
     CHECK(diags[5].code == diag::RealCoverpointImplicit);
 }
 
+TEST_CASE("v1800-2023: real coverpoint with only ignore or illegal bins") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+real r;
+covergroup g;
+    a: coverpoint r { ignore_bins ig = {1.0}; }
+    b: coverpoint r { illegal_bins il = {1.0}; }
+    c: coverpoint r { ignore_bins ig = {1.0}; illegal_bins il = {2.0}; }
+    d: coverpoint r { bins x = {[0.0:1.0]}; ignore_bins ig = {2.0}; }
+    e: coverpoint r { bins x = {[0.0:1.0]}; bins s = default sequence; }
+endgroup
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::RealCoverpointBins);
+}
+
 TEST_CASE("Covergroup formals are const") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1263,4 +1313,408 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UndeclaredIdentifier);
+}
+
+TEST_CASE("Embedded covergroup variable assigned outside parent constructor") {
+    auto tree = SyntaxTree::fromText(R"(
+class A;
+    bit x;
+    covergroup g @(x);
+        coverpoint x;
+    endgroup
+    function new;
+        g = new;
+    endfunction
+    function void f;
+        g = new;
+    endfunction
+endclass
+
+class B extends A;
+    function new;
+        g = new;
+    endfunction
+endclass
+
+class Other;
+    A a;
+    function new;
+        a = new;
+        a.g = new;
+    endfunction
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::AssignmentToConstVar);
+    CHECK(diags[1].code == diag::AssignmentToConstVar);
+    CHECK(diags[2].code == diag::AssignmentToConstVar);
+}
+
+TEST_CASE("Coverage bin and repeat counts must be covergroup constants") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int P = 3;
+    bit clk;
+    int x, v;
+    const int G = 2;
+
+    covergroup cg(ref int r, input int a) @(posedge clk);
+        coverpoint x {
+            bins b1[v] = {[0:10]};
+            bins b2 = (1 [* v]);
+            bins b3[r] = {[0:10]};
+            bins b4 = (1 [-> 1:r]);
+            bins b5[a] = {[0:10]};
+            bins b6[P + G] = {[0:10]};
+            bins b7 = (1 [* P]), (2 [= 1:a]);
+        }
+    endgroup
+
+    class C;
+        const int k = 4;
+        int nonc;
+        int y;
+        covergroup cgc @(posedge clk);
+            coverpoint y {
+                bins b1[k] = {[0:10]};
+                bins b2[nonc] = {[0:10]};
+            }
+        endgroup
+        function new; cgc = new; endfunction
+    endclass
+
+    cg c = new(v, 2);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageCountNotConst);
+}
+
+TEST_CASE("Unbounded length transitions in multiple, ignore and illegal bins") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    int v;
+    covergroup cg @(posedge clk);
+        coverpoint v {
+            bins a[] = (3 [= 2]);
+            bins b[] = (1 => 3 [-> 1]);
+            bins c[] = (1 => 2 [= 3:6] => 5), (1 => 2);
+            bins d1 = (3 [= 2]);
+            bins d2 = (1 => 3 [-> 1]);
+            bins d3[] = (1 => 3 [* 2]), (1, 2 => 5), (1 => 2 [* 1:3]);
+            ignore_bins i1 = (3 [= 2]);
+            ignore_bins i2 = (1 => 3 [-> 2:3]);
+            illegal_bins i3 = (1 => 3 [-> 1]);
+            illegal_bins i4 = (3 [= 1:2] => 4);
+            ignore_bins i5 = (1 => 3 [* 2]);
+            illegal_bins i6 = (5 => 6 => 7);
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageBinTransUnbounded);
+}
+
+TEST_CASE("Zero length transition bins") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    int v;
+    covergroup cg(input int n) @(posedge clk);
+        coverpoint v {
+            bins a = (0);
+            bins b = ([0:1]);
+            bins c = (0[*1]);
+            bins d = ([0:1][*1:1]);
+            bins e[] = (1 => 2), (0);
+            bins f1 = (0 => 1);
+            bins f2 = ([0:1] => 2);
+            bins f3 = (0[*2]);
+            bins f4 = (0[*1:2]);
+            bins f5 = (0[*n]);
+            bins f6 = (0[->1]);
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageBinTransZeroLength);
+}
+
+TEST_CASE("Coverage bin value resolution warnings") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    bit [2:0] p1;
+    bit signed [2:0] p2;
+    logic [2:0] p3;
+    typedef enum bit [1:0] { A, B, C } e_t;
+    e_t e;
+
+    covergroup g1(input int n) @(posedge clk);
+        coverpoint p1 {
+            bins b1 = { 1, [2:5], [6:10]};
+            bins b2 = {-1, [1:10], 15};
+            bins ok = {[0:$], n, [n:7]};
+        }
+        coverpoint p2 {
+            bins b3 = { 1, [2:5], [6:10]};
+            bins b4 = {-1, [1:10], 15};
+        }
+        coverpoint p3 {
+            bins x1 = {3'b1x0};
+            bins x2 = {[3'bz01 : 3'd5]};
+            wildcard bins w = {3'b1x0};
+            bins t = (1 => 9);
+        }
+        coverpoint e {
+            bins e1 = {A, C};
+            bins e2 = {5};
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    Diagnostics diags;
+    for (auto& d : compilation.getAllDiagnostics()) {
+        if (d.code == diag::CoverageBinRangeChanged || d.code == diag::CoverageBinValueChanged ||
+            d.code == diag::CoverageBinValueUnknown) {
+            diags.push_back(d);
+        }
+    }
+
+    REQUIRE(diags.size() == 12);
+    CHECK(diags[0].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[1].code == diag::CoverageBinValueChanged);
+    CHECK(diags[2].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[3].code == diag::CoverageBinValueChanged);
+    CHECK(diags[4].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[5].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[6].code == diag::CoverageBinRangeChanged);
+    CHECK(diags[7].code == diag::CoverageBinValueChanged);
+    CHECK(diags[8].code == diag::CoverageBinValueUnknown);
+    CHECK(diags[9].code == diag::CoverageBinValueUnknown);
+    CHECK(diags[10].code == diag::CoverageBinValueChanged);
+    CHECK(diags[11].code == diag::CoverageBinValueChanged);
+}
+
+TEST_CASE("Coverage bin count must be positive") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int Z = 0;
+    bit clk;
+    int x;
+    covergroup cg(input int n) @(posedge clk);
+        coverpoint x {
+            bins a[0] = {[0:3]};
+            bins b[-2] = {1};
+            bins c[Z] = {[0:3]};
+            bins d[2] = {[0:3]};
+            bins e[n] = {[0:3]};
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageBinCountNotPositive);
+}
+
+TEST_CASE("Coverage bin with expression must be integral compatible") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam string S = "1";
+    class C; endclass
+    C h;
+    bit clk;
+    int x;
+    covergroup cg @(posedge clk);
+        coverpoint x {
+            bins a[] = {[0:10]} with (S);
+            bins b[] = {[0:10]} with (item > 5 ? S : "");
+            bins c[] = {[0:10]} with (h);
+            bins d[] = {[0:10]} with (item > 5 ? 1 : 0);
+            bins e[] = {[0:10]} with (real'(item) > 1.5);
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageWithExprType);
+}
+
+TEST_CASE("Cross bins matches values must be covergroup constants") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int P = 2;
+    bit clk;
+    int i, j, modvar;
+
+    covergroup cg(ref int rr, input int a) @(posedge clk);
+        cpi: coverpoint i { bins lo = {[0:3]}; bins hi = {[4:7]}; }
+        cpj: coverpoint j { bins lo = {[0:3]}; bins hi = {[4:7]}; }
+        crs: cross cpi, cpj {
+            bins b1 = crs with (cpi > cpj) matches modvar;
+            bins b2 = crs with (cpi < cpj) matches rr;
+            bins b3 = crs with (cpi > a) matches P;
+            bins b4 = crs with (cpi == cpj) matches a;
+            bins b5 = crs with (cpi != cpj) matches $;
+        }
+    endgroup
+
+    cg c = new(modvar, 2);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CoverageCountNotConst);
+}
+
+TEST_CASE("Covergroup instance methods called through the type") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    bit [7:0] a;
+    real r;
+    covergroup cg @(posedge clk);
+        cp: coverpoint a { option.weight = get_inst_coverage() > 0 ? 1 : 2; }
+    endgroup
+    cg c = new;
+
+    class C;
+        bit [7:0] x;
+        covergroup g;
+            coverpoint x;
+        endgroup
+        function new; g = new; endfunction
+        function void f; g.sample(); g.start(); endfunction
+    endclass
+
+    initial begin
+        r = cg::get_inst_coverage();
+        r = cg::cp::get_inst_coverage();
+        cg::start();
+        cg::stop();
+        cg::sample();
+        cg::set_inst_name("x");
+
+        r = cg::get_coverage();
+        r = cg::cp::get_coverage();
+        r = c.get_inst_coverage();
+        r = c.cp.get_inst_coverage();
+        c.start();
+        c.sample();
+        c.set_inst_name("x");
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 6);
+    for (auto& d : diags)
+        CHECK(d.code == diag::NonStaticClassMethod);
+}
+
+TEST_CASE("binsof target not part of the cross") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    bit clk;
+    bit [1:0] i, j, k;
+    covergroup cg @(posedge clk);
+        cpi: coverpoint i { bins lo = {[0:1]}; bins hi = {[2:3]}; }
+        cpj: coverpoint j;
+        cpk: coverpoint k { bins lo = {[0:1]}; bins hi = {[2:3]}; }
+        crs: cross cpi, cpj {
+            bins a = binsof(cpk);
+            bins b = binsof(cpk.lo);
+            bins c = binsof(cpi) && binsof(cpj);
+            bins d = binsof(cpi.lo) intersect {1};
+        }
+        cross i, j {
+            bins e = binsof(i);
+            bins f = binsof(cpk) || binsof(j);
+        }
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::BinsTargetNotInCross);
+}
+
+TEST_CASE("Cross bins can reference protected / local class members") {
+    auto tree = SyntaxTree::fromText(R"(
+class coverage;
+    protected int expected_size = 64;
+    local int ls = 3;
+    int size;
+    bit valid;
+
+    covergroup cg(int lim);
+        size_cp: coverpoint size;
+        valid_cp: coverpoint valid;
+        size_cross: cross size_cp, valid_cp {
+            illegal_bins a = !binsof(size_cp) intersect {expected_size, ls, lim};
+            bins b = binsof(size_cp) with (size_cp > expected_size);
+            bins c = size_cross with (size_cp > ls);
+        }
+    endgroup
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }

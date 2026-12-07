@@ -261,11 +261,9 @@ void resolveInstanceOverrides(const ResolvedConfig& resolvedConfig, const ASTCon
     // Then through child nodes.
     auto overrideNode = &rootIt->second;
     for (size_t i = parentStack.size() - 1; i > 0; i--) {
-        auto childIt = overrideNode->childNodes.find(parentStack[i - 1]->name);
-        if (childIt == overrideNode->childNodes.end())
+        overrideNode = overrideNode->findChild(*parentStack[i - 1]);
+        if (!overrideNode)
             return;
-
-        overrideNode = &childIt->second;
     }
 
     // If we reached this point and have child nodes then there's more work
@@ -430,7 +428,8 @@ const InstanceSymbol* InstanceSymbol::createVirtual(
         paramBuilder.setAssignments(*paramAssignments, /* isFromConfig */ false);
 
     auto& result = *comp.emplace<InstanceSymbol>(comp, definition.name, loc, definition,
-                                                 paramBuilder, InstanceFlags::None, instanceDepth);
+                                                 paramBuilder, InstanceFlags::Virtual,
+                                                 instanceDepth);
 
     // Set the parent pointer so that traversing upwards still works to find
     // the instantiation scope. This "virtual" instance never actually gets
@@ -508,14 +507,14 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         auto& sym = currScope->asSymbol();
         if (sym.kind == SymbolKind::InstanceBody) {
             parentInst = &sym.as<InstanceBodySymbol>();
-            flags |= parentInst->flags & ~InstanceFlags::FromBind;
+            flags |= parentInst->flags & ~(InstanceFlags::FromBind | InstanceFlags::Virtual);
             break;
         }
 
         if (sym.kind == SymbolKind::CheckerInstanceBody) {
             auto& body = sym.as<CheckerInstanceBodySymbol>();
             inChecker = true;
-            flags |= body.flags & ~InstanceFlags::FromBind;
+            flags |= body.flags & ~(InstanceFlags::FromBind | InstanceFlags::Virtual);
             currScope = body.parentInstance->getParentScope();
             continue;
         }
@@ -1458,6 +1457,13 @@ bool InstanceBodySymbol::hasSameType(const InstanceBodySymbol& other) const {
 
     if (&definition != &other.definition)
         return false;
+
+    // Make sure both bodies are elaborated before resolving parameter values.
+    // Otherwise a lookup from within a parameter initializer can trigger elaboration,
+    // which resolves port types that may in turn refer back to that same parameter,
+    // resulting in a spurious recursive definition error.
+    ensureElaborated();
+    other.ensureElaborated();
 
     auto nonlocal = std::views::filter([](auto& paramBase) { return !paramBase->isLocalParam(); });
     auto getSym = std::views::transform([](auto& paramBase) { return &paramBase->symbol; });

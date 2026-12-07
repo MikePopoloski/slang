@@ -672,8 +672,17 @@ public:
                     return badArg(context, *args[i]);
             }
             else {
+                // Sequence, property, and let declarations are scopes in the
+                // AST but are neither design scopes nor assertions [20.11].
                 auto isScope = [](const Symbol& symbol) {
-                    return symbol.isScope() || symbol.kind == SymbolKind::Instance;
+                    switch (symbol.kind) {
+                        case SymbolKind::Sequence:
+                        case SymbolKind::Property:
+                        case SymbolKind::LetDecl:
+                            return false;
+                        default:
+                            return symbol.isScope() || symbol.kind == SymbolKind::Instance;
+                    }
                 };
 
                 if (args[i]->kind != ExpressionKind::ArbitrarySymbol ||
@@ -790,6 +799,16 @@ class PlaTask : public SystemTaskBase {
 public:
     PlaTask(KnownSystemName knownNameId) : SystemTaskBase(knownNameId) {};
 
+    bool hasOutputArgs(const Args&) const final { return true; }
+
+    const Expression& bindArgument(size_t argIndex, const ASTContext& context,
+                                   const ExpressionSyntax& syntax, const Args& args) const final {
+        // The output terms must be variables [20.16].
+        if (argIndex == 2)
+            return Expression::bindLValue(syntax, context);
+        return SystemTaskBase::bindArgument(argIndex, context, syntax, args);
+    }
+
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
         auto& comp = context.getCompilation();
@@ -821,7 +840,13 @@ public:
                 }
             }
 
-            if (type.hasFixedRange() && args[i]->kind != ExpressionKind::Concatenation &&
+            // The output argument is bound as an lvalue, which wraps it
+            // in an assignment; look through that for concatenations.
+            auto arg = args[i];
+            if (arg->kind == ExpressionKind::Assignment)
+                arg = &arg->as<AssignmentExpression>().left();
+
+            if (type.hasFixedRange() && arg->kind != ExpressionKind::Concatenation &&
                 !isValidRange(type)) {
                 return badRange(context, *args[i]);
             }

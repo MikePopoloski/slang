@@ -327,8 +327,14 @@ public:
     };
 
     struct InstanceOverride {
+        /// Child nodes, keyed by instance or generate block name. An iteration of
+        /// a generate loop is keyed by its index in brackets, e.g. "[0]", as a
+        /// child of the node for the loop's name.
         flat_hash_map<std::string_view, InstanceOverride> childNodes;
         ConfigRule* rule = nullptr;
+
+        /// Finds the child node for the given symbol in an instance path, or nullptr if none.
+        const InstanceOverride* findChild(const Symbol& symbol) const;
     };
 
     /// A flag that marks whether this config block has been used during elaboration.

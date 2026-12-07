@@ -456,6 +456,30 @@ endmodule
     CHECK_DIAGS_EMPTY;
 }
 
+TEST_CASE("For loop with a non-constant stop condition may execute its body") {
+    // The stop condition can't be evaluated, so the body may or may not run;
+    // it must not be treated as unreachable, which would drop its drivers
+    // (and hide the latch inferred for when it doesn't run).
+    auto& code = R"(
+module Test(input int n);
+  int x;
+  always_comb begin
+    for (int i = 0; i < n; i++)
+      x = i;
+  end
+  assign x = 1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(diags[1].code == diag::MixedVarAssigns);
+}
+
 TEST_CASE("For loop with missing steps: body never executes when condition initially false") {
     auto& code = R"(
 module Test;
@@ -1197,6 +1221,28 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::MultiWriteExpr);
     CHECK(diags[1].code == diag::MultiWriteExpr);
+}
+
+TEST_CASE("DFA unsequenced expression streaming with ranges") {
+    auto& code = R"(
+module m;
+    logic [7:0] a[4];
+    initial begin
+        {>>{a with [2:3]}} = 16'hABCD;
+        {>>{a with [0:1], a with [2:3]}} = 32'h0;
+
+        // This should still error.
+        {>>{a with [0:1], a with [1:2]}} = 32'h0;
+    end
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MultiWriteExpr);
 }
 
 TEST_CASE("Fork loop var: basic for loop with join_none") {

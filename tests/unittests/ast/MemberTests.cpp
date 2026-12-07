@@ -220,7 +220,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 9);
+    REQUIRE(diags.size() == 10);
     CHECK(diags[0].code == diag::DelayNotNumeric);
     CHECK(diags[1].code == diag::ConstEvalNonConstVariable);
     CHECK(diags[2].code == diag::ConstEvalNonConstVariable);
@@ -229,7 +229,62 @@ endmodule
     CHECK(diags[5].code == diag::DynamicNotProcedural);
     CHECK(diags[6].code == diag::DynamicNotProcedural);
     CHECK(diags[7].code == diag::Delay3OnVar);
-    CHECK(diags[8].code == diag::NonProceduralFuncArg);
+    CHECK(diags[8].code == diag::StrengthOnVar);
+    CHECK(diags[9].code == diag::NonProceduralFuncArg);
+}
+
+TEST_CASE("Drive strengths on continuous assignments to variables") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic e;
+    logic v1, v2, v3;
+    wire w;
+    struct packed { logic a; logic b; } sv;
+    assign (strong1, pull0) v1 = e;
+    assign (strong1, pull0) #1 v2 = e;
+    assign (weak0, weak1) {w, sv.a} = 2'b11;
+    assign (strong1, pull0) w = e;
+    assign v3 = e;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::StrengthOnVar);
+}
+
+TEST_CASE("Multi-value delays on assignments to user-defined nettype nets") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef struct { real r; logic b; } S;
+function automatic S res(input S drivers[]);
+    return drivers[0];
+endfunction
+nettype S udn with res;
+
+module m;
+    S s, sa[2];
+    udn x1, x2, x3, x4, xa[2];
+    wire w;
+    assign #(1,2) x1 = s;
+    assign #(1,2,3) x2 = s;
+    assign #(1,2) xa = sa;
+    assign #1 x3 = s;
+    assign #(1:2:3) x4 = s;
+    assign #(1,2) w = 1'b1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& d : diags)
+        CHECK(d.code == diag::Delay3OnUDNT);
 }
 
 TEST_CASE("User defined nettypes") {
@@ -833,6 +888,29 @@ endmodule
     CHECK(diags[0].code == diag::ConstVarNoInitializer);
 }
 
+TEST_CASE("Const variable without initializer can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    function automatic int get_value();
+        const static int value;
+        return value;
+    endfunction
+
+    localparam int p = get_value();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p").getValue().integer() == 0);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstVarNoInitializer);
+}
+
 TEST_CASE("specparams") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -993,6 +1071,52 @@ endmodule
     CHECK(diags[7].code == diag::NotAClockingBlock);
     CHECK(diags[8].code == diag::MultipleGlobalClocking);
     CHECK(diags[9].code == diag::GlobalClockingGenerate);
+}
+
+TEST_CASE("Invalid clocking skew and cycle delay values") {
+    auto tree = SyntaxTree::fromText(R"(
+module test;
+    logic clk, a, b, c, d;
+    localparam int P = -1;
+    int n = -1;
+
+    clocking cb1 @(posedge clk);
+        output #(-1ns) a;
+        input #(-2.0) b;
+        input #(4'bx) c;
+        output #(1ns) d;
+    endclocking
+
+    default clocking cb2 @(posedge clk);
+        default input #(2.0) output #(3);
+        input a;
+        output d;
+    endclocking
+
+    initial begin
+        ##(-1);
+        ##P;
+        cb2.d <= ##(-2) 1;
+        ##(2'bx1);
+        ##n;
+        ##1;
+        cb2.d <= ##(2) 1;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::InvalidClockingSkew);
+    CHECK(diags[1].code == diag::InvalidClockingSkew);
+    CHECK(diags[2].code == diag::InvalidClockingSkew);
+    CHECK(diags[3].code == diag::InvalidCycleDelay);
+    CHECK(diags[4].code == diag::InvalidCycleDelay);
+    CHECK(diags[5].code == diag::InvalidCycleDelay);
+    CHECK(diags[6].code == diag::InvalidCycleDelay);
 }
 
 TEST_CASE("Multiple clocking blocks with ifaces") {
@@ -1716,6 +1840,29 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::BlockingInAlwaysFF);
     CHECK(diags[1].code == diag::BlockingInAlwaysFF);
+}
+
+TEST_CASE("Blocking statements in always_ff") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic a, b, clk;
+    event e1, e2;
+    always_ff @(posedge clk) begin a <= b; wait (b); end
+    always_ff @(posedge clk) begin a <= b; wait_order (e1, e2); end
+    always_ff @(posedge clk) begin a <= b; expect (@(posedge clk) b); end
+    always_ff @(posedge clk) begin a <= b; if (b) ->e1; end
+    always @(posedge clk) begin a <= b; wait (b); end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::BlockingStmtInAlwaysFF);
+    CHECK(diags[1].code == diag::BlockingStmtInAlwaysFF);
+    CHECK(diags[2].code == diag::BlockingStmtInAlwaysFF);
 }
 
 TEST_CASE("always_comb timing inside assertion") {

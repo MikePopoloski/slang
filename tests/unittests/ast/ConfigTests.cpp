@@ -997,6 +997,41 @@ endmodule
     CHECK(diags[0].code == diag::InvalidTopModule);
 }
 
+TEST_CASE("Config liblist omits library of instantiated cell") {
+    auto lib1 = std::make_unique<SourceLibrary>("lib1", 1);
+
+    auto tree1 = SyntaxTree::fromText(R"(
+module leaf;
+endmodule
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source", "", {},
+                                      lib1.get());
+    auto tree2 = SyntaxTree::fromText(R"(
+module top;
+    leaf u();
+endmodule
+
+config cfg;
+    design top;
+    default liblist work;
+endconfig
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree1);
+    compilation.addSyntaxTree(tree2);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UnknownModule);
+    REQUIRE(diags[0].notes.size() == 1);
+    CHECK(diags[0].notes[0].code == diag::NoteDefInUnsearchedLib);
+    CHECK(report(diags).find("'leaf' is defined in library 'lib1'") != std::string::npos);
+}
+
 TEST_CASE("Config target multiple primitives") {
     auto tree = SyntaxTree::fromText(R"(
 config cfg1;
@@ -1449,4 +1484,118 @@ endconfig
 
     auto& p = compilation.getRoot().lookupName<ParameterSymbol>("top.l.P");
     CHECK(p.getValue().integer() == 5);
+}
+
+TEST_CASE("Config instance path with generate loop select") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf; endmodule
+module alt; endmodule
+module top;
+    for (genvar i = 0; i < 2; i++) begin : g
+        leaf u ();
+    end
+endmodule
+
+config cfg;
+    localparam int N = 1;
+    design top;
+    instance top.g[N].u use alt;
+    instance top.g[5].u use alt;
+    instance top.g[0:1].u use alt;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    CHECK(diags[0].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[1].code == diag::UnusedConfigInstance);
+    CHECK(diags[2].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[3].code == diag::NonstandardConfigInstanceSelect);
+    CHECK(diags[4].code == diag::ConfigInstanceRangeSelect);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.g[0].u").getDefinition().name == "leaf");
+    CHECK(root.lookupName<InstanceSymbol>("top.g[1].u").getDefinition().name == "alt");
+}
+
+TEST_CASE("Same-named packages in different libraries") {
+    auto lib1 = std::make_unique<SourceLibrary>("lib1", 1);
+    auto lib2 = std::make_unique<SourceLibrary>("lib2", 2);
+
+    auto tree1 = SyntaxTree::fromText(R"(
+package p;
+    localparam int X = 1;
+endpackage
+
+module mod1;
+    import p::*;
+    localparam int V = X;
+    localparam int W = p::X;
+endmodule
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source1", "", {},
+                                      lib1.get());
+    auto tree2 = SyntaxTree::fromText(R"(
+package p;
+    localparam int X = 2;
+endpackage
+
+package q;
+    import p::X;
+    localparam int Y = X;
+endpackage
+
+module mod2;
+    import p::X;
+    localparam int V = X;
+    localparam int W = q::Y;
+endmodule
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source2", "", {},
+                                      lib2.get());
+    auto tree3 = SyntaxTree::fromText(R"(
+package p;
+    localparam int X = 3;
+endpackage
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source3", "", {},
+                                      lib2.get());
+    auto tree4 = SyntaxTree::fromText(R"(
+module top;
+    mod1 m1();
+    mod2 m2();
+    localparam int V = p::X;
+endmodule
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("top");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree1);
+    compilation.addSyntaxTree(tree2);
+    compilation.addSyntaxTree(tree3);
+    compilation.addSyntaxTree(tree4);
+
+    // Only the duplicate within lib2 is an error.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DuplicateDefinition);
+
+    // Each module sees the package from its own library, and the last definition
+    // within a library wins. Others get the one from the highest priority library.
+    auto& root = compilation.getRoot();
+    auto getValue = [&](std::string_view name) {
+        return root.lookupName<ParameterSymbol>(name).getValue().integer().as<int>();
+    };
+    CHECK(getValue("top.m1.V") == 1);
+    CHECK(getValue("top.m1.W") == 1);
+    CHECK(getValue("top.m2.V") == 3);
+    CHECK(getValue("top.m2.W") == 3);
+    CHECK(getValue("top.V") == 1);
 }

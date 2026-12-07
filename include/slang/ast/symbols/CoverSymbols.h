@@ -173,6 +173,7 @@ public:
 
 private:
     void resolve() const;
+    void checkValueResolution(const Type& type, const ASTContext& context) const;
 
     mutable const Expression* numberOfBinsExpr = nullptr;
     mutable const Expression* iffExpr = nullptr;

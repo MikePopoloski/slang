@@ -441,6 +441,56 @@ bool Type::isTaggedUnion() const {
     }
 }
 
+// Finds the elaboration that a type declaration belongs to:
+// a class specialization or an instance body.
+static const Symbol* getElaborationRoot(const Type& type) {
+    auto scope = type.getParentScope();
+    while (scope) {
+        auto& sym = scope->asSymbol();
+        if (sym.kind == SymbolKind::InstanceBody ||
+            (sym.kind == SymbolKind::ClassType && sym.as<ClassType>().genericClass)) {
+            return &sym;
+        }
+        scope = sym.getParentScope();
+    }
+    return nullptr;
+}
+
+static bool isSameElaborationTarget(const Symbol& l, const Symbol& r) {
+    if (l.kind != r.kind)
+        return false;
+
+    if (l.kind == SymbolKind::InstanceBody) {
+        return &l.as<InstanceBodySymbol>().getDefinition() ==
+               &r.as<InstanceBodySymbol>().getDefinition();
+    }
+
+    return l.as<ClassType>().genericClass == r.as<ClassType>().genericClass;
+}
+
+static bool isUninstantiatedElaboration(const Symbol& root) {
+    if (root.kind == SymbolKind::InstanceBody)
+        return root.as<InstanceBodySymbol>().flags.has(InstanceFlags::Uninstantiated);
+    return root.as<ClassType>().isUninstantiated;
+}
+
+// Checks whether two types declared by the same syntax in different scopes are
+// copies of one declaration in different elaborations of the same class or
+// definition, where at least one elaboration is uninstantiated. The uninstantiated
+// copy was built with placeholder parameter values, so we can't tell whether the
+// two would differ once real values are known; treat them as matching so that we
+// don't report spurious errors. The caller has already checked that the syntax
+// is the same, which implies that the kinds are the same as well.
+static bool isSameUninstantiatedDecl(const Type& l, const Type& r) {
+    if (!l.isEnum() && !l.isStruct() && !l.isUnion() && !l.isClass())
+        return false;
+
+    auto lroot = getElaborationRoot(l);
+    auto rroot = getElaborationRoot(r);
+    return lroot && rroot && isSameElaborationTarget(*lroot, *rroot) &&
+           (isUninstantiatedElaboration(*lroot) || isUninstantiatedElaboration(*rroot));
+}
+
 bool Type::isMatching(const Type& rhs) const {
     // See [6.22.1] for Matching Types.
     const Type* l = &getCanonicalType();
@@ -454,13 +504,18 @@ bool Type::isMatching(const Type& rhs) const {
     if (l == r)
         return true;
 
-    if (l->getSyntax() && l->getSyntax() == r->getSyntax() && l->getParentScope() &&
-        l->getParentScope() == r->getParentScope()) {
-        // Types declared with the same syntax in the same scope are identical,
-        // unless they are instances of a generic class.
-        return !l->isClass() || l->as<ClassType>().genericClass == nullptr ||
-               ParameterSymbolBase::allMatching(l->as<ClassType>().genericParameters,
-                                                r->as<ClassType>().genericParameters);
+    if (auto syntax = l->getSyntax(); syntax && syntax == r->getSyntax()) {
+        auto scope = l->getParentScope();
+        if (scope && scope == r->getParentScope()) {
+            // Types declared with the same syntax in the same scope are identical,
+            // unless they are instances of a generic class.
+            return !l->isClass() || l->as<ClassType>().genericClass == nullptr ||
+                   ParameterSymbolBase::allMatching(l->as<ClassType>().genericParameters,
+                                                    r->as<ClassType>().genericParameters);
+        }
+
+        if (isSameUninstantiatedDecl(*l, *r))
+            return true;
     }
 
     // Special casing for type synonyms: real/realtime
@@ -503,6 +558,18 @@ bool Type::isMatching(const Type& rhs) const {
                 r->as<FixedSizeUnpackedArrayType>().range) {
                 return false;
             }
+        }
+        else if (l->kind == SymbolKind::QueueType) {
+            // The standard doesn't say whether the bounds of bounded queues need to
+            // be the same for the types to match, but the bound affects behavior
+            // so we require them to be the same.
+            if (l->as<QueueType>().maxBound != r->as<QueueType>().maxBound)
+                return false;
+        }
+        else if (l->kind == SymbolKind::DPIOpenArrayType) {
+            // Packed and unpacked open arrays don't match.
+            if (l->as<DPIOpenArrayType>().isPacked != r->as<DPIOpenArrayType>().isPacked)
+                return false;
         }
         else if (l->kind == SymbolKind::AssociativeArrayType) {
             // If associative, index types must match.
@@ -781,33 +848,6 @@ bool Type::implements(const Type& ifaceClass) const {
     return false;
 }
 
-// Finds the elaboration that a type declaration belongs to:
-// a class specialization or an instance body.
-static const Symbol* getElaborationRoot(const Type& type) {
-    auto scope = type.getParentScope();
-    while (scope) {
-        auto& sym = scope->asSymbol();
-        if (sym.kind == SymbolKind::InstanceBody ||
-            (sym.kind == SymbolKind::ClassType && sym.as<ClassType>().genericClass)) {
-            return &sym;
-        }
-        scope = sym.getParentScope();
-    }
-    return nullptr;
-}
-
-static bool isSameElaborationTarget(const Symbol& l, const Symbol& r) {
-    if (l.kind != r.kind)
-        return false;
-
-    if (l.kind == SymbolKind::InstanceBody) {
-        return &l.as<InstanceBodySymbol>().getDefinition() ==
-               &r.as<InstanceBodySymbol>().getDefinition();
-    }
-
-    return l.as<ClassType>().genericClass == r.as<ClassType>().genericClass;
-}
-
 bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
     if (isMatching(rhs))
         return true;
@@ -820,6 +860,11 @@ bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
     if (lt.isArray()) {
         if (lt.hasFixedRange() && lt.getFixedRange() != rt.getFixedRange())
             return false;
+
+        if (lt.kind == SymbolKind::QueueType &&
+            lt.as<QueueType>().maxBound != rt.as<QueueType>().maxBound) {
+            return false;
+        }
 
         auto li = lt.getAssociativeIndexType();
         auto ri = rt.getAssociativeIndexType();
@@ -880,6 +925,10 @@ bool Type::isIdenticalStructUnion(const Type& rhs) const {
         return false;
 
     if (!lt.isStruct() && !lt.isUnion())
+        return false;
+
+    // Packed structs and unions can be declared signed.
+    if (lt.isIntegral() && lt.isSigned() != rt.isSigned())
         return false;
 
     auto lr = lt.as<Scope>().membersOfType<FieldSymbol>();
@@ -1171,9 +1220,13 @@ std::string Type::toString() const {
 }
 
 size_t Type::hash() const {
-    size_t h = size_t(kind);
     auto& ct = getCanonicalType();
+    size_t h = size_t(ct.kind);
     if (ct.isIntegral()) {
+        // Don't include the kind for integral types; predefined integers
+        // and packed vectors can be matching types (e.g. int and bit signed [31:0]),
+        // so they must hash the same.
+        h = 0;
         auto& it = ct.as<IntegralType>();
         hash_combine(h, it.isSigned, it.isFourState, it.bitWidth);
     }

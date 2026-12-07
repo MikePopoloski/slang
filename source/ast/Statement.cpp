@@ -14,6 +14,7 @@
 #include "slang/ast/Expression.h"
 #include "slang/ast/TimingControl.h"
 #include "slang/diagnostics/ConstEvalDiags.h"
+#include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/StatementsDiags.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -409,6 +410,24 @@ void Statement::bindScopeInitializers(const ASTContext& context,
         if (!var.flags.has(VariableFlags::CompilerGenerated)) {
             SourceRange range{var.location, var.location + var.name.length()};
             results.push_back(comp.emplace<VariableDeclStatement>(var, range));
+        }
+
+        // Initializers are bound from the variable's own scope, so they don't see
+        // the fork context. Ref arguments are allowed in the initializers of a
+        // fork's own block items (bound before the flag is set) but not in blocks
+        // nested within a fork-join_any/join_none [9.3.2].
+        if (context.flags.has(ASTFlags::ForkJoinAnyNone)) {
+            if (auto init = var.getInitializer()) {
+                init->visitSymbolReferences([&](const Expression& expr, const Symbol& sym) {
+                    if (sym.kind == SymbolKind::FormalArgument) {
+                        auto& arg = sym.as<FormalArgumentSymbol>();
+                        if (arg.direction == ArgumentDirection::Ref &&
+                            !arg.flags.has(VariableFlags::RefStatic)) {
+                            context.addDiag(diag::RefArgForkJoin, expr.sourceRange) << sym.name;
+                        }
+                    }
+                });
+            }
         }
     }
 }

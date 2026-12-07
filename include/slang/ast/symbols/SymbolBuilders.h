@@ -85,9 +85,13 @@ public:
     void addField(std::string_view name, const Type& fieldType,
                   bitmask<VariableFlags> flags = VariableFlags::None);
 
+    /// Finishes building the struct, storing its list of fields,
+    /// and returns the constructed type.
+    UnpackedStructType& finish();
+
 private:
+    SmallVector<const FieldSymbol*> fields;
     uint64_t currBitOffset = 0;
-    uint32_t currFieldIndex = 0;
 };
 
 } // namespace slang::ast

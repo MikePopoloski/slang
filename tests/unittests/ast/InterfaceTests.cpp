@@ -864,11 +864,85 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 4);
-    CHECK(diags[0].code == diag::NonStaticClassMethod);
-    CHECK(diags[1].code == diag::UndeclaredIdentifier);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    CHECK(diags[1].code == diag::VirtualIfaceHierRef);
     CHECK(diags[2].code == diag::VirtualIfaceHierRef);
-    CHECK(diags[3].code == diag::VirtualIfaceHierRef);
+}
+
+TEST_CASE("Virtual interface hierarchical refs -- GH #2168") {
+    // The result shouldn't depend on whether the names would resolve
+    // from the scope in which the virtual interface type is declared.
+    auto check = [](std::string_view text) {
+        auto tree = SyntaxTree::fromText(text);
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+        REQUIRE(diags.size() == 2);
+        CHECK(diags[0].code == diag::VirtualIfaceHierRef);
+        CHECK(diags[1].code == diag::VirtualIfaceHierRef);
+    };
+
+    check(R"(
+module Child;
+  function void f(); endfunction
+endmodule
+
+interface I1;
+  function void g(); child_inst.f(); endfunction
+endinterface
+
+interface I2;
+  function void g(); $root.m.child_inst.f(); endfunction
+endinterface
+
+module Wrap;
+  I1 i1();
+  I2 i2();
+endmodule
+
+module m;
+  Child child_inst();
+  Wrap w();
+  virtual I1 v1 = w.i1;
+  virtual I2 v2 = w.i2;
+endmodule
+)");
+
+    check(R"(
+module Child;
+  function void f(); endfunction
+endmodule
+
+interface I1;
+  function void g(); child_inst.f(); endfunction
+endinterface
+
+interface I2;
+  function void g(); $root.m.child_inst.f(); endfunction
+endinterface
+
+module Wrap;
+  I1 i1();
+  I2 i2();
+endmodule
+
+class C;
+  virtual I1 v1;
+  virtual I2 v2;
+endclass
+
+module m;
+  Child child_inst();
+  Wrap w();
+  initial begin
+    automatic C c = new;
+    c.v1 = w.i1;
+    c.v2 = w.i2;
+  end
+endmodule
+)");
 }
 
 TEST_CASE("Extern and export methods with instance caching") {

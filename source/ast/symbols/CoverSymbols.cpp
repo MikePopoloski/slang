@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/symbols/CoverSymbols.h"
 
+#include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/TimingControl.h"
 #include "slang/ast/expressions/AssignmentExpressions.h"
@@ -120,11 +121,11 @@ void CoverageOptionSetter::serializeTo(ASTSerializer& serializer) const {
 }
 
 static void addProperty(Scope& scope, std::string_view name, VariableLifetime lifetime,
-                        const StructBuilder& structBuilder) {
+                        StructBuilder& structBuilder) {
     auto& comp = scope.getCompilation();
     auto& prop = *comp.emplace<ClassPropertySymbol>(name, SourceLocation::NoLocation, lifetime,
                                                     Visibility::Public);
-    prop.setType(structBuilder.type);
+    prop.setType(structBuilder.finish());
     prop.flags |= VariableFlags::CompilerGenerated;
     scope.addMember(prop);
 }
@@ -604,6 +605,59 @@ static const Expression* bindIffExpr(const CoverageIffClauseSyntax* syntax,
     return &result;
 }
 
+// Checks that a bin count or transition repeat count only references values
+// allowed in a covergroup_expression [19.5]: constants, global and instance
+// constants, and non-ref covergroup arguments. Function and system calls
+// are not checked here.
+static void checkCoverageCount(const Expression& expr, const ASTContext& context,
+                               std::string_view what) {
+    struct Visitor : public ASTVisitor<Visitor, VisitFlags::Expressions> {
+        const ValueSymbol* bad = nullptr;
+
+        void check(const ValueExpressionBase& expr) {
+            if (bad)
+                return;
+
+            auto& sym = expr.symbol;
+            switch (sym.kind) {
+                case SymbolKind::Parameter:
+                case SymbolKind::EnumValue:
+                case SymbolKind::Specparam:
+                    return;
+                case SymbolKind::FormalArgument: {
+                    auto& arg = sym.as<FormalArgumentSymbol>();
+                    if (arg.flags.has(VariableFlags::Const) &&
+                        arg.direction == ArgumentDirection::In) {
+                        return;
+                    }
+                    break;
+                }
+                default:
+                    if (VariableSymbol::isKind(sym.kind) &&
+                        sym.as<VariableSymbol>().flags.has(VariableFlags::Const)) {
+                        return;
+                    }
+                    break;
+            }
+            bad = &sym;
+        }
+
+        void handle(const NamedValueExpression& expr) { check(expr); }
+        void handle(const HierarchicalValueExpression& expr) { check(expr); }
+    };
+
+    if (expr.bad())
+        return;
+
+    Visitor visitor;
+    expr.visit(visitor);
+    if (visitor.bad) {
+        auto& d = context.addDiag(diag::CoverageCountNotConst, expr.sourceRange);
+        d << what;
+        d.addNote(diag::NoteDeclarationHere, visitor.bad->location);
+    }
+}
+
 void CoverageBinSymbol::resolve() const {
     SLANG_ASSERT(!isResolved);
     isResolved = true;
@@ -630,7 +684,21 @@ void CoverageBinSymbol::resolve() const {
 
     if (binsSyntax.size && binsSyntax.size->expr) {
         numberOfBinsExpr = &Expression::bind(*binsSyntax.size->expr, context);
-        context.requireIntegral(*numberOfBinsExpr);
+        if (context.requireIntegral(*numberOfBinsExpr)) {
+            checkCoverageCount(*numberOfBinsExpr, context, "bin count"sv);
+
+            // The count must be positive [19.5.1]. It can depend on covergroup
+            // arguments, so only a constant value can be checked here.
+            auto cv = context.tryEval(*numberOfBinsExpr);
+            if (cv.isInteger() && !cv.integer().hasUnknown()) {
+                auto& count = cv.integer();
+                if (count == 0 || (count.isSigned() && count.isNegative())) {
+                    context.addDiag(diag::CoverageBinCountNotPositive,
+                                    numberOfBinsExpr->sourceRange)
+                        << count;
+                }
+            }
+        }
     }
 
     if (isWildcard && type.isFloating())
@@ -648,7 +716,17 @@ void CoverageBinSymbol::resolve() const {
 
         iterCtx.addTemporaryEnums(*withSyntax.expr);
         withExpr = &Expression::bind(*withSyntax.expr, iterCtx);
-        iterCtx.requireBooleanConvertible(*withExpr);
+
+        // The result must be assignment compatible with an integral type
+        // (Syntax 19-2, footnote 31), which rules out strings and other
+        // types that are otherwise boolean convertible.
+        if (!withExpr->bad() && !withExpr->type->isNumeric() &&
+            withExpr->type->isBooleanConvertible()) {
+            iterCtx.addDiag(diag::CoverageWithExprType, withExpr->sourceRange) << *withExpr->type;
+        }
+        else {
+            iterCtx.requireBooleanConvertible(*withExpr);
+        }
 
         if (type.isFloating())
             context.addDiag(diag::RealCoverpointWithExpr, withSyntax.sourceRange());
@@ -680,8 +758,51 @@ void CoverageBinSymbol::resolve() const {
             SmallVector<TransSet, 4> listBuffer;
             for (auto setElem : init->as<TransListCoverageBinInitializerSyntax>().sets) {
                 SmallVector<TransRangeList, 4> setBuffer;
-                for (auto rangeElem : setElem->ranges)
-                    setBuffer.emplace_back(*rangeElem, type, context);
+                for (auto rangeElem : setElem->ranges) {
+                    auto& range = setBuffer.emplace_back(*rangeElem, type, context);
+
+                    // Sequences of unbounded or varying length can't be used
+                    // with the multiple bins construct [19.5.2], or in ignore
+                    // or illegal bins [19.5.5, 19.5.6].
+                    if (range.repeatKind == TransRangeList::Nonconsecutive ||
+                        range.repeatKind == TransRangeList::GoTo) {
+                        std::string_view where;
+                        if (binsKind == IgnoreBins)
+                            where = "in ignore_bins"sv;
+                        else if (binsKind == IllegalBins)
+                            where = "in illegal_bins"sv;
+                        else if (isArray)
+                            where = "with multiple bins ('[]')"sv;
+
+                        if (!where.empty()) {
+                            context.addDiag(diag::CoverageBinTransUnbounded,
+                                            rangeElem->repeat->sourceRange())
+                                << where;
+                        }
+                    }
+                }
+
+                // A transition consisting of a single value range, with no
+                // repetition or a repetition count of exactly 1, has length 0,
+                // which is illegal [19.5.2].
+                if (setBuffer.size() == 1) {
+                    auto& range = setBuffer[0];
+                    bool isZeroLength = range.repeatKind == TransRangeList::None;
+                    if (range.repeatKind == TransRangeList::Consecutive && range.repeatFrom) {
+                        auto isOne = [&](const Expression* e) {
+                            auto cv = context.tryEval(*e);
+                            if (!cv.isInteger())
+                                return false;
+                            return cv.integer().as<int32_t>() == 1;
+                        };
+                        isZeroLength = isOne(range.repeatFrom) &&
+                                       (!range.repeatTo || isOne(range.repeatTo));
+                    }
+
+                    if (isZeroLength)
+                        context.addDiag(diag::CoverageBinTransZeroLength, setElem->sourceRange());
+                }
+
                 listBuffer.push_back(setBuffer.copy(comp));
             }
             transList = listBuffer.copy(comp);
@@ -713,6 +834,109 @@ void CoverageBinSymbol::resolve() const {
         default:
             SLANG_UNREACHABLE;
     }
+
+    checkValueResolution(type, context);
+}
+
+void CoverageBinSymbol::checkValueResolution(const Type& type, const ASTContext& context) const {
+    // Bin values are converted to the type of the coverpoint, and the LRM
+    // requires a warning when that changes the value (including a negative
+    // value for an unsigned coverpoint) or when a value has x or z bits
+    // outside of a wildcard bin [19.5.7].
+    auto& ct = type.getCanonicalType();
+    auto& targetType = ct.isEnum() ? ct.as<EnumType>().baseType.getCanonicalType() : ct;
+    if (!targetType.isIntegral())
+        return;
+
+    // Evaluates a single bin value. Returns false if no warning applies,
+    // either because the value is fine or because it isn't a constant integer
+    // (e.g. a covergroup argument or an unbounded '$').
+    auto evalValue = [&](const Expression& expr, const Expression*& operand, SVInt& value) {
+        operand = &expr;
+
+        // For enum coverpoints the value is wrapped in an explicit cast
+        // to the enum type; look at the value being cast.
+        if (ct.isEnum() && expr.kind == ExpressionKind::Conversion &&
+            expr.type->getCanonicalType().isEnum()) {
+            operand = &expr.as<ConversionExpression>().operand();
+        }
+
+        operand = &operand->unwrapImplicitConversions();
+        auto cv = context.tryEval(*operand);
+        if (!cv.isInteger())
+            return false;
+
+        value = cv.integer();
+        return true;
+    };
+
+    auto isUnknown = [&](const SVInt& value) { return value.hasUnknown() && !isWildcard; };
+
+    auto convert = [&](const SVInt& value) {
+        return ConstantValue(value).convertToInt(targetType.getBitWidth(), targetType.isSigned(),
+                                                 targetType.isFourState());
+    };
+
+    auto changes = [&](const SVInt& value) {
+        if (value.hasUnknown())
+            return false;
+
+        auto converted = convert(value);
+        auto& newValue = converted.integer();
+        auto isNegative = [](const SVInt& v) { return v.isSigned() && v.isNegative(); };
+        return bool(value != newValue) || isNegative(value) != isNegative(newValue);
+    };
+
+    auto checkItem = [&](const Expression* expr) {
+        if (!expr || expr->bad())
+            return;
+
+        if (expr->kind == ExpressionKind::ValueRange) {
+            // Each range gets at most one warning [19.5.7].
+            auto& vre = expr->as<ValueRangeExpression>();
+            if (vre.rangeKind != ValueRangeKind::Simple)
+                return;
+
+            const Expression* ops[2];
+            SVInt vals[2];
+            bool have[2] = {evalValue(vre.left(), ops[0], vals[0]),
+                            evalValue(vre.right(), ops[1], vals[1])};
+
+            for (int i = 0; i < 2; i++) {
+                if (have[i] && isUnknown(vals[i])) {
+                    context.addDiag(diag::CoverageBinValueUnknown, ops[i]->sourceRange) << vals[i];
+                    return;
+                }
+            }
+
+            if ((have[0] && changes(vals[0])) || (have[1] && changes(vals[1])))
+                context.addDiag(diag::CoverageBinRangeChanged, vre.sourceRange) << type;
+            return;
+        }
+
+        const Expression* operand;
+        SVInt value;
+        if (!evalValue(*expr, operand, value))
+            return;
+
+        if (isUnknown(value)) {
+            context.addDiag(diag::CoverageBinValueUnknown, operand->sourceRange) << value;
+        }
+        else if (changes(value)) {
+            context.addDiag(diag::CoverageBinValueChanged, operand->sourceRange)
+                << value << type << convert(value).integer();
+        }
+    };
+
+    for (auto value : values)
+        checkItem(value);
+
+    for (auto& set : transList) {
+        for (auto& range : set) {
+            for (auto item : range.items)
+                checkItem(item);
+        }
+    }
 }
 
 CoverageBinSymbol::TransRangeList::TransRangeList(const TransRangeSyntax& syntax, const Type& type,
@@ -742,7 +966,8 @@ CoverageBinSymbol::TransRangeList::TransRangeList(const TransRangeSyntax& syntax
 
         auto bindCount = [&](const ExpressionSyntax& exprSyntax) {
             auto& expr = Expression::bind(exprSyntax, context);
-            context.requireIntegral(expr);
+            if (context.requireIntegral(expr))
+                checkCoverageCount(expr, context, "transition repeat count"sv);
             return &expr;
         };
 
@@ -918,8 +1143,18 @@ void CoverpointSymbol::checkBins() const {
         if (isImplicit && !name.empty()) {
             scope->addDiag(diag::RealCoverpointImplicit, location) << name;
         }
-        else if (membersOfType<CoverageBinSymbol>().empty()) {
-            if (scope->getCompilation().languageVersion() >= LanguageVersion::v1800_2023)
+        else if (scope->getCompilation().languageVersion() >= LanguageVersion::v1800_2023) {
+            // At least one explicit bins construct is required [19.5]; ignore_bins
+            // and illegal_bins don't count since they don't define any bins.
+            bool anyBins = false;
+            for (auto& bin : membersOfType<CoverageBinSymbol>()) {
+                if (bin.binsKind == CoverageBinSymbol::Bins) {
+                    anyBins = true;
+                    break;
+                }
+            }
+
+            if (!anyBins)
                 scope->addDiag(diag::RealCoverpointBins, location);
         }
     }
@@ -1024,7 +1259,7 @@ void CoverCrossSymbol::addBody(const syntax::CoverCrossSyntax& syntax, const Sco
         valType.addField(item->name, item->declaredType.getType());
 
     auto valType_t = comp.emplace<TypeAliasType>("CrossValType", location);
-    valType_t->targetType.setType(valType.type);
+    valType_t->targetType.setType(valType.finish());
     body->addMember(*valType_t);
 
     auto queueType = comp.emplace<QueueType>(*valType_t, 0u);
@@ -1150,6 +1385,21 @@ BinsSelectExpr& ConditionBinsSelectExpr::fromSyntax(const BinsSelectConditionExp
         return badExpr(comp, nullptr);
     }
 
+    // The cross's bins only contain bins of its own coverpoints, so the
+    // target must be one of those (or a bin of one of them).
+    auto& coverpoint = sym->kind == SymbolKind::Coverpoint ? *sym
+                                                           : sym->getParentScope()->asSymbol();
+    if (auto crossScope = context.scope->asSymbol().getParentScope();
+        crossScope && crossScope->asSymbol().kind == SymbolKind::CoverCross) {
+        auto& cross = crossScope->asSymbol().as<CoverCrossSymbol>();
+        if (std::ranges::find(cross.targets, &coverpoint) == cross.targets.end()) {
+            auto& diag = context.addDiag(diag::BinsTargetNotInCross, syntax.name->sourceRange());
+            diag << coverpoint.name;
+            diag.addNote(diag::NoteDeclarationHere, coverpoint.location);
+            return badExpr(comp, nullptr);
+        }
+    }
+
     auto expr = comp.emplace<ConditionBinsSelectExpr>(*sym);
 
     if (syntax.intersects) {
@@ -1231,8 +1481,9 @@ BinsSelectExpr& SetExprBinsSelectExpr::fromSyntax(const SimpleBinsSelectExprSynt
         matches =
             &Expression::bind(*syntax.matchesClause->pattern->as<ExpressionPatternSyntax>().expr,
                               context, ASTFlags::AllowUnboundedLiteral);
-        if (!matches->bad() && !matches->type->isUnbounded())
-            context.requireIntegral(*matches);
+        if (!matches->bad() && !matches->type->isUnbounded() && context.requireIntegral(*matches)) {
+            checkCoverageCount(*matches, context, "matches value"sv);
+        }
     }
 
     auto& expr = Expression::bindRValue(*body.crossQueueType, *syntax.expr, {}, context);
@@ -1271,8 +1522,9 @@ BinsSelectExpr& BinSelectWithFilterExpr::fromSyntax(const BinSelectWithFilterExp
         matches =
             &Expression::bind(*syntax.matchesClause->pattern->as<ExpressionPatternSyntax>().expr,
                               context, ASTFlags::AllowUnboundedLiteral);
-        if (!matches->bad() && !matches->type->isUnbounded())
-            context.requireIntegral(*matches);
+        if (!matches->bad() && !matches->type->isUnbounded() && context.requireIntegral(*matches)) {
+            checkCoverageCount(*matches, context, "matches value"sv);
+        }
     }
 
     return *comp.emplace<BinSelectWithFilterExpr>(expr, filter, matches);

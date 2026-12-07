@@ -430,6 +430,66 @@ endmodule
     CHECK(diags[5].code == diag::DPIExportDuplicateCId);
 }
 
+TEST_CASE("DPI signatures in uninstantiated scopes are not compared") {
+    auto tree = SyntaxTree::fromText(R"(
+module used;
+    import "DPI-C" function void c_inc(inout int v);
+    export "DPI-C" function inc;
+    function void inc(inout int v); v++; endfunction
+endmodule
+
+module unused;
+    import "DPI-C" function void c_inc(input int v);
+    export "DPI-C" function inc;
+    function void inc(input int v); endfunction
+
+    export "DPI-C" task f;
+    function void f; endfunction
+endmodule
+
+module top;
+    if (0) begin : g
+        import "DPI-C" function void c_dec(input int v);
+    end
+    import "DPI-C" function void c_dec(inout int v);
+
+    used u();
+endmodule
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("top");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DPIExportKindMismatch);
+
+    auto exports = compilation.getDPIExports();
+    REQUIRE(exports.size() == 1);
+    CHECK(exports[0].subroutine->getHierarchicalPath() == "top.u.inc");
+
+    // In lint mode all scopes are uninstantiated but should still be compared.
+    auto lintTree = SyntaxTree::fromText(R"(
+module m;
+    import "DPI-C" function void c_inc(inout int v);
+    import "DPI-C" c_inc = function void c_inc2(input int v);
+endmodule
+)");
+
+    CompilationOptions lintOptions;
+    lintOptions.flags |= CompilationFlags::LintMode;
+
+    Compilation lintCompilation(lintOptions);
+    lintCompilation.addSyntaxTree(lintTree);
+
+    auto& lintDiags = lintCompilation.getAllDiagnostics();
+    REQUIRE(lintDiags.size() == 1);
+    CHECK(lintDiags[0].code == diag::DPISignatureMismatch);
+}
+
 TEST_CASE("Non-const subroutine check failures") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -970,4 +1030,31 @@ endmodule
     CHECK(lifetime("s.i1.g.f") == VariableLifetime::Automatic);
     CHECK(lifetime("s.p1.g.f") == VariableLifetime::Automatic);
     CHECK(lifetime("s.g.f") == VariableLifetime::Static);
+}
+
+TEST_CASE("DPI signature mismatch between packed and unpacked open arrays") {
+    auto tree = SyntaxTree::fromText(R"(
+package p1;
+    import "DPI-C" function void f(input bit [] a);
+endpackage
+
+package p2;
+    import "DPI-C" function void f(input bit a[]);
+endpackage
+
+module top;
+    bit arr[2];
+    initial begin
+        p1::f(1);
+        p2::f(arr);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DPISignatureMismatch);
 }

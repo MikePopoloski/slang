@@ -20,6 +20,7 @@
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
 #include "slang/diagnostics/StatementsDiags.h"
+#include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/numeric/MathUtils.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -152,6 +153,9 @@ static void enforceNondegeneracy(const AssertionExpr& expr, const ASTContext& co
                                  AssertionExpr::NondegeneracyRequirement nondegRequirement,
                                  const SyntaxNode& syntax) {
     using NR = AssertionExpr::NondegeneracyRequirement;
+    if (nondegRequirement == NR::None)
+        return;
+
     const auto seqNondegen = expr.checkNondegeneracy();
     const auto seqNondegenSt = seqNondegen.status;
     if (seqNondegenSt.has(NondegeneracyStatus::AdmitsNoMatch)) {
@@ -396,14 +400,16 @@ struct SampledValueExprVisitor {
     using KnownSystemName = parsing::KnownSystemName;
 
     const ASTContext& context;
-    bool isFutureGlobal;
+    std::optional<DiagCode> futureGlobalCode;
     DiagCode localVarCode;
     DiagCode matchedCode;
+    std::optional<DiagCode> triggeredCode;
 
-    SampledValueExprVisitor(const ASTContext& context, bool isFutureGlobal, DiagCode localVarCode,
-                            DiagCode matchedCode) :
-        context(context), isFutureGlobal(isFutureGlobal), localVarCode(localVarCode),
-        matchedCode(matchedCode) {}
+    SampledValueExprVisitor(const ASTContext& context, std::optional<DiagCode> futureGlobalCode,
+                            DiagCode localVarCode, DiagCode matchedCode,
+                            std::optional<DiagCode> triggeredCode) :
+        context(context), futureGlobalCode(futureGlobalCode), localVarCode(localVarCode),
+        matchedCode(matchedCode), triggeredCode(triggeredCode) {}
 
     template<typename T>
     void visit(const T& expr) {
@@ -422,13 +428,15 @@ struct SampledValueExprVisitor {
                     auto& call = expr.template as<CallExpression>();
                     if (call.isSystemCall()) {
                         auto ksn = call.getKnownSystemName();
-                        if (ksn == KnownSystemName::Matched && !call.arguments().empty() &&
-                            call.arguments()[0]->type->isSequenceType()) {
+                        bool isSeqMethod = !call.arguments().empty() &&
+                                           call.arguments()[0]->type->isSequenceType();
+                        if (isSeqMethod && ksn == KnownSystemName::Matched)
                             context.addDiag(matchedCode, expr.sourceRange);
-                        }
+                        else if (isSeqMethod && triggeredCode && ksn == KnownSystemName::Triggered)
+                            context.addDiag(*triggeredCode, expr.sourceRange);
 
-                        if (isFutureGlobal && SemanticFacts::isGlobalFutureSampledValueFunc(ksn))
-                            context.addDiag(diag::GlobalSampledValueNested, expr.sourceRange);
+                        if (futureGlobalCode && SemanticFacts::isGlobalFutureSampledValueFunc(ksn))
+                            context.addDiag(*futureGlobalCode, expr.sourceRange);
                     }
                     break;
                 }
@@ -442,9 +450,11 @@ struct SampledValueExprVisitor {
 };
 
 void AssertionExpr::checkSampledValueExpr(const Expression& expr, const ASTContext& context,
-                                          bool isFutureGlobal, DiagCode localVarCode,
-                                          DiagCode matchedCode) {
-    SampledValueExprVisitor visitor(context, isFutureGlobal, localVarCode, matchedCode);
+                                          std::optional<DiagCode> futureGlobalCode,
+                                          DiagCode localVarCode, DiagCode matchedCode,
+                                          std::optional<DiagCode> triggeredCode) {
+    SampledValueExprVisitor visitor(context, futureGlobalCode, localVarCode, matchedCode,
+                                    triggeredCode);
     expr.visit(visitor);
 }
 
@@ -453,11 +463,40 @@ void InvalidAssertionExpr::serializeTo(ASTSerializer& serializer) const {
         serializer.write("child", *child);
 }
 
+// In a cycle_delay_range, a constant_primary can't contain a constant_mintypmax_expression
+// that is not also a constant_expression [16.7].
+struct CycleDelayMinTypMaxVisitor {
+    const ASTContext& context;
+
+    template<typename T>
+    void visit(const T& expr) {
+        if constexpr (std::is_same_v<T, MinTypMaxExpression>) {
+            context.addDiag(diag::CycleDelayMinTypMax, expr.sourceRange);
+        }
+        else if constexpr (std::is_base_of_v<Expression, T> &&
+                           HasVisitExprs<T, CycleDelayMinTypMaxVisitor>) {
+            expr.visitExprs(*this);
+        }
+    }
+};
+
+static void checkCycleDelayMinTypMax(const Expression& expr, const ASTContext& context) {
+    CycleDelayMinTypMaxVisitor visitor{context};
+    expr.visit(visitor);
+}
+
+static std::optional<int32_t> evalDelayOrRepetition(const ExpressionSyntax& syntax,
+                                                    const ASTContext& context, bool isCycleDelay) {
+    auto& expr = Expression::bind(syntax, context, ASTFlags::AssertionDelayOrRepetition);
+    if (isCycleDelay)
+        checkCycleDelayMinTypMax(expr, context);
+    return context.evalInteger(expr);
+}
+
 SequenceRange SequenceRange::fromSyntax(const SelectorSyntax& syntax, const ASTContext& context,
-                                        bool allowUnbounded) {
+                                        bool allowUnbounded, bool isCycleDelay) {
     if (syntax.kind == SyntaxKind::BitSelect) {
-        auto val = context.evalInteger(*syntax.as<BitSelectSyntax>().expr,
-                                       ASTFlags::AssertionDelayOrRepetition);
+        auto val = evalDelayOrRepetition(*syntax.as<BitSelectSyntax>().expr, context, isCycleDelay);
 
         SequenceRange range;
         if (context.requirePositive(val, syntax.sourceRange()))
@@ -467,14 +506,14 @@ SequenceRange SequenceRange::fromSyntax(const SelectorSyntax& syntax, const ASTC
     }
     else {
         auto& rs = syntax.as<RangeSelectSyntax>();
-        return fromSyntax(rs, context, allowUnbounded);
+        return fromSyntax(rs, context, allowUnbounded, isCycleDelay);
     }
 }
 
 SequenceRange SequenceRange::fromSyntax(const RangeSelectSyntax& syntax, const ASTContext& context,
-                                        bool allowUnbounded) {
+                                        bool allowUnbounded, bool isCycleDelay) {
     SequenceRange range;
-    auto l = context.evalInteger(*syntax.left, ASTFlags::AssertionDelayOrRepetition);
+    auto l = evalDelayOrRepetition(*syntax.left, context, isCycleDelay);
     if (context.requirePositive(l, syntax.left->sourceRange()))
         range.min = uint32_t(*l);
 
@@ -484,6 +523,9 @@ SequenceRange SequenceRange::fromSyntax(const RangeSelectSyntax& syntax, const A
         flags |= ASTFlags::AllowUnboundedLiteral;
 
     auto& re = Expression::bind(*syntax.right, context, flags);
+    if (isCycleDelay)
+        checkCycleDelayMinTypMax(re, context);
+
     if (re.type->isUnbounded())
         return range;
 
@@ -723,7 +765,7 @@ AssertionExpr& SequenceConcatExpr::fromSyntax(const DelayedSequenceExprSyntax& s
         SourceRange delayRange;
         if (es->delayVal) {
             delayRange = es->delayVal->sourceRange();
-            auto val = context.evalInteger(*es->delayVal, ASTFlags::AssertionDelayOrRepetition);
+            auto val = evalDelayOrRepetition(*es->delayVal, context, /* isCycleDelay */ true);
             if (!context.requirePositive(val, es->delayVal->sourceRange()))
                 ok = false;
             else
@@ -732,7 +774,7 @@ AssertionExpr& SequenceConcatExpr::fromSyntax(const DelayedSequenceExprSyntax& s
         else if (es->range) {
             delayRange = es->range->sourceRange();
             delay = SequenceRange::fromSyntax(*es->range, context,
-                                              /* allowUnbounded */ true);
+                                              /* allowUnbounded */ true, /* isCycleDelay */ true);
         }
         else if (es->op.kind == TokenKind::Star) {
             delayRange = es->op.range();
@@ -892,14 +934,49 @@ void SequenceConcatExpr::serializeTo(ASTSerializer& serializer) const {
 static std::span<const Expression* const> bindMatchItems(const SequenceMatchListSyntax& syntax,
                                                          const ASTContext& context,
                                                          const AssertionExpr& sequence) {
+    // In a variable_lvalue assigned within a sequence_match_item, any select
+    // shall also be a constant_select [A.10 note 51].
+    auto checkConstSelects = [&](const Expression& lvalue) {
+        auto checkIndex = [&](const Expression& index) {
+            if (!index.bad() && !context.tryEval(index))
+                context.addDiag(diag::MatchItemNonConstSelect, index.sourceRange);
+        };
+
+        auto expr = &lvalue;
+        while (true) {
+            if (expr->kind == ExpressionKind::ElementSelect) {
+                auto& es = expr->as<ElementSelectExpression>();
+                checkIndex(es.selector());
+                expr = &es.value();
+            }
+            else if (expr->kind == ExpressionKind::RangeSelect) {
+                auto& rs = expr->as<RangeSelectExpression>();
+                checkIndex(rs.left());
+                checkIndex(rs.right());
+                expr = &rs.value();
+            }
+            else if (expr->kind == ExpressionKind::MemberAccess) {
+                expr = &expr->as<MemberAccessExpression>().value();
+            }
+            else {
+                break;
+            }
+        }
+    };
+
     auto checkLocalVar = [&](const Expression& expr) {
         auto sym = expr.getSymbolReference();
         if (!sym || sym->kind != SymbolKind::LocalAssertionVar)
             context.addDiag(diag::LocalVarMatchItem, expr.sourceRange);
+        else
+            checkConstSelects(expr);
     };
 
+    // Match items are subject to the same restrictions as other assertion expressions,
+    // except that the top level of each item may assign to a local variable or call a
+    // subroutine [16.6, 16.10, 16.11]. Assignments stay disallowed in subexpressions.
     ASTContext ctx = context;
-    ctx.flags &= ~ASTFlags::AssignmentDisallowed;
+    ctx.flags |= ASTFlags::AssertionExpr;
 
     // If we are creating an argument, these "match items" might actually be part of
     // a comma-separated event expression. We need to avoid erroring in that case.
@@ -916,7 +993,8 @@ static std::span<const Expression* const> bindMatchItems(const SequenceMatchList
         if (!exprSyn)
             continue;
 
-        auto& expr = Expression::bind(*exprSyn, ctx, ASTFlags::AssignmentAllowed);
+        auto& expr = Expression::bind(*exprSyn, ctx,
+                                      ASTFlags::AssignmentAllowed | ASTFlags::MatchItem);
         results.push_back(&expr);
 
         switch (expr.kind) {
@@ -1594,7 +1672,10 @@ AssertionExpr& AbortAssertionExpr::fromSyntax(const AcceptOnPropertyExprSyntax& 
             SLANG_UNREACHABLE;
     }
 
-    checkSampledValueExpr(cond, context, false, diag::PropAbortLocalVar, diag::PropAbortMatched);
+    // Abort conditions can't reference local variables or the sequence
+    // methods triggered and matched [16.12.14].
+    checkSampledValueExpr(cond, context, {}, diag::PropAbortLocalVar, diag::PropAbortMatched,
+                          diag::PropAbortTriggered);
 
     return *comp.emplace<AbortAssertionExpr>(cond, expr, action, isSync);
 }
@@ -1762,7 +1843,10 @@ AssertionExpr& DisableIffAssertionExpr::fromSyntax(const DisableIffSyntax& synta
     auto& comp = context.getCompilation();
     auto& cond = bindExpr(*syntax.expr, context);
 
-    checkSampledValueExpr(cond, context, false, diag::DisableIffLocalVar, diag::DisableIffMatched);
+    // The disable condition isn't part of a sequence or property expression, so global
+    // clocking future sampled value functions can't be used in it [16.9.4].
+    checkSampledValueExpr(cond, context, diag::GlobalSampledValueAssertionExpr,
+                          diag::DisableIffLocalVar, diag::DisableIffMatched);
 
     if (context.assertionInstance && context.assertionInstance->isRecursive)
         context.addDiag(diag::RecursivePropDisableIff, syntax.sourceRange());

@@ -432,6 +432,23 @@ endmodule
     CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
 }
 
+TEST_CASE("Type operator for loop variable without var -- error") {
+    auto& text = R"(
+module m;
+    int x;
+    initial begin
+        for (type(x) i = 0; i < 2; i++) begin end
+        for (var type(x) i = 0; i < 2; i++) begin end
+    end
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
+}
+
 TEST_CASE("Invalid continuous assignment") {
     auto& text = R"(
 module m;
@@ -2028,6 +2045,28 @@ endmodule
 
     REQUIRE(diagnostics.size() == 1);
     CHECK(diagnostics[0].code == diag::TypeRefDeclVar);
+}
+
+TEST_CASE("Assertion variable declarations require an explicit data type") {
+    // The data type of an assertion variable declaration shall be specified
+    // explicitly, even though the grammar allows 'var' with an implicit type [16.10].
+    auto& text = R"(
+module m;
+    logic a;
+    sequence s1;
+        var x = a;
+        var [3:0] y, z;
+        var int w = a;
+        var logic [1:0] v;
+        1;
+    endsequence
+endmodule
+)";
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ImplicitNotAllowed);
+    CHECK(diagnostics[1].code == diag::ImplicitNotAllowed);
 }
 
 TEST_CASE("Attributes on generate regions are allowed") {

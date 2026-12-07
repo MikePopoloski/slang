@@ -37,7 +37,8 @@ using namespace analysis;
     CompilationFlags::AllowArrayConcatAssignPattern, \
     CompilationFlags::AllowLibModuleRedefinition, \
     CompilationFlags::AllowCrossAutoBinMax, \
-    CompilationFlags::InferInputPortsAsVars
+    CompilationFlags::InferInputPortsAsVars, \
+    CompilationFlags::RelaxArrayStateConversions
 
 static constexpr CompilationFlags vcsCompFlags[] = {VCS_COMP_FLAGS};
 static constexpr CompilationFlags allCompFlags[] = {

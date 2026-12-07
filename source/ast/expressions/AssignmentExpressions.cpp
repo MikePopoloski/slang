@@ -391,6 +391,17 @@ Expression& AssignmentExpression::fromSyntax(Compilation& compilation,
         }
     }
 
+    // The right-hand side of a typed left-hand assignment pattern should have
+    // the same number of bits as the pattern type [10.9].
+    if (lhs.kind == ExpressionKind::SimpleAssignmentPattern && !lhs.bad() && !rhs->bad()) {
+        auto& rt = *rhs->type;
+        auto& lt = *lhs.type;
+        if (rt.isBitstreamType() && rt.isFixedSize() && lt.isBitstreamType() && lt.isFixedSize() &&
+            rt.getBitstreamWidth() != lt.getBitstreamWidth()) {
+            context.addDiag(diag::LValuePatternRhsWidth, rhs->sourceRange) << rt << lt;
+        }
+    }
+
     return fromComponents(compilation, op, assignFlags, lhs, *rhs, syntax.operatorToken.range(),
                           timingControl, syntax.sourceRange(), context);
 }
@@ -1012,6 +1023,26 @@ void AssignmentPatternExpressionBase::serializeTo(ASTSerializer& serializer) con
     }
 }
 
+// Each member of a left-hand assignment pattern must be a bit-stream type
+// with the same number of bits as the corresponding element [10.9].
+// Members of a type equivalent to the element (e.g. real or string) are
+// also accepted, since no conversion is needed.
+static void checkLValuePatternElem(const ASTContext& context, const Type& elemType,
+                                   const Expression& expr) {
+    if (expr.bad() || expr.kind != ExpressionKind::Assignment)
+        return;
+
+    auto& left = expr.as<AssignmentExpression>().left();
+    auto& type = *left.type;
+    if (type.isError() || elemType.isError() || type.isEquivalent(elemType))
+        return;
+
+    if (!type.isBitstreamType() || !type.isFixedSize() || !elemType.isBitstreamType() ||
+        !elemType.isFixedSize() || type.getBitstreamWidth() != elemType.getBitstreamWidth()) {
+        context.addDiag(diag::LValuePatternElemType, left.sourceRange) << type << elemType;
+    }
+}
+
 Expression& SimpleAssignmentPatternExpression::forStruct(
     Compilation& comp, const SimpleAssignmentPatternSyntax& syntax, const ASTContext& context,
     const Type& type, const Scope& structScope, SourceRange sourceRange) {
@@ -1033,9 +1064,12 @@ Expression& SimpleAssignmentPatternExpression::forStruct(
     uint32_t index = 0;
     SmallVector<const Expression*> elems;
     for (auto item : syntax.items) {
-        auto& expr = Expression::bindArgument(*types[index++], direction, {}, *item, context);
+        auto& elemType = *types[index++];
+        auto& expr = Expression::bindArgument(elemType, direction, {}, *item, context);
         elems.push_back(&expr);
         bad |= expr.bad();
+        if (isLValue)
+            checkLValuePatternElem(context, elemType, expr);
     }
 
     auto result = comp.emplace<SimpleAssignmentPatternExpression>(type, isLValue, elems.copy(comp),
@@ -1059,6 +1093,8 @@ static std::span<const Expression* const> bindExpressionList(
         auto& expr = Expression::bindArgument(elementType, direction, {}, *item, context);
         elems.push_back(&expr);
         bad |= expr.bad();
+        if (isLValue)
+            checkLValuePatternElem(context, elementType, expr);
     }
 
     if (!bad && expectedCount && expectedCount != elems.size() * replCount) {

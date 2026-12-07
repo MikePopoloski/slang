@@ -2557,3 +2557,306 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::AssertionNoClock);
 }
+
+TEST_CASE("Sampled value functions in default disable iff must be explicitly clocked") {
+    // A sampled value function called in a disable condition shall be explicitly
+    // clocked [16.9.3]; this includes the default disable condition.
+    auto& text = R"(
+module m(input clk, a, en);
+    default clocking @(posedge clk); endclocking
+    default disable iff $rose(en);
+    a1: assert property (a);
+
+    if (1) begin : g
+        default disable iff $fell(en);
+        a2: assert property (a);
+    end
+
+    if (0) begin : g2
+        default disable iff $stable(en);
+        a3: assert property (a);
+    end
+endmodule
+
+checker c(logic clk, a, en);
+    default disable iff $changed(en);
+    a1: assert property (@(posedge clk) a);
+endchecker
+
+module n(input clk, a, en);
+    c c1(clk, a, en);
+    always @(posedge clk) begin
+        c c2(clk, a, en);
+    end
+
+    default disable iff $rose(en, @(posedge clk));
+    a1: assert property (@(posedge clk) a);
+endmodule
+
+module top;
+    logic clk, a, en;
+    m m1(clk, a, en);
+    m m2(clk, a, en);
+    n n1(clk, a, en);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::SampledValueFuncClock);
+    CHECK(diags[1].code == diag::SampledValueFuncClock);
+    CHECK(diags[2].code == diag::SampledValueFuncClock);
+}
+
+TEST_CASE("Sampled value functions in assertion clocks must be explicitly clocked") {
+    // A sampled value function called in a clock expression of an assertion, sequence,
+    // or property shall be explicitly clocked, even with a default clocking [16.9.3].
+    auto& text = R"(
+module top;
+    logic clk, a, en;
+    default clocking @(posedge clk); endclocking
+
+    sequence s; @(posedge $rose(en)) a; endsequence
+
+    a1: assert property (@(posedge $rose(en)) a);
+    a2: assert property (s);
+    a3: assert property (@(posedge $rose(en, @(posedge clk))) a);
+    a4: assert property (a |-> $rose(en));
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SampledValueFuncClock);
+    CHECK(diags[1].code == diag::SampledValueFuncClock);
+}
+
+TEST_CASE("Sampled value functions in abort conditions must be explicitly clocked") {
+    // When sampled value functions other than $sampled are used in an abort
+    // condition, the clock argument shall be explicitly specified [16.12.14].
+    auto& text = R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    a1: assert property (@(posedge clk) accept_on($rose(a)) b);
+    a2: assert property (sync_reject_on($past(a)) b);
+    a3: assert property (@(posedge clk) reject_on($fell(a, @(posedge clk))) b);
+    a4: assert property (@(posedge clk) sync_accept_on($sampled(a)) b);
+    a5: assert property (@(posedge clk) $rose(a) |-> b);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SampledValueFuncClock);
+    CHECK(diags[1].code == diag::SampledValueFuncClock);
+}
+
+TEST_CASE("Repetition and first_match of multiclocked sequences") {
+    // Multiclocked sequence operands can't be combined with sequence operators
+    // other than ##1 and ##0 [16.13.1], including repetition and first_match.
+    // Match items on a multiclocked operand are allowed.
+    auto& text = R"(
+module top;
+    logic clk1, clk2, a, b, c;
+    sequence mc; @(posedge clk1) a ##1 @(posedge clk2) b; endsequence
+    sequence sc; @(posedge clk2) b; endsequence
+    sequence mv; int v; (a ##1 @(posedge clk2) b, v = c); endsequence
+
+    a1: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b)[*2]);
+    a2: assert property (@(posedge clk1) first_match(a ##1 @(posedge clk2) b));
+    a3: assert property (@(posedge clk1) mc[+]);
+
+    a4: assert property (@(posedge clk1) a ##1 sc[*2]);
+    a5: assert property (@(posedge clk1) first_match(a ##1 b) ##1 @(posedge clk2) c);
+    a6: assert property (@(posedge clk1) mv);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::InvalidMulticlockedSeqOp);
+    CHECK(diags[1].code == diag::InvalidMulticlockedSeqOp);
+    CHECK(diags[2].code == diag::InvalidMulticlockedSeqOp);
+}
+
+TEST_CASE("Clock changes back after a multiclocked or differently clocked element") {
+    // A clock change between concatenated elements is detected relative to where the
+    // previous element ended, not the clock the concatenation started with [16.13.1].
+    // A multiclocked element that ends or starts on its neighbor's clock doesn't
+    // change the clock there.
+    auto& text = R"(
+module top;
+    logic clk1, clk2, a, b, c, d;
+    sequence sc2; @(posedge clk2) a ##1 b; endsequence
+
+    a1: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##2 c);
+    a2: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##1 c[*0:1]);
+    a3: assert property (@(posedge clk1) a ##1 sc2 ##[1:2] c);
+
+    a4: assert property (@(posedge clk1) (a ##1 @(posedge clk2) b) ##1 c);
+    a5: assert property (@(posedge clk1) a ##1 @(posedge clk2) b ##1 @(posedge clk1) c ##2 d);
+    a6: assert property (@(posedge clk1) a ##1 @(posedge clk1) b ##2 c);
+    a7: assert property (@(posedge clk1) a ##1 (@(posedge clk2) b ##1 @(posedge clk1) c) ##2 d);
+    a8: assert property (@(posedge clk1) a ##2 (@(posedge clk1) b ##1 @(posedge clk2) c));
+    a9: assert property (@(posedge clk1) a ##1 (@(posedge clk2) b ##1 @(posedge clk1) c) ##[1:2] d);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::InvalidMulticlockedSeqOp);
+    CHECK(diags[1].code == diag::MulticlockedSeqEmptyMatch);
+    CHECK(diags[2].code == diag::InvalidMulticlockedSeqOp);
+}
+
+TEST_CASE("Expect statements don't infer a clock from the enclosing procedure") {
+    // Clocks are only inferred from the procedure for procedural concurrent assertions
+    // [16.14.6]; expect isn't one of those, but default clocking still applies.
+    auto& text = R"(
+module m1(input logic clk, a, b);
+    always @(posedge clk) expect (a ##1 b);
+    always @(posedge clk) expect (@(posedge clk) a ##1 b);
+endmodule
+
+module m2(input logic clk, a, b);
+    default clocking @(negedge clk); endclocking
+    always @(posedge clk) expect (a ##1 b);
+    task automatic t; expect (a ##1 b); endtask
+endmodule
+
+module top(input logic clk, a, b);
+    m1 u1(.*);
+    m2 u2(.*);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AssertionNoClock);
+}
+
+TEST_CASE("Local variable flow through zero-minimum repetitions") {
+    // R[*0:n] is equivalent to (R[*0] or R[*1:n]), so what flows out of it is the
+    // intersection of what flowed in and what flows out of R, and block() of a
+    // concatenation only removes what definitely flows out of the right side [F.5.4].
+    auto& text = R"(
+module top(input clk, a, b, c, d, e);
+    sequence s1; int v;
+        (1, v = 0) ##1 ((a, v = 1) intersect (b, v = 2))[*0:1] ##1 d == v;
+    endsequence
+    sequence s2; int v;
+        (1, v = 0) ##1 ((((a, v = 1) intersect (b, v = 2)) ##1 (c, v = 3)[*0:1])
+            intersect d[*1:2]) ##1 e == v;
+    endsequence
+
+    sequence s3; int v; (1, v = 0) ##1 (a, v = 1)[*0:1] ##1 d == v; endsequence
+    sequence s4; int v;
+        (1, v = 0) ##1 ((((a, v = 1) intersect (b, v = 2)) ##1 (c, v = 3))
+            intersect d[*1:2]) ##1 e == v;
+    endsequence
+    sequence s5; int v; (1, v = 0) ##1 ((a, v = 1) or (b, v = 2))[*0:1] ##1 c == v; endsequence
+
+    a1: assert property (@(posedge clk) s1);
+    a2: assert property (@(posedge clk) s2);
+    a3: assert property (@(posedge clk) s3);
+    a4: assert property (@(posedge clk) s4);
+    a5: assert property (@(posedge clk) s5);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[1].code == diag::AssertionLocalUnassigned);
+}
+
+TEST_CASE("Compound assignments to unassigned local variables") {
+    // A local variable shall be assigned a value prior to being updated with an
+    // assignment operator other than "=" [16.10].
+    auto& text = R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    sequence s1; int x; (a, x += 1) ##1 b; endsequence
+    sequence s2; int x; logic [3:0] y; (a, y[1] <<= 1, x = 0, x ^= 1) ##1 b; endsequence
+    sequence s3; int x; (a, x = 0, x += 1) ##1 (b, x -= 1); endsequence
+    sequence s4; int x = 1; (a, x *= 2) ##1 b; endsequence
+
+    a1: assert property (s1);
+    a2: assert property (s2);
+    a3: assert property (s3);
+    a4: assert property (s4);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[1].code == diag::AssertionLocalUnassigned);
+}
+
+TEST_CASE("Local variable flow is checked in uninstantiated declarations") {
+    // The local variable flow rules [16.10] depend only on the declaration, so
+    // they are checked even for sequences and properties that are never used.
+    // Formal arguments, including those with default values, are bound as
+    // placeholders, which can't assign the declaration's locals.
+    auto& text = R"(
+module top;
+    logic clk, a, b, c, d, e;
+    default clocking @(posedge clk); endclocking
+
+    sequence s1; int x; a ##1 (x == 1); endsequence
+    sequence s2; int x; (a ##1 (b, x = d) ##1 c) or (d ##1 (e == x)); endsequence
+    property p1; int x; a ##1 (x == 1) |-> b; endproperty
+    sequence s3(s); int x; ((a, x = 1) or s) ##1 (x == 1); endsequence
+
+    sequence s4(s); int x; (s, x = 1) ##1 (x == 1); endsequence
+    sequence s5(int n); int x; (a, x = 1)[*n] ##1 (x == 1); endsequence
+    sequence s6(local input int x); a ##1 (x == 1); endsequence
+    sequence s7(int n = 0); int x; (a, x = 1)[*n] ##1 (x == 1); endsequence
+    property p2(cond); int x; (a, x = 1) |-> if (cond) (x == 1) else (x == 0); endproperty
+    sequence s8(int v); int x; logic [3:0] lv; (a, x = v, lv[v] = a) ##1 (x == v) ##1 lv[0];
+    endsequence
+
+    a1: assert property (s1);
+    a2: assert property (s7(2));
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[1].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[2].code == diag::AssertionLocalUnassigned);
+    CHECK(diags[3].code == diag::AssertionLocalUnassigned);
+}

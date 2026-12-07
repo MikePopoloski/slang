@@ -72,9 +72,14 @@ enum class SLANG_EXPORT DriverFlags : uint8_t {
     HasOverrideRange = 1 << 5,
 
     /// The driver connects through an indirect port, such as a modport or ref port.
-    ViaIndirectPort = 1 << 6
+    ViaIndirectPort = 1 << 6,
+
+    /// The driver is an assignment inside a task (or something called by a task)
+    /// that the containing procedure calls. Such assignments don't belong to the
+    /// procedure for the single-driver rules of always_comb / always_latch / always_ff.
+    ViaTaskCall = 1 << 7
 };
-SLANG_BITMASK(DriverFlags, ViaIndirectPort)
+SLANG_BITMASK(DriverFlags, ViaTaskCall)
 
 /// Represents an expression that drives a value by assigning
 /// to some range of its type.
@@ -125,6 +130,8 @@ public:
 
     /// Indicates whether the driver is inside a single-driver procedure (such as always_comb).
     bool isInSingleDriverProcedure() const {
+        if (flags.has(DriverFlags::ViaTaskCall))
+            return false;
         return source == DriverSource::AlwaysComb || source == DriverSource::AlwaysLatch ||
                source == DriverSource::AlwaysFF;
     }

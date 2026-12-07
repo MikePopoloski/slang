@@ -21,6 +21,7 @@
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
+#include "slang/diagnostics/CompilationDiags.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/GeneralDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -156,6 +157,25 @@ struct NamePlusLoc {
     SourceLocation dotLocation;
     SyntaxKind kind;
 };
+
+// Reports a parameter value assignment applied to a symbol that isn't a generic class.
+// An empty assignment, as in C#(), applied to a non-generic class is accepted by other
+// tools so it gets its own downgradable diagnostic. Returns true if the lookup can
+// continue, which is the case only for that empty class form.
+bool reportNotAGenericClass(const Scope& scope, const Symbol& symbol,
+                            const ParameterValueAssignmentSyntax& params, SourceRange range,
+                            LookupResult& result) {
+    const bool isEmptyClassParams = symbol.kind == SymbolKind::ClassType &&
+                                    params.parameters.empty();
+
+    auto& diag = result.addDiag(scope,
+                                isEmptyClassParams ? diag::EmptyClassParamAssignment
+                                                   : diag::NotAGenericClass,
+                                range);
+    diag << symbol.name;
+    diag.addNote(diag::NoteDeclarationHere, symbol.location);
+    return isEmptyClassParams;
+}
 
 // Checks whether the given symbol is a type parameter or a type defined by an
 // interface-based typedef. Either may resolve to a class type, but selecting a
@@ -592,6 +612,28 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
     return true;
 }
 
+// If the given scope is nested within the body of a virtual interface instance
+// (possibly through other instances), returns that virtual interface instance.
+const InstanceSymbol* getContainingVirtualInstance(const Scope& scope) {
+    for (auto curr = &scope; curr; curr = curr->asSymbol().getHierarchicalParent()) {
+        auto& sym = curr->asSymbol();
+        if (sym.kind == SymbolKind::InstanceBody) {
+            auto& body = sym.as<InstanceBodySymbol>();
+            if (body.flags.has(InstanceFlags::Virtual))
+                return body.parentInstance;
+        }
+    }
+    return nullptr;
+}
+
+// Virtual interface instances aren't part of the design hierarchy, so names
+// within them that reach outside the interface body can't be resolved. [25.9]
+void reportVirtualIfaceHierRef(const InstanceSymbol& virtualInst, SourceRange nameRange,
+                               const ASTContext& context, LookupResult& result) {
+    auto& diag = result.addDiag(*context.scope, diag::VirtualIfaceHierRef, virtualInst.location);
+    diag.addNote(diag::NoteHierarchicalRef, nameRange);
+}
+
 // Returns true if the lookup was ok, or if it failed in a way that allows us to continue
 // looking up in other ways. Returns false if the entire lookup has failed and should be
 // aborted.
@@ -617,6 +659,7 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
 
     uint32_t upwardCount = 0;
     bool crossedInstance = false;
+    const InstanceSymbol* virtualInst = nullptr;
     const Scope* scope = context.scope;
     do {
         // Search for a scope or instance target within our current scope.
@@ -679,6 +722,13 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
                     return true;
                 }
             }
+
+            // Don't search beyond a virtual interface instance; the scope
+            // it was created in isn't actually its parent in the hierarchy.
+            if (inst->body.flags.has(InstanceFlags::Virtual)) {
+                virtualInst = inst;
+                break;
+            }
             crossedInstance = true;
         }
 
@@ -692,6 +742,11 @@ bool lookupUpward(std::span<const NamePlusLoc> nameParts, const NameComponents& 
         // lookup to provide a real error message.
         result.found = firstMatch;
         lookupDownward(nameParts, name, context, flags, result);
+        return false;
+    }
+
+    if (virtualInst) {
+        reportVirtualIfaceHierRef(*virtualInst, name.range, context, result);
         return false;
     }
     return true;
@@ -807,7 +862,7 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
     }
 
     if (lookForPackage) {
-        symbol = context.getCompilation().getPackage(name.text);
+        symbol = context.getCompilation().getPackage(name.text, *context.scope);
         if (!symbol) {
             if (!context.scope->isUninstantiated()) {
                 result.addDiag(*context.scope, diag::UnknownClassOrPackage, name.range)
@@ -835,22 +890,34 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
                 // default specialization, so we'll just return the generic class def and let
                 // our caller do that for us.
                 //
-                // Otherwise, the unadorned generic class name here is an error if we're outside
-                // the context of the class itself. If we're within the class, it refers to the
-                // "current" specialization, not the default specialization.
+                // Otherwise, the unadorned generic class name here is not allowed if we're
+                // outside the context of the class itself. If we're within the class, it refers
+                // to the "current" specialization, not the default specialization.
                 auto [parent, _] = Lookup::getContainingClass(*context.scope);
-                if (!parent || parent->genericClass != symbol) {
-                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
-                    return false;
+                if (parent && parent->genericClass == symbol) {
+                    symbol = parent;
                 }
-                symbol = parent;
+                else {
+                    // Other tools accept this and use the default specialization,
+                    // so the diagnostic can be downgraded.
+                    auto& genericClass = symbol->as<GenericClassDefSymbol>();
+                    symbol = genericClass.getDefaultSpecialization(*context.scope);
+                    if (!symbol) {
+                        result.addDiag(*context.scope, diag::NoDefaultSpecialization, name.range)
+                            << genericClass.name;
+                        return false;
+                    }
+
+                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
+                }
             }
         }
         else if (name.paramAssignments) {
-            auto& diag = result.addDiag(*context.scope, diag::NotAGenericClass, name.range);
-            diag << symbol->name;
-            diag.addNote(diag::NoteDeclarationHere, symbol->location);
-            return false;
+            if (!reportNotAGenericClass(*context.scope, *symbol, *name.paramAssignments, name.range,
+                                        result)) {
+                return false;
+            }
+            name.paramAssignments = nullptr;
         }
 
         // If this is a type alias, check its visibility.
@@ -917,6 +984,15 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
         }
 
         if (!symbol) {
+            // Don't report missing members of a class whose base class failed
+            // to resolve, since the member may be expected to come from that base.
+            // This is common for classes that inherit from a type parameter,
+            // which is invalid in the uninstantiated version of a generic class.
+            if (savedSymbol->kind == SymbolKind::ClassType &&
+                savedSymbol->as<ClassType>().hasInvalidBaseClass()) {
+                return false;
+            }
+
             DiagCode code = diag::UnknownClassMember;
             const Scope* searchScope;
             if (savedSymbol->kind == SymbolKind::Package) {
@@ -1162,6 +1238,7 @@ bool withinCovergroup(const Symbol& symbol, const Scope& initialScope) {
             case SymbolKind::CovergroupBody:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
                 if (symbol.getParentScope() == nextScope)
                     return true;
 
@@ -1333,11 +1410,10 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
 
     if (result.found && name.paramAssignments) {
         if (result.found->kind != SymbolKind::GenericClassDef) {
-            auto& diag = result.addDiag(scope, diag::NotAGenericClass, syntax.sourceRange());
-            diag << result.found->name;
-            diag.addNote(diag::NoteDeclarationHere, result.found->location);
-
-            result.found = nullptr;
+            if (!reportNotAGenericClass(scope, *result.found, *name.paramAssignments,
+                                        syntax.sourceRange(), result)) {
+                result.found = nullptr;
+            }
         }
         else {
             auto& classDef = result.found->as<GenericClassDefSymbol>();
@@ -1668,6 +1744,7 @@ std::pair<const ClassType*, bool> Lookup::getContainingClass(const Scope& scope)
             case SymbolKind::CovergroupType:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
             case SymbolKind::EnumType:
                 return true;
             default:
@@ -2539,6 +2616,11 @@ void Lookup::qualified(const ScopedNameSyntax& syntax, const ASTContext& context
             // Ignore hierarchical lookups that occur inside uninstantiated modules.
             if (scope.isUninstantiated())
                 return;
+
+            if (auto virtualInst = getContainingVirtualInstance(scope)) {
+                reportVirtualIfaceHierRef(*virtualInst, first.range, context, result);
+                return;
+            }
 
             result.found = &compilation.getRoot();
             lookupDownward(nameParts, first, context, flags, result);

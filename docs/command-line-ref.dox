@@ -224,6 +224,19 @@ If true, the preprocessor will allow trailing whitespaces after the continuation
 in a macro definition. The trailing whitespaces are only allowed after the first line of the
 macro definition.
 
+`--allow-directive-space`
+
+If true, the preprocessor will allow whitespace (spaces and tabs, but not newlines) between
+the grave character and the name of a directive or macro usage, e.g. `` ` FOO``. This is
+enabled by default when any `--compat` mode is specified.
+
+`--allow-bare-cr`
+
+If true, a carriage return character that is not followed by a newline does not end a
+line comment or string literal; it instead continues until the next newline, as in several
+other tools. In a string literal the carriage return becomes part of the string's value.
+Elsewhere, such as in preprocessor directives, a bare carriage return still ends the line.
+
 `--allow-missing-protected-scope-end`
 If true, the preprocessor will assume that a missing end of scope keyword for a
 module/program/package/class inside an include file with protected code has the end of scope
@@ -742,6 +755,28 @@ module m(input logic w);
 endmodule
 
 module n(inout logic w);
+endmodule
+@endcode
+
+This option is enabled automatically when `--compat=vcs` or `--compat=all` is used.
+
+`--relax-array-state-conversions`
+
+Allow assignments between unpacked arrays whose element types are equivalent except that
+one is two-state and the other is four-state. The LRM requires the element types of such
+arrays to be equivalent, but some tools allow this anyway and convert each element, turning
+X and Z bits into zeros when the target is two-state. The arrays must otherwise be
+assignment compatible: element widths and signedness must match, enum and struct element
+types must still be equivalent, and associative arrays must have equivalent index types.
+Arguments passed to `ref` ports still require equivalent types.
+
+@code{.sv}
+module m;
+    task automatic t(output logic [63:0] values[32]);
+    endtask
+
+    bit [63:0] counters[32];
+    initial t(counters);
 endmodule
 @endcode
 

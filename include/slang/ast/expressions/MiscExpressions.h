@@ -129,7 +129,7 @@ public:
         targetType(targetType) {}
 
     ConstantValue evalImpl(EvalContext&) const { return nullptr; }
-    bool isEquivalentImpl(const TypeReferenceExpression&) const { return true; }
+    bool isEquivalentImpl(const TypeReferenceExpression& rhs) const;
 
     void serializeTo(ASTSerializer& serializer) const;
 

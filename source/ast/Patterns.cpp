@@ -202,6 +202,11 @@ Pattern& ConstantPattern::fromSyntax(const ExpressionPatternSyntax& syntax, cons
     if (expr.bad() || !context.eval(expr))
         return badPattern(comp, nullptr);
 
+    // A constant expression pattern shall be of integral type [12.6]. Some tools
+    // accept other types (compared by equality), so this is only a pedantic warning.
+    if (!type->isIntegral() && !type->isError())
+        context.addDiag(diag::NonstandardPatternType, syntax.sourceRange()) << *type;
+
     return *comp.emplace<ConstantPattern>(expr, syntax.sourceRange());
 }
 
@@ -302,7 +307,14 @@ bool TaggedPattern::createVars(const ASTContext& context, const syntax::TaggedPa
     if (!syntax.pattern)
         return true;
 
+    // The nested pattern is omitted for void members [12.6].
     auto& field = member->as<FieldSymbol>();
+    if (field.getType().isVoid()) {
+        context.addDiag(diag::PatternTaggedVoid, syntax.pattern->sourceRange()) << field.name;
+        createPlaceholderVars(context, syntax, results);
+        return false;
+    }
+
     return createPatternVars(context, *syntax.pattern, field.getType(), results);
 }
 

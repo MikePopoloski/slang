@@ -13,6 +13,7 @@
 #include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/ast/symbols/BlockSymbols.h"
+#include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang/diagnostics/AnalysisDiags.h"
 #include "slang/diagnostics/ConstEvalDiags.h"
@@ -242,6 +243,22 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
         return badExpr(comp, nullptr);
     }
 
+    // The sampled value of a clocking block input, as used by concurrent assertions and
+    // sampled value functions, requires that it be sampled with #1step [16.5.1].
+    if (flags.has(ASTFlags::AssertionExpr) && symbol.kind == SymbolKind::ClockVar) {
+        auto& block = symbol.getParentScope()->asSymbol().as<ClockingBlockSymbol>();
+        auto skew = symbol.as<ClockVarSymbol>().inputSkew;
+        if (!skew.hasValue())
+            skew = block.getDefaultInputSkew();
+
+        if (skew.hasValue() && (skew.edge != EdgeKind::None || !skew.delay ||
+                                skew.delay->kind != TimingControlKind::OneStepDelay)) {
+            auto& diag = context.addDiag(diag::ClockVarSkewInAssertion, sourceRange);
+            diag << symbol.name;
+            diag.addNote(diag::NoteDeclarationHere, symbol.location);
+        }
+    }
+
     context.noteReference(value, /* isDottedAccess */ false);
 
     Expression* result;
@@ -270,6 +287,18 @@ bool ValueExpressionBase::requireLValueImpl(const ASTContext& context, SourceLoc
     }
 
     return true;
+}
+
+static bool isDeclaredInActionBlock(const Symbol& symbol) {
+    auto syntax = symbol.getSyntax();
+    if (!syntax)
+        return true;
+
+    for (auto node = syntax; node; node = node->parent) {
+        if (node->kind == SyntaxKind::ActionBlock)
+            return true;
+    }
+    return false;
 }
 
 bool ValueExpressionBase::checkLValue(const ASTContext& context, const ValueSymbol& symbol,
@@ -341,6 +370,15 @@ bool ValueExpressionBase::checkLValue(const ASTContext& context, const ValueSymb
         if (flags.has(AssignFlags::NonBlocking) && var.lifetime == VariableLifetime::Automatic &&
             var.kind != SymbolKind::ClassProperty && !var.flags.has(VariableFlags::RefStatic)) {
             return reportErr(diag::NonblockingAssignmentToAuto);
+        }
+
+        // Automatic values used in the action block of a procedural concurrent
+        // assertion behave as inputs that shall not be modified [16.14.6.1].
+        // Variables declared within the action block itself are fine.
+        if (context.flags.has(ASTFlags::AssertActionBlockInputs) &&
+            var.lifetime == VariableLifetime::Automatic && var.kind != SymbolKind::ClassProperty &&
+            !isDeclaredInActionBlock(var)) {
+            return reportErr(diag::AutoVarModifiedInActionBlock);
         }
 
         if (var.kind == SymbolKind::ClockVar) {
@@ -622,6 +660,10 @@ Expression& DataTypeExpression::fromSyntax(Compilation& compilation, const DataT
     return *compilation.emplace<DataTypeExpression>(type, syntax.sourceRange());
 }
 
+bool TypeReferenceExpression::isEquivalentImpl(const TypeReferenceExpression& rhs) const {
+    return targetType.isMatching(rhs.targetType);
+}
+
 void TypeReferenceExpression::serializeTo(ASTSerializer& serializer) const {
     serializer.write("targetType", targetType);
 }
@@ -773,7 +815,8 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
             }
             else {
                 ctx.flags |= ASTFlags::AssertionInstanceArgCheck;
-                auto& bound = AssertionExpr::bind(propExpr, ctx);
+                auto& bound = AssertionExpr::bind(propExpr, ctx, /* allowDisable */ false,
+                                                  AssertionExpr::NondegeneracyRequirement::None);
                 result = &bound;
                 return !bound.bad();
             }
@@ -1218,23 +1261,29 @@ Expression& AssertionInstanceExpression::makeDefault(const Symbol& symbol) {
     instance.instanceLoc = symbol.location;
     instance.isDefault = true;
 
-    // Bind default args, make placeholder entries for args that don't have defaults.
+    // Every formal gets a placeholder entry, even if it has a default value, since
+    // an instance can override the default. Placeholders bind as invalid expressions,
+    // which suppresses errors in anything that depends on them, so the body only
+    // reports problems that hold for every instance. Default values are still
+    // checked on their own here; while that happens the formal maps to its
+    // own default so that self references are detected as recursive.
     SourceLocation outputLocalVarArgLoc;
     for (auto formal : formalPorts) {
-        if (!formal->defaultValueSyntax) {
-            instance.argumentMap.emplace(formal,
-                                         std::make_tuple((PropertyExprSyntax*)nullptr, context));
-        }
-        else {
+        if (auto expr = formal->defaultValueSyntax) {
             ASTContext ctx(*symbolScope, LookupLocation::after(*formal));
             ctx.assertionInstance = &instance;
             ctx.flags |= ASTFlags::AssertionDefaultArg;
 
-            auto expr = formal->defaultValueSyntax;
-            instance.argumentMap.emplace(formal, std::make_tuple(expr, ctx));
+            auto [it, _] = instance.argumentMap.emplace(formal, std::make_tuple(expr, ctx));
 
             ActualArg arg;
             checkAssertionArg(*expr, *formal, ctx, arg, false);
+
+            it->second = std::make_tuple((PropertyExprSyntax*)nullptr, context);
+        }
+        else {
+            instance.argumentMap.emplace(formal,
+                                         std::make_tuple((PropertyExprSyntax*)nullptr, context));
         }
 
         if (!outputLocalVarArgLoc && (formal->direction == ArgumentDirection::InOut ||
@@ -1412,7 +1461,17 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     auto argCtx = std::get<1>(argTuple);
     if (!propExpr) {
         // The expression can be null when making default instances of
-        // sequences and properties. Just return an invalid expression.
+        // sequences and properties. For sequence and property typed formals
+        // keep the type so that rules about where the formal can be referenced
+        // are still checked [16.12.18]; otherwise just return an invalid expression.
+        if (typeKind == SymbolKind::SequenceType || typeKind == SymbolKind::PropertyType) {
+            auto& resultType = typeKind == SymbolKind::SequenceType
+                                   ? comp.getType(SyntaxKind::SequenceType)
+                                   : comp.getType(SyntaxKind::PropertyType);
+            return *comp.emplace<AssertionInstanceExpression>(
+                resultType, formal, *comp.emplace<InvalidAssertionExpr>(nullptr),
+                /* isRecursiveProperty */ false, range);
+        }
         return badExpr(comp, nullptr);
     }
 
@@ -1469,7 +1528,10 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
                 return *comp.emplace<ClockingEventExpression>(comp.getVoidType(), timing, range);
             }
             else {
-                auto& result = AssertionExpr::bind(*propExpr, argCtx);
+                // Nondegeneracy depends on where the argument is used, which
+                // is checked by the expression that contains the reference.
+                auto& result = AssertionExpr::bind(*propExpr, argCtx, /* allowDisable */ false,
+                                                   AssertionExpr::NondegeneracyRequirement::None);
                 auto& resultType = seqExpr ? comp.getType(SyntaxKind::SequenceType)
                                            : comp.getType(SyntaxKind::PropertyType);
                 return *comp.emplace<AssertionInstanceExpression>(resultType, formal, result,
@@ -1478,7 +1540,8 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
             }
         case SymbolKind::SequenceType:
         case SymbolKind::PropertyType: {
-            auto& result = AssertionExpr::bind(*propExpr, argCtx);
+            auto& result = AssertionExpr::bind(*propExpr, argCtx, /* allowDisable */ false,
+                                               AssertionExpr::NondegeneracyRequirement::None);
             auto& resultType = typeKind == SymbolKind::SequenceType
                                    ? comp.getType(SyntaxKind::SequenceType)
                                    : comp.getType(SyntaxKind::PropertyType);

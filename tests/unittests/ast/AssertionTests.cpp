@@ -1212,9 +1212,18 @@ module m;
     endsequence
 
     wire clk;
+    event ev;
     property p;
         bit a;
         @(posedge clk) accept_on (a || s.matched) 1;
+    endproperty
+
+    property p2;
+        @(posedge clk) reject_on (s.triggered) sync_accept_on (ev.triggered) 1;
+    endproperty
+
+    property p3;
+        @(posedge clk) disable iff (s.triggered) 1;
     endproperty
 endmodule
 )");
@@ -1223,9 +1232,10 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
+    REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::PropAbortLocalVar);
     CHECK(diags[1].code == diag::PropAbortMatched);
+    CHECK(diags[2].code == diag::PropAbortTriggered);
 }
 
 TEST_CASE("Sequence properties with empty matches") {
@@ -1472,6 +1482,11 @@ module m;
     endproperty
 
     a1: assert property (p_triggers());
+
+    // Not allowed as let formal defaults [16.14.7].
+    let l1(x = $inferred_disable) = x;
+    let l2(y = $inferred_clock) = y;
+    always @e if (l1()) $display("disabled");
 endmodule
 )");
 
@@ -1479,10 +1494,12 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 3);
+    REQUIRE(diags.size() == 5);
     CHECK(diags[0].code == diag::InferredValDefArg);
     CHECK(diags[1].code == diag::AssertionArgTypeMismatch);
     CHECK(diags[2].code == diag::InferredValDefArg);
+    CHECK(diags[3].code == diag::InferredValDefArg);
+    CHECK(diags[4].code == diag::InferredValDefArg);
 }
 
 TEST_CASE("Duplicate assertion local variable error") {
@@ -1537,8 +1554,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidPropertyRange);
+    CHECK(diags[1].code == diag::UndeclaredIdentifier);
 }
 
 TEST_CASE("Sequence nondegeneracy tests 1") {
@@ -2307,4 +2325,391 @@ endmodule
     REQUIRE(diags.size() == 3);
     for (auto& d : diags)
         CHECK(d.code == diag::ExpressionNotAssignable);
+}
+
+TEST_CASE("Clocking block inputs in concurrent assertions require #1step sampling") {
+    // The sampled value of a clocking block input, used by concurrent assertions and sampled
+    // value functions, requires #1step sampling; any other sampling is an error [16.5.1].
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, x, y, z;
+    clocking cb1 @(posedge clk); input #1step x; input y; endclocking
+    clocking cb2 @(posedge clk); default input #1step; input x; endclocking
+    clocking cb3 @(posedge clk); input #0 x; input #2 y; input negedge z; endclocking
+    clocking cb4 @(posedge clk); default input #3; input x; input #1step y; endclocking
+
+    // Legal: explicit or default #1step skew.
+    a1: assert property (@(posedge clk) cb1.x && cb1.y);
+    a2: assert property (@(posedge clk) cb2.x);
+    a3: assert property (@(posedge clk) cb4.y);
+
+    // Illegal.
+    b1: assert property (@(posedge clk) cb3.x);
+    b2: assert property (@(posedge clk) cb3.y);
+    b3: assert property (@(posedge clk) cb3.z);
+    b4: assert property (@(posedge clk) cb4.x);
+    b5: assert property (@(posedge clk) $rose(cb3.x));
+
+    // Sampled value functions in procedural code use the sampled value too.
+    always @(posedge clk) if ($fell(cb4.x)) begin end
+
+    // Plain procedural references aren't restricted.
+    always @(posedge clk) if (cb3.x) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 6);
+    for (auto& d : diags)
+        CHECK(d.code == diag::ClockVarSkewInAssertion);
+}
+
+TEST_CASE("Sequence match items follow assertion expression restrictions") {
+    // Match item expressions can't reference non-static class members or chandles, and
+    // apart from the assignment or increment of a local variable, or a subroutine call,
+    // at the top level of the item they can't have side effects [16.6, 16.11].
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    int p;
+    function void m(); endfunction
+endclass
+
+module top;
+    logic clk;
+    bit a;
+    C c = new;
+    chandle ch;
+    int x;
+    function automatic int g(chandle h); return 1; endfunction
+    task automatic t(input chandle h); endtask
+    function void o(output int i); i = 1; endfunction
+
+    covergroup cg with function sample(int v);
+        coverpoint v;
+    endgroup
+    cg cg1 = new;
+
+    property p1; int l; @(posedge clk) (a, l = c.p) ##1 a; endproperty
+    property p2; int l; @(posedge clk) (a, l = g(ch)) ##1 a; endproperty
+    property p3; int l; @(posedge clk) (a, l = x++) ##1 a; endproperty
+    property p4; int l, k; @(posedge clk) (a, l = (k = 1)) ##1 a; endproperty
+    property p5; @(posedge clk) (a, t(ch)) ##1 a; endproperty
+    property p6; int l; @(posedge clk) (a, o(l)) ##1 a; endproperty
+
+    // Legal.
+    property q1; int l; @(posedge clk) (a, l = x, l++, l += 2) ##1 a; endproperty
+    property q2; int l; @(posedge clk) (a, l = x) ##1 (a, cg1.sample(l)); endproperty
+    property q3; @(posedge clk) (a, c.m()) ##1 a; endproperty
+
+    assert property (p1);
+    assert property (p2);
+    assert property (p3);
+    assert property (p4);
+    assert property (p5);
+    assert property (p6);
+    assert property (q1);
+    assert property (q2);
+    assert property (q3);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:22:48: error: cannot reference non-static class members in concurrent assertion expressions
+    property p1; int l; @(posedge clk) (a, l = c.p) ##1 a; endproperty
+                                               ^~~
+source:23:50: error: cannot reference variable of type 'chandle' in concurrent assertion expressions
+    property p2; int l; @(posedge clk) (a, l = g(ch)) ##1 a; endproperty
+                                                 ^~
+source:24:48: error: increment and decrement expressions are not allowed in this context
+    property p3; int l; @(posedge clk) (a, l = x++) ##1 a; endproperty
+                                               ^~~
+source:25:52: error: assignment expressions are not allowed in this context
+    property p4; int l, k; @(posedge clk) (a, l = (k = 1)) ##1 a; endproperty
+                                                   ^~~~~
+source:26:39: error: cannot reference variable of type 'chandle' in concurrent assertion expressions
+    property p5; @(posedge clk) (a, t(ch)) ##1 a; endproperty
+                                      ^~
+source:27:44: error: cannot invoke a subroutine with 'output' or 'inout' arguments from a sequence match item
+    property p6; int l; @(posedge clk) (a, o(l)) ##1 a; endproperty
+                                           ^~~~
+source:15:32: note: declared here
+    function void o(output int i); i = 1; endfunction
+                               ^
+)");
+}
+
+TEST_CASE("Cycle delays can't contain min:typ:max expressions") {
+    // In a cycle_delay_range, a constant_primary can't contain a constant_mintypmax_expression
+    // that is not also a constant_expression [16.7]. Repetition ranges aren't restricted.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+    a1: assert property (a ##(1:2:3) b);
+    a2: assert property (##[(1:2:3):4] b);
+    a3: assert property (a ##[1:(2:3:4)] b);
+    a4: assert property (a ##[(1:1:1):$] b);
+    a5: assert property (a ##(1 + (1:2:3)) b);
+
+    // Legal.
+    b1: assert property (a ##(1+1) b);
+    b2: assert property (a ##[1:2] b[*(1:2:3)] ##1 b[*1:(2:3:4)]);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& d : diags)
+        CHECK(d.code == diag::CycleDelayMinTypMax);
+}
+
+TEST_CASE("Global clocking future functions aren't allowed in disable conditions") {
+    // Global clocking future sampled value functions may be invoked only in sequence and
+    // property expressions [16.9.4]; a disable condition isn't part of either.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    global clocking @(posedge clk); endclocking
+    a1: assert property (@(posedge clk) disable iff ($future_gclk(a)) b);
+    a2: assert property (@(posedge clk) disable iff (a || $rising_gclk(b)) b);
+
+    // Legal.
+    b1: assert property (@(posedge clk) disable iff ($past_gclk(a)) b);
+    b2: assert property (@(posedge clk) disable iff (a) $future_gclk(b));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    for (auto& d : diags)
+        CHECK(d.code == diag::GlobalSampledValueAssertionExpr);
+}
+
+TEST_CASE("Default instances don't use overridable default argument values") {
+    // The default instance of a sequence or property binds every formal as a
+    // placeholder, so errors that depend on a default value are only reported
+    // at instances that actually use it.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    sequence q(int n = 0); int x; (a, x = 1)[*n]; endsequence
+    property p(int n = 0); a[*n] |-> b; endproperty
+
+    assert property (q(1));
+    assert property (p(1));
+    assert property (q());
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::SeqEmptyMatch);
+}
+
+TEST_CASE("Nondegeneracy of sequence and property arguments is checked after substitution") {
+    // An instance is legal if the flattened sequence is legal [16.8], so an actual
+    // argument that admits an empty match is fine wherever the formal is used in a
+    // way that allows it (e.g. in a concatenation) [16.9.2.1].
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    sequence r1(s); s ##1 b; endsequence
+    sequence r2(sequence s); s ##1 b; endsequence
+    sequence r3(s = a[*0]); s ##1 b; endsequence
+    sequence r4(s); s; endsequence
+    property p1(s); s |=> b; endproperty
+    property p2(s); s |-> b; endproperty
+    property p3(property q); b |-> q; endproperty
+    sequence inner(t); t; endsequence
+    sequence r5(s); inner(s); endsequence
+
+    assert property (r1(a[*0]));
+    assert property (r1(a[*0:1]));
+    assert property (r2(a[*0]));
+    assert property (r3());
+    assert property (p1(a[*0]));
+
+    assert property (r4(a[*0]));
+    assert property (p2(a[*0]));
+    assert property (p3(a[*0]));
+    assert property (r5(a[*0]));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::SeqOnlyEmpty);
+    CHECK(diags[1].code == diag::SeqEmptyMatch);
+    CHECK(diags[2].code == diag::SeqEmptyMatch);
+    CHECK(diags[3].code == diag::SeqEmptyMatch);
+}
+
+TEST_CASE("Property formal references are checked in uninstantiated declarations") {
+    // A formal argument of type property may not be referenced as the antecedent
+    // of |-> or |=>, regardless of the actual argument, and each reference shall be
+    // where a property_expr may be written [16.12.18]. This holds for any instance,
+    // so it's checked even when the declaration is never instantiated.
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, a, b;
+    default clocking @(posedge clk); endclocking
+
+    property p1(property x); x |-> a; endproperty
+    property p2(property x); x |=> a; endproperty
+    property p3(property x); x ##1 a; endproperty
+
+    property p4(property x); a |-> x; endproperty
+    property p5(sequence s, property x); s #=# (x and not x); endproperty
+    sequence s1(sequence s); first_match(s) ##1 s.triggered; endsequence
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::PropertyLhsInvalid);
+    CHECK(diags[1].code == diag::PropertyLhsInvalid);
+    CHECK(diags[2].code == diag::PropExprInSequence);
+}
+
+TEST_CASE("cover sequence requires a sequence expression") {
+    // Apart from an optional leading clocking event and disable iff, the operand
+    // of a cover sequence statement is a sequence_expr [16.14.3].
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic clk, rst, a, b;
+    property p; a |-> b; endproperty
+    sequence s; a ##1 b; endsequence
+
+    c1: cover sequence (@(posedge clk) a |-> b);
+    c2: cover sequence (@(posedge clk) not a);
+    c3: cover sequence (@(posedge clk) disable iff (rst) a until b);
+    c4: cover sequence (@(posedge clk) p);
+
+    c5: cover sequence (@(posedge clk) disable iff (rst) s ##1 a);
+    c6: cover sequence (@(posedge clk) (a ##1 b) and s);
+    c7: cover sequence (@(negedge clk) a ##1 @(posedge clk) b);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::CoverSequenceProperty);
+}
+
+TEST_CASE("Automatic values can't be modified in concurrent assertion action blocks") {
+    // Automatic values used in the action block of a procedural concurrent assertion
+    // behave as inputs that shall not be modified [16.14.6.1]. Variables declared in
+    // the action block itself are fine, and expect statements don't have this rule.
+    auto tree = SyntaxTree::fromText(R"(
+class C; int x; endclass
+module top;
+    logic clk; logic [3:0] foo;
+    task automatic t(output int o); o = 1; endtask
+    always @(posedge clk) begin
+        automatic C obj = new;
+        static int s = 0;
+        for (int i = 0; i < 2; i++) begin
+            a1: assert property (foo[i]) else i = 3;
+            a2: cover property (foo[i]) i++;
+            a3: assume property (foo[i]) else t(i);
+
+            a4: assert property (foo[i]) else begin int j; j = i; j++; end
+            a5: assert property (foo[i]) else begin s = i; obj.x = i; end
+            expect (foo[i]) i = 1; else i = 2;
+        end
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::AutoVarModifiedInActionBlock);
+}
+
+TEST_CASE("Bracketed cycle delays require a range") {
+    // cycle_delay_range ::= ## constant_primary | ## [ cycle_delay_const_range_expression ]
+    // | ##[*] | ##[+], so a single value in brackets isn't allowed [A.2.10].
+    auto tree = SyntaxTree::fromText(R"(
+module top(input clk, a, b);
+    default clocking @(posedge clk); endclocking
+    assert property (a ##[2] b);
+    assert property (##[3] b);
+
+    assert property (a ##2 b);
+    assert property (a ##[2:2] b ##[*] a ##[+] b ##[1:$] a);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidPropertyRange);
+    CHECK(diags[1].code == diag::InvalidPropertyRange);
+}
+
+TEST_CASE("Selects in match item assignments must be constant") {
+    // In a variable_lvalue assigned within a sequence_match_item, any select
+    // shall also be a constant_select [A.10 note 51].
+    auto tree = SyntaxTree::fromText(R"(
+module top(input clk, input logic a, input int idx);
+    localparam int P = 2;
+
+    sequence s1;
+        logic [3:0] lv; int k; int arr[4];
+        (a, lv[idx] = a) ##1 (a, k = idx, arr[0] = 0) ##1 (a, arr[k]++) ##1 (a, lv[idx+:2] = 0)
+            ##1 (a, lv[1] = a, lv[P] = a, lv[P-1:0] = 0) ##1 lv[0];
+    endsequence
+
+    sequence s2(int n); logic [3:0] lv; (a, lv[n] = a) ##1 lv[0]; endsequence
+
+    assert property (@(posedge clk) s1);
+    assert property (@(posedge clk) s2(1));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::MatchItemNonConstSelect);
+    CHECK(diags[1].code == diag::MatchItemNonConstSelect);
+    CHECK(diags[2].code == diag::MatchItemNonConstSelect);
 }

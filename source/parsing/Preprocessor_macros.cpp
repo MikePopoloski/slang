@@ -20,7 +20,7 @@ using namespace syntax;
 using LF = LexerFacts;
 
 Preprocessor::MacroDef Preprocessor::findMacro(Token directive) {
-    std::string_view name = directive.valueText().substr(1);
+    std::string_view name = LF::getDirectiveName(directive.valueText());
     if (!name.empty() && name[0] == '\\')
         name = name.substr(1);
 
@@ -175,10 +175,12 @@ private:
 
     bool handleConcatOp(Token token, std::span<Token const> inputTokens, size_t index) {
         // Paste together previous token and next token; a macro paste on either end
-        // of the buffer or one that borders whitespace should be ignored.
+        // of the buffer, one that borders whitespace, or one that is immediately
+        // followed by another paste (i.e. pasting nothing) should be ignored.
         // This isn't specified in the standard so I'm just guessing.
         if (index == 0 || index == inputTokens.size() - 1 || !token.trivia().empty() ||
-            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty()) {
+            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty() ||
+            inputTokens[index + 1].kind == TokenKind::MacroPaste) {
 
             pp.addDiag(diag::IgnoredMacroPaste, token.location());
 
@@ -361,7 +363,7 @@ private:
 std::pair<MacroActualArgumentListSyntax*, Trivia> Preprocessor::handleTopLevelMacro(
     Token directive, const MacroDef& macro) {
     if (!macro.valid()) {
-        if (options.ignoreDirectives.find(directive.valueText().substr(1)) !=
+        if (options.ignoreDirectives.find(LF::getDirectiveName(directive.valueText())) !=
             options.ignoreDirectives.end()) {
             SmallVector<Token, 4> ignoreTokens;
             while (peekSameLine() && peek().kind != TokenKind::EndOfFile)
@@ -563,7 +565,7 @@ bool Preprocessor::expandMacro(MacroDef macro, MacroExpansion& expansion,
             // `define FOO(bar) `bar
             // `define ONE 1
             // `FOO(ONE)   // expands to 1
-            text = text.substr(1);
+            text = LF::getDirectiveName(text);
         }
 
         // check for formal param
