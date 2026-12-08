@@ -776,6 +776,7 @@ error EventExprAssertionArg "argument of type 'event' can only be used in places
 error AssertionDelayFormalType "a typed formal argument used in a cycle delay or sequence repetition must be of type 'shortint', 'int', or 'longint', not {}"
 error AssertionOutputLocalVar "an argument bound to an 'inout' or 'output' local variable formal argument must itself be a reference to a local variable"
 error LocalVarOutputEmptyMatch "sequence '{}' cannot have an 'inout' or 'output' local variable formal argument because it admits an empty match"
+error CheckerInputModified "input checker formal argument '{}' cannot be modified"
 error AssertionPortTypedLValue "typed formal argument '{}' cannot be modified because it is not marked 'local'"
 error RecursivePropTimeAdvance "recursive property instance must occur after a positive advance in time to avoid infinite recursion"
 error RecursivePropNegation "recursive property instance cannot have the operators 'not', 's_nexttime', 's_eventually', 's_always', 's_until', or 's_until_with' applied to it"

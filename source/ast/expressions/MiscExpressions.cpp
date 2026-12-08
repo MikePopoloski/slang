@@ -1424,6 +1424,14 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     auto& type = formal.declaredType.getType();
     auto typeKind = type.getCanonicalType().kind;
 
+    // An input checker formal argument shall not be modified by a checker [17.2].
+    if (instanceCtx.flags.has(ASTFlags::LValue) && formal.direction == ArgumentDirection::In &&
+        formal.getParentScope()->asSymbol().kind == SymbolKind::CheckerInstanceBody) {
+        auto& diag = instanceCtx.addDiag(diag::CheckerInputModified, range) << formal.name;
+        diag.addNote(diag::NoteDeclarationHere, formal.location);
+        return badExpr(comp, nullptr);
+    }
+
     if (typeKind != SymbolKind::ErrorType && typeKind != SymbolKind::UntypedType) {
         if (instanceCtx.flags.has(ASTFlags::AssertionDelayOrRepetition)) {
             auto isAllowedIntType = [&] {

@@ -1236,3 +1236,31 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::MaxInstanceArrayExceeded);
 }
+
+TEST_CASE("Checker input formals cannot be modified") {
+    auto tree = SyntaxTree::fromText(R"(
+checker c(logic a, input logic b, untyped u, output logic o, input logic clk);
+    always_comb a = 1;
+    assign b = 1;
+    always_ff @(posedge clk) u <= 1;
+    always_comb o = a;
+
+    logic v;
+    always_comb v = a & b;
+endchecker
+
+module top;
+    logic l, m, n, p, clk;
+    c i(l, m, n, p, clk);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::CheckerInputModified);
+    CHECK(diags[1].code == diag::CheckerInputModified);
+    CHECK(diags[2].code == diag::CheckerInputModified);
+}
