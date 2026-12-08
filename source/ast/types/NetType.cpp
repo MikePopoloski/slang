@@ -100,9 +100,10 @@ const NetType* NetType::getAliasTarget() const {
     if (!syntax || !scope || syntax->kind != SyntaxKind::NetTypeDeclaration)
         return nullptr;
 
-    // An alias has a plain name for its type and no resolution function.
+    // An alias has a plain name for its type. It can't have a resolution function,
+    // but that is diagnosed in getResolutionFunction.
     auto& declSyntax = syntax->as<NetTypeDeclarationSyntax>();
-    if (declSyntax.withFunction || declSyntax.type->kind != SyntaxKind::NamedType)
+    if (declSyntax.type->kind != SyntaxKind::NamedType)
         return nullptr;
 
     // If the data type failed to resolve (including because of a circular chain
@@ -138,13 +139,17 @@ const SubroutineSymbol* NetType::getResolutionFunction() const {
     auto scope = getParentScope();
     SLANG_ASSERT(syntax && scope);
 
-    // A nettype alias has the same resolution function as the nettype it names.
+    // A nettype alias has the same resolution function as the nettype it names,
+    // and can't specify its own.
+    auto& declSyntax = syntax->as<NetTypeDeclarationSyntax>();
     if (auto& canonical = getCanonicalNetType(); &canonical != this) {
+        if (declSyntax.withFunction)
+            scope->addDiag(diag::NetTypeAliasWithFunction, declSyntax.withFunction->sourceRange());
+
         resolver = canonical.getResolutionFunction();
         return *resolver;
     }
 
-    auto& declSyntax = syntax->as<NetTypeDeclarationSyntax>();
     if (declSyntax.withFunction) {
         ASTContext context(*scope, LookupLocation::after(*this));
         auto& expr = ArbitrarySymbolExpression::fromSyntax(context.getCompilation(),

@@ -1017,6 +1017,7 @@ error NTResolveReturn "resolution function for nettype '{}' should have a return
 error NTResolveTask "resolution function for nettype '{}' cannot be a task"
 error NTResolveClass "resolution function for nettype '{}' cannot be a non-static class method"
 error NTResolveUserDef "resolution function for nettype '{}' must be a normal user-defined function"
+error NetTypeAliasWithFunction "a nettype alias cannot specify a resolution function"
 error MultiplePackedOpenArrays "cannot declare more than one packed dimension when using an open array"
 error RecursiveClassSpecialization "potentially infinitely recursive specialization of class '{}'"
 error RecursiveVirtualInterface "potentially infinitely recursive virtual instance of interface '{}'"

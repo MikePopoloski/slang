@@ -4061,6 +4061,39 @@ endmodule
     CHECK(getNt("r", "n2").getAliasTarget() == &getNt("r", "n1"));
 }
 
+TEST_CASE("Nettype alias with a resolution function") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic logic res(input logic d[]);
+        return d.or();
+    endfunction
+
+    nettype logic nt with res;
+    nettype nt nt2 with res;
+    nettype nt nt3;
+
+    nt2 w2;
+    nt3 w3;
+    assign w2 = 1;
+    assign w3 = 1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NetTypeAliasWithFunction);
+
+    // The alias still resolves through the nettype it names.
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto& nt = m.find("nt")->as<NetType>();
+    auto& nt2 = m.find("nt2")->as<NetType>();
+    CHECK(nt2.getAliasTarget() == &nt);
+    CHECK(nt2.getResolutionFunction() == nt.getResolutionFunction());
+}
+
 TEST_CASE("Untagged union containing a tagged union with dynamic members") {
     // Dynamic types and chandles can only be members of tagged unions [7.3.2], and
     // the members of a nested tagged union are members of the outer union too.
