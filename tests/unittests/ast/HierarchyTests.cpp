@@ -1723,14 +1723,46 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 7);
+    REQUIRE(diags.size() == 8);
     CHECK(diags[0].code == diag::NotAllowedInAnonymousProgram);
     CHECK(diags[1].code == diag::Redefinition);
-    CHECK(diags[2].code == diag::IllegalReferenceToProgramItem);
+    CHECK(diags[2].code == diag::AnonProgramHierarchicalRef);
     CHECK(diags[3].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[4].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[5].code == diag::IllegalReferenceToProgramItem);
     CHECK(diags[6].code == diag::IllegalReferenceToProgramItem);
+    CHECK(diags[7].code == diag::IllegalReferenceToProgramItem);
+}
+
+TEST_CASE("Anonymous programs cannot hierarchically reference other programs") {
+    auto tree = SyntaxTree::fromText(R"(
+program;
+    function int f; return top.pi.v; endfunction
+    task t2; top.pi.t(); endtask
+    function int g; return top.pi.LIMIT; endfunction
+    function int h; return 1; endfunction
+endprogram
+
+program p #(parameter int LIMIT = 2);
+    int v;
+    task t; endtask
+    initial $display(top.pi2.v);
+endprogram
+
+module top;
+    p pi();
+    p pi2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::AnonProgramHierarchicalRef);
+    CHECK(diags[1].code == diag::AnonProgramHierarchicalRef);
+    CHECK(diags[2].code == diag::AnonProgramHierarchicalRef);
 }
 
 TEST_CASE("Untaken generate block instantiation") {

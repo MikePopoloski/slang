@@ -231,23 +231,31 @@ const NameSyntax* splitScopedName(const ScopedNameSyntax& syntax,
     return scoped->left;
 }
 
-bool isInProgram(const Symbol& symbol) {
+enum class ProgramKind { None, Anonymous, Named };
+
+ProgramKind getProgramKind(const Symbol& symbol) {
     auto curr = &symbol;
     while (true) {
         if (curr->kind == SymbolKind::AnonymousProgram)
-            return true;
+            return ProgramKind::Anonymous;
 
         if (curr->kind == SymbolKind::InstanceBody) {
             return curr->as<InstanceBodySymbol>().getDefinition().definitionKind ==
-                   DefinitionKind::Program;
+                           DefinitionKind::Program
+                       ? ProgramKind::Named
+                       : ProgramKind::None;
         }
 
         auto scope = curr->getParentScope();
         if (!scope)
-            return false;
+            return ProgramKind::None;
 
         curr = &scope->asSymbol();
     }
+}
+
+bool isInProgram(const Symbol& symbol) {
+    return getProgramKind(symbol) != ProgramKind::None;
 }
 
 const Symbol* getContainingPackage(const Symbol& symbol) {
@@ -496,15 +504,22 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
             auto& body = symbol->as<InstanceSymbol>().body;
             symbol = &body;
 
-            // Program items cannot be referenced from outside of a program [24.3].
+            // Program items cannot be referenced from outside of a program [24.3],
+            // and anonymous programs cannot reference other program scopes.
             // The one exception is a defparam, which is explicitly allowed to
             // target the parameters of program instances [23.10.1].
             if (body.getDefinition().definitionKind == DefinitionKind::Program &&
-                !flags.has(LookupFlags::DefParamTarget) &&
-                !isInProgram(context.scope->asSymbol())) {
-                SourceRange errorRange{name.range.start(),
-                                       (nameParts.rend() - 1)->name.range.end()};
-                result.addDiag(*context.scope, diag::IllegalReferenceToProgramItem, errorRange);
+                !flags.has(LookupFlags::DefParamTarget)) {
+                auto sourceKind = getProgramKind(context.scope->asSymbol());
+                if (sourceKind != ProgramKind::Named) {
+                    SourceRange errorRange{name.range.start(),
+                                           (nameParts.rend() - 1)->name.range.end()};
+                    result.addDiag(*context.scope,
+                                   sourceKind == ProgramKind::None
+                                       ? diag::IllegalReferenceToProgramItem
+                                       : diag::AnonProgramHierarchicalRef,
+                                   errorRange);
+                }
             }
 
             // If we had a modport restriction on an interface port lookup
