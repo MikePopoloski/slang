@@ -434,6 +434,11 @@ static const Symbol* checkDefparamHierarchy(const Symbol& target, const Scope& d
     scope = &defparamScope;
     do {
         if (auto it = targetChain.find(scope); it != targetChain.end()) {
+            // If the common ancestor is an instance array, the defparam and the
+            // target are in different elements of the array, which is not allowed.
+            if (scope->asSymbol().kind == SymbolKind::InstanceArray)
+                return &scope->asSymbol();
+
             // If the defparam is inside a bind instantiation we need
             // to check whether our common ancestor also is.
             if (isInsideBind) {
@@ -518,6 +523,7 @@ void DefParamSymbol::resolve() const {
     auto& param = target->as<ParameterSymbol>();
     if (param.isLocalParam()) {
         context.addDiag(diag::DefParamLocal, assignment.name->sourceRange()) << param.name;
+        target = nullptr;
         makeInvalid();
         return;
     }
@@ -526,6 +532,8 @@ void DefParamSymbol::resolve() const {
         auto& diag = context.addDiag(diag::DefparamBadHierarchy, assignment.name->sourceRange());
         diag.addNote(diag::NoteCommonAncestor, invalidParent->location);
 
+        // Don't let this defparam participate in overriding the target's value.
+        target = nullptr;
         makeInvalid();
         return;
     }

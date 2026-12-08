@@ -1144,6 +1144,48 @@ endmodule
     CHECK(diags[0].code == diag::DefparamBadHierarchy);
 }
 
+TEST_CASE("defparam targeting another element of the same instance array") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf; parameter Q = 0; endmodule
+
+module elem1;
+    leaf l();
+    defparam top.arr1[1].l.Q = 6;
+endmodule
+
+module elem2;
+    leaf l();
+    defparam l.Q = 7;
+endmodule
+
+module elem3;
+    leaf l();
+    defparam top.arr3[0][1].l.Q = 8;
+endmodule
+
+module top;
+    elem1 arr1[1:0] ();
+    elem2 arr2[1:0] ();
+    elem3 arr3[1:0][1:0] ();
+    defparam arr1[0].l.Q = 5;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::DefparamBadHierarchy);
+    CHECK(diags[1].code == diag::DefparamBadHierarchy);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.arr1[0].l.Q").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr1[1].l.Q").getValue().integer() == 6);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr2[0].l.Q").getValue().integer() == 7);
+    CHECK(root.lookupName<ParameterSymbol>("top.arr3[0][1].l.Q").getValue().integer() == 8);
+}
+
 TEST_CASE("defparam with cached target") {
     auto tree = SyntaxTree::fromText(R"(
 module dut;
