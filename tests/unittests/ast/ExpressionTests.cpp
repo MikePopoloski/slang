@@ -4136,6 +4136,31 @@ endmodule
     CHECK(r.getValue().toString() == "4'b1");
 }
 
+TEST_CASE("Streaming concatenation nested in lvalue assignment pattern") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; int b; } S;
+    S s;
+    int a, b;
+    int arr[2];
+    initial begin
+        '{ {>>{a}}, b } = s;
+        '{ a, {<<8{b}} } = arr;
+        '{ a, b } = s;
+        {>>{a, b}} = s;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NestedStreamingLValue);
+    CHECK(diags[1].code == diag::NestedStreamingLValue);
+}
+
 TEST_CASE("Empty queue assignment to unknown type placeholder -- GH #1146") {
     auto tree = SyntaxTree::fromText(R"(
 class cls#(type T = int);

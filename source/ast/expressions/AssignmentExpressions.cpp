@@ -1028,6 +1028,20 @@ void AssignmentPatternExpressionBase::serializeTo(ASTSerializer& serializer) con
 // with the same number of bits as the corresponding element [10.9].
 // Members of a type equivalent to the element (e.g. real or string) are
 // also accepted, since no conversion is needed.
+// Binds one element of a simple assignment pattern. Elements of an lvalue
+// pattern are bound like output arguments, which would otherwise allow a
+// streaming concatenation; that's illegal when nested inside another
+// lvalue [A.10 footnote 52].
+static const Expression& bindPatternElem(const Type& elemType, ArgumentDirection direction,
+                                         const ExpressionSyntax& item, const ASTContext& context) {
+    if (direction == ArgumentDirection::Out &&
+        item.kind == SyntaxKind::StreamingConcatenationExpression) {
+        context.addDiag(diag::NestedStreamingLValue, item.sourceRange());
+        return *context.getCompilation().emplace<InvalidExpression>(nullptr, ErrorType::Instance);
+    }
+    return Expression::bindArgument(elemType, direction, {}, item, context);
+}
+
 static void checkLValuePatternElem(const ASTContext& context, const Type& elemType,
                                    const Expression& expr) {
     if (expr.bad() || expr.kind != ExpressionKind::Assignment)
@@ -1066,7 +1080,7 @@ Expression& SimpleAssignmentPatternExpression::forStruct(
     SmallVector<const Expression*> elems;
     for (auto item : syntax.items) {
         auto& elemType = *types[index++];
-        auto& expr = Expression::bindArgument(elemType, direction, {}, *item, context);
+        auto& expr = bindPatternElem(elemType, direction, *item, context);
         elems.push_back(&expr);
         bad |= expr.bad();
         if (isLValue)
@@ -1091,7 +1105,7 @@ static std::span<const Expression* const> bindExpressionList(
 
     SmallVector<const Expression*> elems;
     for (auto item : items) {
-        auto& expr = Expression::bindArgument(elementType, direction, {}, *item, context);
+        auto& expr = bindPatternElem(elementType, direction, *item, context);
         elems.push_back(&expr);
         bad |= expr.bad();
         if (isLValue)

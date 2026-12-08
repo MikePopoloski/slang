@@ -730,6 +730,7 @@ error BadStreamSlice "streaming operator slice size cannot be a dynamically size
 error BadStreamExprType "stream expression type {} is not a bit-stream type"
 error BadStreamTargetType "target type {} of streaming concatenation is not a bit-stream type"
 error BadStreamSourceType "source type {} of streaming concatenation is not a bit-stream type"
+error NestedStreamingLValue "streaming concatenation cannot be nested inside another assignment target"
 error BadStreamContext "streaming operator can only be used in an assignment or bit-stream cast argument"
 error BadStreamSize "streaming operator target size {} does not fit source size {}"
 error BadStreamCast "streaming concatenation cannot be converted to type {}"
