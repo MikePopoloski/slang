@@ -1005,3 +1005,59 @@ endmodule
     CHECK(diags[0].code == diag::UndeclaredIdentifier);
     CHECK(diags[1].code == diag::UndeclaredIdentifier);
 }
+
+TEST_CASE("Bidirectional switch arrays slice their terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    wire [3:0] v, u;
+    wire [7:0] x;
+    wire a, c;
+
+    rtran g1[3:0](v, u);
+    rtranif1 g2[1:0](v[1:0], u[3:2], c);
+    rtran g3[3:0](a, u);
+    tran g4[3:0](x, u);
+    rtran g5[3:0](v + 1, u);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::PortConnArrayMismatch);
+    CHECK(diags[1].code == diag::PortConnArrayMismatch);
+}
+
+TEST_CASE("Resistive switch terminals must be scalar") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    wire [3:0] v, u;
+    wire a, b, c;
+    wire w[2];
+
+    rtran g1(v, u);
+    rtranif1 g2(v[1:0], u[3:2], c);
+    rtranif0 g3(a, {b}, c);
+
+    rtran g4(a, b);
+    rtranif1 g5(v[0], u[1], c);
+    rtranif0 g6(w[0], a, c);
+    rtran g7[3:0](v, u);
+    tran g8(v, u);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    size_t count = 0;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.isError()) {
+            CHECK(diag.code == diag::RTranTerminalNotScalar);
+            count++;
+        }
+    }
+    CHECK(count == 5);
+}

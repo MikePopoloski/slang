@@ -2095,12 +2095,45 @@ std::span<const Expression* const> PrimitiveInstanceSymbol::getPortConnections()
                     ASTContext argCtx = context;
                     argCtx.flags &= ~ASTFlags::DisallowUDNT;
                     argCtx.flags |= ASTFlags::LAndRValue;
-                    results.push_back(
-                        &Expression::bindLValue(*conns[i], argCtx, AssignFlags::InOutPort));
+
+                    // In an array of instances the connections are sliced
+                    // per instance, as for the other terminals.
+                    if (arrayPath.empty()) {
+                        results.push_back(
+                            &Expression::bindLValue(*conns[i], argCtx, AssignFlags::InOutPort));
+                    }
+                    else {
+                        results.push_back(&Expression::bindLValue(*conns[i], logic_t, argCtx,
+                                                                  /* isInout */ true));
+                    }
                 }
                 else {
                     results.push_back(
                         &Expression::bindArgument(logic_t, dir, {}, *conns[i], context));
+                }
+            }
+
+            // The bidirectional terminals of the resistive switches can only
+            // connect to scalar nets or bit-selects of vector nets.
+            if (primitiveType.name.starts_with("rtran")) {
+                for (size_t i = 0; i < 2 && i < results.size(); i++) {
+                    auto expr = results[i];
+                    if (expr->kind == ExpressionKind::Assignment)
+                        expr = &expr->as<AssignmentExpression>().left();
+
+                    // Non-integral connections (e.g. user-defined nettypes)
+                    // are diagnosed elsewhere.
+                    if (expr->bad() || !expr->type->isIntegral())
+                        continue;
+
+                    if (!expr->type->isScalar() ||
+                        (expr->kind != ExpressionKind::NamedValue &&
+                         expr->kind != ExpressionKind::HierarchicalValue &&
+                         expr->kind != ExpressionKind::ElementSelect)) {
+                        auto& diag = context.addDiag(diag::RTranTerminalNotScalar,
+                                                     expr->sourceRange);
+                        diag << primitiveType.name;
+                    }
                 }
             }
 
