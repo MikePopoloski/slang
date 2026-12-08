@@ -2535,9 +2535,23 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
             result.flags |= LookupResultFlags::SuppressUndeclared;
     }
 
-    if (flags.has(LookupFlags::DisallowUnitReferences) &&
-        location.getScope()->asSymbol().kind == SymbolKind::CompilationUnit) {
-        return;
+    if (location.getScope()->asSymbol().kind == SymbolKind::CompilationUnit) {
+        if (flags.has(LookupFlags::DisallowUnitReferences))
+            return;
+
+        // A package can't refer to items in the compilation unit scope [26.2],
+        // including names that were imported into it. Items declared directly
+        // in the compilation unit are diagnosed later, once the lookup is complete.
+        if (getContainingPackage(originalScope.asSymbol())) {
+            unqualifiedImpl(*location.getScope(), name, location, sourceRange, flags,
+                            outOfBlockIndex, result, originalScope, originalSyntax);
+            if (result.found && result.flags.has(LookupResultFlags::WasImported) && sourceRange) {
+                auto& diag = result.addDiag(originalScope, diag::CompilationUnitFromPackage,
+                                            *sourceRange);
+                diag.addNote(diag::NoteDeclarationHere, result.found->location);
+            }
+            return;
+        }
     }
 
     return unqualifiedImpl(*location.getScope(), name, location, sourceRange, flags,
