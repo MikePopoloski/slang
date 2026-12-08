@@ -770,6 +770,15 @@ ConstantValue CallExpression::evalImpl(EvalContext& context) const {
     if (!checkConstant(context, symbol, sourceRange))
         return nullptr;
 
+    // A parameter override in a configuration can't call constant functions
+    // other than built-in system functions [33.4.3].
+    if (context.astCtx.flags.has(ASTFlags::ConfigParam)) {
+        auto& diag = context.addDiag(diag::ConstEvalConfigParamFunction, sourceRange);
+        diag << symbol.name;
+        diag.addNote(diag::NoteDeclarationHere, symbol.location);
+        return nullptr;
+    }
+
     // A constant function call must be to a function declared in the calling
     // design element, a package, or $unit [13.4.3], so calls by hierarchical
     // name or upward name resolution aren't allowed. This is gated the same
