@@ -34,6 +34,17 @@ public:
     static bool checkSFormatArgs(const ASTContext& context,
                                  const std::span<const Expression* const>& args);
 
+    /// Performs correctness checking of $fscanf / $sscanf style
+    /// system function arguments. The first argument is the format string
+    /// and the remainder are the output arguments.
+    static bool checkScanfArgs(const ASTContext& context,
+                               const std::span<const Expression* const>& args);
+
+    /// Performs correctness checking of the user string and output
+    /// variable arguments to $value$plusargs.
+    static bool checkValuePlusArgs(const ASTContext& context, const Expression& formatArg,
+                                   const Expression& target);
+
     /// Formats the given arguments according to the provided format string.
     /// This is the implementation of the $sformatf system function.
     static std::optional<std::string> formatArgs(std::string_view formatString,

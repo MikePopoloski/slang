@@ -1634,7 +1634,7 @@ module m(input logic clk);
     bit w3;
     assign w2 = $random();
     assign w3 = $countdrivers(n);
-    assign w4 = $sscanf(str, "%d");
+    assign w4 = $sscanf(str, "abc");
     a1: assert property (@(posedge clk) $random != 0);
     always @($random) x = 1;
 
@@ -3618,4 +3618,114 @@ endmodule
     Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Scanf format string checking") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef struct { int a; } us_t;
+class C #(type T = int);
+    T t;
+    function void f(string s);
+        void'($sscanf(s, "%s", t));
+    endfunction
+endclass
+
+module m;
+    string s, fmt;
+    int i, j, fd;
+    logic [7:0] b;
+    real r;
+    byte ba[4];
+    us_t us;
+    C #(real) c;
+    initial begin
+        // Valid uses.
+        i = $sscanf(s, "%d %h %x %o %b %c", i, b, i, b, i, b);
+        i = $sscanf(s, "%D %H %X %O %B %C %S", i, b, i, b, i, b, s);
+        i = $sscanf(s, "%e %f %g %t", r, r, r, r);
+        i = $sscanf(s, "%d %f", r, i);
+        i = $sscanf(s, "%s %s %s %m", s, b, ba, s);
+        i = $sscanf(s, "%u %z %v", i, b, b);
+        i = $sscanf(s, "%*d %5d %*10s %3s abc%%", i, s);
+        i = $fscanf(fd, "%d:%d", i, j);
+        i = $sscanf(s, fmt, i, j, r);
+        i = $sscanf(s, "no conversions");
+
+        // Invalid uses.
+        i = $sscanf(s, "%d %d", i);
+        i = $sscanf(s, "%d", i, j);
+        i = $sscanf(s, "%q", i);
+        i = $sscanf(s, "%5.2f", r);
+        i = $sscanf(s, "%d", us);
+        i = $sscanf(s, "%s", r);
+        i = $sscanf(s, "%u", r);
+        i = $fscanf(fd, "%f", s);
+        i = $sscanf(s, "abc %");
+        i = $sscanf(s, "%d", );
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 10);
+    CHECK(diags[0].code == diag::FormatNoArgument);
+    CHECK(diags[1].code == diag::FormatTooManyArgs);
+    CHECK(diags[2].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[3].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[4].code == diag::FormatMismatchedType);
+    CHECK(diags[5].code == diag::FormatMismatchedType);
+    CHECK(diags[6].code == diag::FormatMismatchedType);
+    CHECK(diags[7].code == diag::FormatMismatchedType);
+    CHECK(diags[8].code == diag::MissingFormatSpecifier);
+    CHECK(diags[9].code == diag::EmptyArgNotAllowed);
+}
+
+TEST_CASE("Value plusargs format string checking") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    string s, fmt;
+    int i;
+    logic [8*32:1] v;
+    real r;
+    initial begin
+        // Valid uses.
+        i = $value$plusargs("TEST=%d", i);
+        i = $value$plusargs("TEST=%0D", v);
+        i = $value$plusargs("TEST=%h", i);
+        i = $value$plusargs("TEST=%X", i);
+        i = $value$plusargs("TEST=%o", i);
+        i = $value$plusargs("TEST=%b", v);
+        i = $value$plusargs("FREQ=%f", r);
+        i = $value$plusargs("FREQ=%e", r);
+        i = $value$plusargs("FREQ=%G", r);
+        i = $value$plusargs("NAME=%s", s);
+        i = $value$plusargs("NAME=%s", v);
+        i = $value$plusargs("PCT%%=%d", i);
+        i = $value$plusargs(fmt, i);
+
+        // Invalid uses.
+        i = $value$plusargs("TEST=%c", i);
+        i = $value$plusargs("TEST=%m", s);
+        i = $value$plusargs("TEST=%q", i);
+        i = $value$plusargs("TEST=", i);
+        i = $value$plusargs("TEST=%d,%d", i);
+        i = $value$plusargs("NAME=%s", r);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 6);
+    CHECK(diags[0].code == diag::PlusArgsInvalidFormat);
+    CHECK(diags[1].code == diag::PlusArgsInvalidFormat);
+    CHECK(diags[2].code == diag::UnknownFormatSpecifier);
+    CHECK(diags[3].code == diag::PlusArgsFormatCount);
+    CHECK(diags[4].code == diag::PlusArgsFormatCount);
+    CHECK(diags[5].code == diag::FormatMismatchedType);
 }

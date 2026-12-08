@@ -3495,6 +3495,17 @@ module m;
 endmodule
 ```
 
+-Wplusargs-format
+The format string passed to $value$plusargs does not contain exactly one format
+specifier. The user string is expected to be a plusarg name followed by a single
+format specifier that describes how to convert the remainder of the plusarg.
+```
+module m;
+    int i;
+    initial if ($value$plusargs("TEST=", i)) $display(i);
+endmodule
+```
+
 -Wformat-type
 An argument passed to a string formatting function has a type that is not valid for its
 corresponding format specifier. Other tools accept this since it only affects the output

@@ -1128,6 +1128,8 @@ warning format-type FormatMismatchedType "value of type {} is invalid for '%{}' 
 warning format-no-arg FormatNoArgument "no argument provided for '%{}' format specifier"
 warning format-empty-arg FormatEmptyArg "empty argument not allowed -- expecting value for '%{}' format specifier"
 warning format-too-many-args FormatTooManyArgs "too many arguments provided for format string"
+error PlusArgsInvalidFormat "'%{}' is not a valid format specifier for $value$plusargs"
+warning plusargs-format PlusArgsFormatCount "$value$plusargs format string should contain exactly one format specifier"
 error InvalidStringArg "value of type {} is not a valid string argument"
 error ArrayMethodIntegral "array method '{}' can only be called on unpacked arrays of integral values"
 error ArrayMethodComparable "array method '{}' can only be called on unpacked arrays of comparable values"
@@ -1424,7 +1426,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
-                  nonstandard-null-edge nonstandard-stream-size-cast }
+                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

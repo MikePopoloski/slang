@@ -16,6 +16,7 @@
 #include "slang/ast/types/AllTypes.h"
 #include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/parsing/Lexer.h"
+#include "slang/text/CharInfo.h"
 #include "slang/util/String.h"
 
 namespace slang::ast {
@@ -125,15 +126,18 @@ static bool checkArgType(TContext& context, const Expression& arg, char spec,
     return true;
 }
 
+// Gets the source range of a portion of the (unescaped) value of a string literal.
+static SourceRange getStringRange(const StringLiteral& arg, size_t offset, size_t len) {
+    size_t charLen = 1;
+    auto sl = arg.sourceRange.start() +
+              parsing::Lexer::getLocForStringChar(arg.getRawValue(), offset, charLen);
+    sl -= charLen;
+    return SourceRange{sl, sl + len + charLen - 1};
+}
+
 static bool checkFormatString(const ASTContext& context, const StringLiteral& arg,
                               Args::iterator& argIt, Args::iterator argEnd) {
-    auto getRange = [&arg](size_t offset, size_t len) {
-        size_t charLen = 1;
-        auto sl = arg.sourceRange.start() +
-                  parsing::Lexer::getLocForStringChar(arg.getRawValue(), offset, charLen);
-        sl -= charLen;
-        return SourceRange{sl, sl + len + charLen - 1};
-    };
+    auto getRange = [&arg](size_t offset, size_t len) { return getStringRange(arg, offset, len); };
 
     bool ok = true;
     bool parseOk = SFormat::parse(
@@ -223,6 +227,169 @@ bool FmtHelpers::checkSFormatArgs(const ASTContext& context, const Args& args) {
         // some tools' lenient behavior can be matched.
         context.addDiag(diag::FormatTooManyArgs, (*argIt)->sourceRange);
     }
+
+    return true;
+}
+
+// Checks whether a variable of the given type is a valid destination
+// for the given $fscanf / $sscanf conversion code [21.3.4.3].
+static bool isValidScanTarget(const Type& type, char spec) {
+    switch (charToLower(spec)) {
+        case 'b':
+        case 'o':
+        case 'd':
+        case 'h':
+        case 'x':
+        case 'c':
+        case 'e':
+        case 'f':
+        case 'g':
+        case 't':
+            return type.isNumeric();
+        case 'u':
+        case 'z':
+        case 'v':
+            return type.isIntegral();
+        case 's':
+        case 'm':
+            return type.canBeStringLike();
+        default:
+            return false;
+    }
+}
+
+bool FmtHelpers::checkScanfArgs(const ASTContext& context, const Args& args) {
+    // If the format string is known at compile time, check it for correctness now.
+    // Otherwise this will wait until runtime.
+    auto argIt = args.begin();
+    auto formatArg = *argIt++;
+    if (formatArg->kind != ExpressionKind::StringLiteral)
+        return true;
+
+    auto& lit = formatArg->as<StringLiteral>();
+    const auto str = lit.getValue();
+    const size_t len = str.size();
+    for (size_t i = 0; i < len;) {
+        if (str[i++] != '%')
+            continue;
+
+        // %% matches a single % in the input.
+        const size_t start = i - 1;
+        if (i < len && str[i] == '%') {
+            i++;
+            continue;
+        }
+
+        // An optional assignment suppression character followed by
+        // an optional maximum field width.
+        bool suppress = false;
+        if (i < len && str[i] == '*') {
+            suppress = true;
+            i++;
+        }
+
+        while (i < len && isDecimalDigit(str[i]))
+            i++;
+
+        if (i == len) {
+            context.addDiag(diag::MissingFormatSpecifier, getStringRange(lit, start, i - start));
+            break;
+        }
+
+        const char spec = str[i++];
+        auto range = getStringRange(lit, start, i - start);
+        if (std::string_view("bodhxcefgtuzvsm").find(charToLower(spec)) == std::string_view::npos) {
+            context.addDiag(diag::UnknownFormatSpecifier, range) << spec;
+            return false;
+        }
+
+        // Suppressed conversions don't consume an argument.
+        if (suppress)
+            continue;
+
+        if (argIt == args.end()) {
+            context.addDiag(diag::FormatNoArgument, range) << spec;
+            continue;
+        }
+
+        auto arg = *argIt++;
+        if (arg->bad())
+            return false;
+
+        auto& type = *arg->type;
+        if (!isValidScanTarget(type, spec) && !isFromTypeParam(type))
+            context.addDiag(diag::FormatMismatchedType, arg->sourceRange) << type << spec << range;
+    }
+
+    if (argIt != args.end()) {
+        // Excess arguments are ignored [21.3.4.3].
+        context.addDiag(diag::FormatTooManyArgs, (*argIt)->sourceRange);
+    }
+
+    return true;
+}
+
+bool FmtHelpers::checkValuePlusArgs(const ASTContext& context, const Expression& formatArg,
+                                    const Expression& target) {
+    if (formatArg.kind != ExpressionKind::StringLiteral)
+        return true;
+
+    // The user string is a plusarg name followed by a format string, which
+    // is the same as for $display but limited to a few specifiers [21.6].
+    auto& lit = formatArg.as<StringLiteral>();
+    std::optional<char> foundSpec;
+    SourceRange specRange;
+    bool ok = true;
+    bool tooMany = false;
+    bool parseOk = SFormat::parse(
+        lit.getValue(), [](std::string_view) {},
+        [&](char spec, size_t offset, size_t len, const SFormat::FormatOptions&) {
+            auto range = getStringRange(lit, offset, len);
+            switch (charToLower(spec)) {
+                case 'd':
+                case 'o':
+                case 'h':
+                case 'x':
+                case 'b':
+                case 'e':
+                case 'f':
+                case 'g':
+                case 's':
+                    break;
+                default:
+                    context.addDiag(diag::PlusArgsInvalidFormat, range) << spec;
+                    ok = false;
+                    return;
+            }
+
+            if (foundSpec) {
+                if (!tooMany)
+                    context.addDiag(diag::PlusArgsFormatCount, range);
+                tooMany = true;
+                return;
+            }
+
+            foundSpec = spec;
+            specRange = range;
+        },
+        [&](DiagCode code, size_t offset, size_t len, std::optional<char> specifier) {
+            auto& diag = context.addDiag(code, getStringRange(lit, offset, len));
+            if (specifier)
+                diag << *specifier;
+        });
+
+    if (!ok || !parseOk)
+        return false;
+
+    if (!foundSpec) {
+        context.addDiag(diag::PlusArgsFormatCount, formatArg.sourceRange);
+        return true;
+    }
+
+    auto& type = *target.type;
+    if (!isValidScanTarget(type, *foundSpec) && !isFromTypeParam(type))
+        context.addDiag(diag::FormatMismatchedType, target.sourceRange)
+            << type << *foundSpec << specRange;
 
     return true;
 }
