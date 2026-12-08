@@ -958,6 +958,30 @@ void SystemTimingCheckSymbol::resolve() const {
                 auto& expr = Expression::bindArgument(comp.getLogicType(), ArgumentDirection::Out,
                                                       {}, exprSyntax, nonContinuous);
                 argBuf.emplace_back(expr);
+
+                // The notifier is a variable declared in the module where the timing
+                // check is invoked, and is toggled between 0, 1, x, and z [31.6].
+                auto& lval = expr.kind == ExpressionKind::Assignment
+                                 ? expr.as<AssignmentExpression>().left()
+                                 : expr;
+                if (auto sym = lval.getSymbolReference(); sym && !lval.bad()) {
+                    auto& type = lval.type->getCanonicalType();
+                    if (!type.isIntegral()) {
+                        auto& diag = context.addDiag(diag::NotifierType, lval.sourceRange);
+                        diag << sym->name << *lval.type;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                    else if (sym->getParentScope() != parentParent) {
+                        auto& diag = context.addDiag(diag::NotifierNotLocal, lval.sourceRange);
+                        diag << sym->name;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                    else if (type.getBitWidth() > 1) {
+                        auto& diag = context.addDiag(diag::NotifierWidth, lval.sourceRange);
+                        diag << sym->name << *lval.type;
+                        diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    }
+                }
                 break;
             }
             case SystemTimingCheckArgDef::Event:

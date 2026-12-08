@@ -3117,3 +3117,47 @@ endmodule
     CHECK(diags[0].code == diag::TimeScaleRepeatAdds);
     CHECK(diags[1].code == diag::TimeScaleRepeatAdds);
 }
+
+TEST_CASE("Timing check notifier type and location") {
+    auto tree = SyntaxTree::fromText(R"(
+logic unit_n;
+package p;
+    logic pn;
+endpackage
+
+module m(input data, clk);
+    import p::*;
+    reg [3:0] nv;
+    real nr;
+    bit nb;
+    reg n1;
+    logic n2;
+    specify
+        $setup(data, posedge clk, 10, nv);
+        $setup(data, posedge clk, 10, nr);
+        $setup(data, posedge clk, 10, unit_n);
+        $setup(data, posedge clk, 10, pn);
+        $hold(posedge clk, data, 10, nb);
+        $hold(posedge clk, data, 10, n1);
+        $width(posedge clk, 10, 0, n2);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    SmallVector<DiagCode> codes;
+    for (auto& diag : compilation.getAllDiagnostics()) {
+        if (diag.code == diag::NotifierWidth || diag.code == diag::NotifierType ||
+            diag.code == diag::NotifierNotLocal || diag.isError()) {
+            codes.push_back(diag.code);
+        }
+    }
+
+    REQUIRE(codes.size() == 4);
+    CHECK(codes[0] == diag::NotifierWidth);
+    CHECK(codes[1] == diag::NotifierType);
+    CHECK(codes[2] == diag::NotifierNotLocal);
+    CHECK(codes[3] == diag::NotifierNotLocal);
+}

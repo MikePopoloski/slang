@@ -1925,6 +1925,19 @@ module m;
 endmodule
 ```
 
+-Wnotifier-width
+A timing check notifier is toggled between 0, 1, x, and z when a violation
+occurs, so it is expected to be a single-bit variable. This warning is issued
+for notifiers that are wider than one bit.
+```
+module m(input d, clk);
+    reg [3:0] n;
+    specify
+        $setup(d, posedge clk, 10, n);
+    endspecify
+endmodule
+```
+
 -Wudp-init-val-form
 The initial value of a sequential primitive's output must be written as one of
 1'b0, 1'b1, 1'bx, 1, or 0. Some tools accept other spellings of the same value,

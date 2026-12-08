@@ -529,6 +529,8 @@ error ParallelPathWidth "parallel specify path source type {} has different widt
 error UnknownSystemTimingCheck "unknown system timing check '{}'"
 error TimingCheckEventNotAllowed "timing check event expression not allowed for this argument"
 error InvalidTimingCheckNotifierArg "invalid timing check argument; expecting a notifier variable name"
+error NotifierType "timing check notifier '{}' must be an integral variable, not {}"
+error NotifierNotLocal "timing check notifier '{}' must be declared in the module containing the timing check"
 error InvalidTimingCheckDelayedArg "invalid timing check argument; expecting a delayed signal name, not a concatenation"
 error TimingCheckEventEdgeRequired "'{}' event argument requires an edge trigger"
 error NoChangeEdgeRequired "trigger for first argument to '$nochange' must be posedge or negedge only"
@@ -637,6 +639,7 @@ warning automatic-class-property AutomaticClassProperty "class properties cannot
 warning timescale-repeat-adds TimeScaleRepeatAdds "repeated time scale declaration must match a previous declaration and cannot add a time {}"
 warning udp-row-conflict UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
 warning udp-init-val-form PrimitiveInitValForm "initial value for a primitive output must be written as 1'b0, 1'b1, 1'bx, 1, or 0"
+warning notifier-width NotifierWidth "timing check notifier '{}' of type {} is wider than one bit"
 
 subsystem Expressions
 error BadUnaryExpression "invalid operand type {} to unary expression"
@@ -1398,7 +1401,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
                   ifnone-edge-sensitive edge-path-no-data-source timescale-repeat-adds
-                  udp-row-conflict udp-init-val-form
+                  udp-row-conflict udp-init-val-form notifier-width
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
