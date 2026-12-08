@@ -3689,6 +3689,12 @@ MemberSyntax* Parser::parseSpecifyItem() {
                 addDiag(diag::IfNoneEdgeSensitive, keyword.range())
                     << path.desc->suffix->sourceRange();
             }
+            else if (path.desc->edgeIdentifier) {
+                // An edge identifier also makes this an edge-sensitive path; only
+                // simple module paths are allowed with ifnone [30.4.4.4].
+                addDiag(diag::IfNoneEdgeSensitive, keyword.range())
+                    << path.desc->edgeIdentifier.range();
+            }
 
             return &factory.ifNonePathDeclaration(nullptr, keyword, path);
         }

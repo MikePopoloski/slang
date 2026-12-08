@@ -1891,6 +1891,17 @@ A DPI import task is marked 'pure', which is disallowed by SystemVerilog.
 import "DPI-C" pure task func(logic [3:0] a);
 ```
 
+-Wifnone-edge-sensitive
+The LRM only allows simple module paths to be described with an ifnone
+condition, but some tools accept edge-sensitive paths there as well.
+```
+module m(input clk, d, output q);
+    specify
+        ifnone (posedge clk => (q : d)) = 1;
+    endspecify
+endmodule
+```
+
 -Wspecify-condition-expr
 State-dependent path conditions in specify blocks are restricted to a subset of expression
 types and operators (see Table 30-1 in the LRM for the list of valid operators).

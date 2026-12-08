@@ -829,6 +829,27 @@ endmodule
     CHECK(diagnostics[13].code == diag::EdgeDescWrongKeyword);
 }
 
+TEST_CASE("ifnone paths with edge identifiers") {
+    auto& text = R"(
+module m(input clk, d, output out);
+    specify
+        ifnone (posedge clk => out) = 1;
+        ifnone (negedge clk *> out) = 1;
+        ifnone (edge clk => out) = 1;
+        if (d) (clk => out) = 2;
+        ifnone (clk => out) = 1;
+    endspecify
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 3);
+    CHECK(diagnostics[0].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[1].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[2].code == diag::IfNoneEdgeSensitive);
+}
+
 TEST_CASE("PATHPULSE$ specparams") {
     auto& text = R"(
 module m;
