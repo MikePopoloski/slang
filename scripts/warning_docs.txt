@@ -1902,6 +1902,18 @@ module m(input clk, d, output q);
 endmodule
 ```
 
+-Wedge-path-no-data-source
+An edge identifier (posedge, negedge, or edge) on a specify path is only allowed
+on edge-sensitive paths, which the LRM grammar requires to have a data source
+expression. Some tools accept edge identifiers on simple paths anyway.
+```
+module m(input clk, d, output q);
+    specify
+        (posedge clk => q) = 1;
+    endspecify
+endmodule
+```
+
 -Wspecify-condition-expr
 State-dependent path conditions in specify blocks are restricted to a subset of expression
 types and operators (see Table 30-1 in the LRM for the list of valid operators).

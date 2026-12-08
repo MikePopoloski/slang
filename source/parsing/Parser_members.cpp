@@ -3506,6 +3506,11 @@ PathDeclarationSyntax& Parser::parsePathDeclaration() {
         auto outputs = parsePathTerminals();
         suffix = &factory.simplePathSuffix(outputs);
         checkTerminals(outputs, isFull);
+
+        // Edge identifiers are only allowed on edge-sensitive paths,
+        // which require a data source expression [A.7.2].
+        if (edge)
+            addDiag(diag::EdgePathNoDataSource, edge.range()) << suffix->sourceRange();
     }
 
     auto closeParen = expect(TokenKind::CloseParenthesis);
@@ -3688,12 +3693,6 @@ MemberSyntax* Parser::parseSpecifyItem() {
             if (path.desc->suffix->kind == SyntaxKind::EdgeSensitivePathSuffix) {
                 addDiag(diag::IfNoneEdgeSensitive, keyword.range())
                     << path.desc->suffix->sourceRange();
-            }
-            else if (path.desc->edgeIdentifier) {
-                // An edge identifier also makes this an edge-sensitive path; only
-                // simple module paths are allowed with ifnone [30.4.4.4].
-                addDiag(diag::IfNoneEdgeSensitive, keyword.range())
-                    << path.desc->edgeIdentifier.range();
             }
 
             return &factory.ifNonePathDeclaration(nullptr, keyword, path);

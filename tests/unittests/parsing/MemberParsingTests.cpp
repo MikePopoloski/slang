@@ -812,7 +812,7 @@ endmodule
 
     parseCompilationUnit(text);
 
-    REQUIRE(diagnostics.size() == 14);
+    REQUIRE(diagnostics.size() == 15);
     CHECK(diagnostics[0].code == diag::InvalidEdgeDescriptor);
     CHECK(diagnostics[1].code == diag::ExpectedToken);
     CHECK(diagnostics[2].code == diag::InvalidEdgeDescriptor);
@@ -821,21 +821,24 @@ endmodule
     CHECK(diagnostics[5].code == diag::ExpectedPathOp);
     CHECK(diagnostics[6].code == diag::ExpectedPathOp);
     CHECK(diagnostics[7].code == diag::ExpectedPathOp);
-    CHECK(diagnostics[8].code == diag::MultipleParallelTerminals);
+    CHECK(diagnostics[8].code == diag::EdgePathNoDataSource);
     CHECK(diagnostics[9].code == diag::MultipleParallelTerminals);
-    CHECK(diagnostics[10].code == diag::WrongSpecifyDelayCount);
-    CHECK(diagnostics[11].code == diag::IfNoneEdgeSensitive);
-    CHECK(diagnostics[12].code == diag::TooManyEdgeDescriptors);
-    CHECK(diagnostics[13].code == diag::EdgeDescWrongKeyword);
+    CHECK(diagnostics[10].code == diag::MultipleParallelTerminals);
+    CHECK(diagnostics[11].code == diag::WrongSpecifyDelayCount);
+    CHECK(diagnostics[12].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[13].code == diag::TooManyEdgeDescriptors);
+    CHECK(diagnostics[14].code == diag::EdgeDescWrongKeyword);
 }
 
-TEST_CASE("ifnone paths with edge identifiers") {
+TEST_CASE("Specify edge identifiers require a data source") {
     auto& text = R"(
 module m(input clk, d, output out);
     specify
-        ifnone (posedge clk => out) = 1;
-        ifnone (negedge clk *> out) = 1;
+        (posedge clk => out) = 1;
+        (negedge clk *> out) = 1;
         ifnone (edge clk => out) = 1;
+        ifnone (posedge clk => (out : d)) = 1;
+        (posedge clk => (out : d)) = 1;
         if (d) (clk => out) = 2;
         ifnone (clk => out) = 1;
     endspecify
@@ -844,10 +847,11 @@ endmodule
 
     parseCompilationUnit(text);
 
-    REQUIRE(diagnostics.size() == 3);
-    CHECK(diagnostics[0].code == diag::IfNoneEdgeSensitive);
-    CHECK(diagnostics[1].code == diag::IfNoneEdgeSensitive);
-    CHECK(diagnostics[2].code == diag::IfNoneEdgeSensitive);
+    REQUIRE(diagnostics.size() == 4);
+    CHECK(diagnostics[0].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[1].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[2].code == diag::EdgePathNoDataSource);
+    CHECK(diagnostics[3].code == diag::IfNoneEdgeSensitive);
 }
 
 TEST_CASE("PATHPULSE$ specparams") {

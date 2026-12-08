@@ -340,6 +340,7 @@ warning qualifiers-on-out-of-block QualifiersOnOutOfBlock "qualifiers are not al
 warning initializer-required InitializerRequired "initializer expression required"
 warning package-import-in-class PackageImportInClass "package import not allowed in class declaration"
 warning ifnone-edge-sensitive IfNoneEdgeSensitive "ifnone specify path cannot be an edge-sensitive path"
+warning edge-path-no-data-source EdgePathNoDataSource "edge-sensitive specify path requires a data source expression"
 note NoteToMatchThis "to match this '{}'"
 note NoteLastBlockStarted "last complete block started here"
 note NoteLastBlockEnded "and ended here"
@@ -1391,7 +1392,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   negative-timing-limit bad-procedural-force duplicate-defparam implicit-port-type-mismatch
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
-                  ifnone-edge-sensitive
+                  ifnone-edge-sensitive edge-path-no-data-source
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
@@ -1477,7 +1478,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          nonstandard-pattern-context randomize-override-visibility
                          bind-type-not-found format-type format-unspecified-type format-no-arg
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
-                         nonstandard-stream-size-cast ifnone-edge-sensitive }
+                         nonstandard-stream-size-cast ifnone-edge-sensitive
+                         edge-path-no-data-source }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
