@@ -679,6 +679,24 @@ endmodule
     CHECK(diagnostics[4].code == diag::DriveStrengthHighZ);
 }
 
+TEST_CASE("Net type followed by reg in port declarations") {
+    auto& text = R"(
+module m(inout wire reg p, input tri logic q);
+endmodule
+
+module n(a, b);
+    inout wire reg a;
+    output wire logic b;
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::RegAfterNettype);
+    CHECK(diagnostics[1].code == diag::RegAfterNettype);
+}
+
 TEST_CASE("Gate strength errors") {
     auto& text = R"(
 module m;

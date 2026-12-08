@@ -221,6 +221,9 @@ PortHeaderSyntax& Parser::parsePortHeader(Token constKeyword, Token direction,
     if (!constKeyword && !staticKeyword) {
         if (isNetType(kind)) {
             auto netType = consume();
+            if (peek(TokenKind::RegKeyword))
+                addDiag(diag::RegAfterNettype, peek().location());
+
             auto& dataType = parseDataType(TypeOptions::AllowImplicit);
 
             if (netType.kind == TokenKind::InterconnectKeyword &&
