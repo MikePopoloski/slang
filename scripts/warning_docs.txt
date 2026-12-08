@@ -1925,6 +1925,20 @@ module m;
 endmodule
 ```
 
+-Wudp-init-val-form
+The initial value of a sequential primitive's output must be written as one of
+1'b0, 1'b1, 1'bx, 1, or 0. Some tools accept other spellings of the same value,
+such as a different base, an unsized based literal, or a parenthesized value.
+```
+primitive p(output reg q, input a);
+    initial q = 1'h1;
+    table
+        0 : ? : 1;
+        1 : ? : 0;
+    endtable
+endprimitive
+```
+
 -Wudp-row-conflict
 Two rows in a primitive table match the same combination of inputs (including
 edges and the current state) but specify different output values. A '-' output

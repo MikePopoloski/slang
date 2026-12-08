@@ -1460,6 +1460,26 @@ static void checkTableRowKind(const Scope& scope, const UdpEntrySyntax& entry, b
     }
 }
 
+// Checks whether the given expression is written in one of the forms allowed
+// for a UDP initial value: 1'b0, 1'b1, 1'bx (in any case), 1, or 0 [A.5.3].
+static bool isUdpInitValSyntax(const ExpressionSyntax& syntax) {
+    if (syntax.kind == SyntaxKind::IntegerLiteralExpression) {
+        auto text = syntax.as<LiteralExpressionSyntax>().literal.rawText();
+        return text == "0"sv || text == "1"sv;
+    }
+
+    if (syntax.kind == SyntaxKind::IntegerVectorExpression) {
+        auto& ive = syntax.as<IntegerVectorExpressionSyntax>();
+        auto base = ive.base.rawText();
+        auto value = ive.value.rawText();
+        return ive.size.rawText() == "1"sv && (base == "'b"sv || base == "'B"sv) &&
+               value.size() == 1 &&
+               (value[0] == '0' || value[0] == '1' || value[0] == 'x' || value[0] == 'X');
+    }
+
+    return false;
+}
+
 PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
                                              const UdpDeclarationSyntax& syntax) {
     auto& comp = scope.getCompilation();
@@ -1694,6 +1714,8 @@ PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
 
                 if (!prim->initVal)
                     scope.addDiag(diag::PrimitiveInitVal, expr.sourceRange);
+                else if (!isUdpInitValSyntax(*initExpr))
+                    scope.addDiag(diag::PrimitiveInitValForm, expr.sourceRange);
             }
         }
 

@@ -636,6 +636,7 @@ warning const-reassign ConstVarReassign "instance constant '{}' is assigned more
 warning automatic-class-property AutomaticClassProperty "class properties cannot be declared 'automatic'"
 warning timescale-repeat-adds TimeScaleRepeatAdds "repeated time scale declaration must match a previous declaration and cannot add a time {}"
 warning udp-row-conflict UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
+warning udp-init-val-form PrimitiveInitValForm "initial value for a primitive output must be written as 1'b0, 1'b1, 1'bx, 1, or 0"
 
 subsystem Expressions
 error BadUnaryExpression "invalid operand type {} to unary expression"
@@ -1397,7 +1398,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
                   ifnone-edge-sensitive edge-path-no-data-source timescale-repeat-adds
-                  udp-row-conflict
+                  udp-row-conflict udp-init-val-form
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
@@ -1484,7 +1485,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          bind-type-not-found format-type format-unspecified-type format-no-arg
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
                          nonstandard-stream-size-cast ifnone-edge-sensitive
-                         edge-path-no-data-source timescale-repeat-adds udp-row-conflict }
+                         edge-path-no-data-source timescale-repeat-adds udp-row-conflict
+                         udp-init-val-form }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
