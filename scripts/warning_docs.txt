@@ -1925,6 +1925,21 @@ module m;
 endmodule
 ```
 
+-Wudp-row-conflict
+Two rows in a primitive table match the same combination of inputs (including
+edges and the current state) but specify different output values. A '-' output
+means the next state is the same as the current state, so it conflicts with an
+overlapping row whenever that row specifies a different value for one of the
+current states they share. Some tools accept such tables anyway.
+```
+primitive p(output reg o, input a, b);
+    table
+        1 0 : ? : - ;
+        1 0 : 1 : 0 ;
+    endtable
+endprimitive
+```
+
 -Wspecify-condition-expr
 State-dependent path conditions in specify blocks are restricted to a subset of expression
 types and operators (see Table 30-1 in the LRM for the list of valid operators).

@@ -1215,23 +1215,39 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
     if (!outputChar)
         return;
 
-    auto matchOutput = [](char state1, char output1, char output2) -> bool {
-        if (output1 != '-')
-            return false;
-
-        switch (state1) {
+    // Checks whether the given state char covers the given concrete state value.
+    auto stateCovers = [](char state, char value) -> bool {
+        switch (state) {
             case '0':
             case '1':
             case 'x':
-                return output2 == state1;
+                return state == value;
             case 'b':
-                return output2 == '0' || output2 == '1';
+                return value == '0' || value == '1';
             case '?':
-                return output2 == '0' || output2 == '1' || output2 == 'x';
+                return true;
             default:
-                // Can happen if e.g. the UDP doesn't have a state char (combinational).
                 return false;
         }
+    };
+
+    // Two rows with overlapping inputs conflict if, for any current state value
+    // that both rows cover, they produce a different next state. A '-' output
+    // means the next state is the same as the current state.
+    auto outputsConflict = [&](char state1, char output1, char state2, char output2) -> bool {
+        if (!state1 || !state2)
+            return output1 != output2;
+
+        for (char value : {'0', '1', 'x'}) {
+            if (!stateCovers(state1, value) || !stateCovers(state2, value))
+                continue;
+
+            auto next1 = output1 == '-' ? value : output1;
+            auto next2 = output2 == '-' ? value : output2;
+            if (next1 != next2)
+                return true;
+        }
+        return false;
     };
 
     SmallVector<const UdpEntrySyntax*> conflicts;
@@ -1242,9 +1258,7 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
             // otherwise it's just silently ignored.
             auto existingOutput = getOutputChar(existing->next);
             auto existingState = getStateChar(existing->current);
-            if (existingOutput != outputChar &&
-                !matchOutput(existingState, existingOutput, outputChar) &&
-                !matchOutput(stateChar, outputChar, existingOutput)) {
+            if (outputsConflict(existingState, existingOutput, stateChar, outputChar)) {
                 auto& diag = scope.addDiag(diag::UdpDupDiffOutput, syntax.sourceRange());
                 diag.addNote(diag::NotePreviousDefinition, existing->sourceRange());
                 return;
