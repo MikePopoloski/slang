@@ -522,6 +522,7 @@ error InvalidSpecifyPath "specify path must be a simple reference to a module po
 error SpecifyPathMultiDim "specify path references can only have a single select dimension"
 error InvalidSpecifyType "specify path terminal '{}' has non-integral type {}"
 error InvalidSpecifySource "specify path source '{}' must be an 'input' or 'inout' net or modport port"
+error SpecifyTerminalRef "'{}' has ref access and cannot be used as a terminal in a specify block"
 error InvalidSpecifyDest "specify path destination '{}' must be an 'output' or 'inout' net, variable, or modport port"
 error ParallelPathWidth "parallel specify path source type {} has different width than destination type {}"
 error UnknownSystemTimingCheck "unknown system timing check '{}'"

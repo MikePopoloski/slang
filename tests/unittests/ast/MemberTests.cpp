@@ -2116,7 +2116,7 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 18);
+    REQUIRE(diags.size() == 19);
     CHECK(diags[0].code == diag::InvalidSpecifyDest);
     CHECK(diags[1].code == diag::SpecifyBlockParam);
     CHECK(diags[2].code == diag::InvalidSpecifyPath);
@@ -2124,17 +2124,72 @@ endmodule
     CHECK(diags[4].code == diag::InvalidSpecifyType);
     CHECK(diags[5].code == diag::InvalidSpecifySource);
     CHECK(diags[6].code == diag::InvalidSpecifyDest);
-    CHECK(diags[7].code == diag::InvalidSpecifyPath);
-    CHECK(diags[8].code == diag::ParallelPathWidth);
-    CHECK(diags[9].code == diag::DelayNotNumeric);
-    CHECK(diags[10].code == diag::SpecifyPathBadReference);
-    CHECK(diags[11].code == diag::SpecifyPathConditionExpr);
+    CHECK(diags[7].code == diag::SpecifyTerminalRef);
+    CHECK(diags[8].code == diag::InvalidSpecifyPath);
+    CHECK(diags[9].code == diag::ParallelPathWidth);
+    CHECK(diags[10].code == diag::DelayNotNumeric);
+    CHECK(diags[11].code == diag::SpecifyPathBadReference);
     CHECK(diags[12].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[13].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[14].code == diag::SpecifyPathConditionExpr);
     CHECK(diags[15].code == diag::SpecifyPathConditionExpr);
-    CHECK(diags[16].code == diag::InvalidSpecifySource);
-    CHECK(diags[17].code == diag::InvalidSpecifyDest);
+    CHECK(diags[16].code == diag::SpecifyPathConditionExpr);
+    CHECK(diags[17].code == diag::InvalidSpecifySource);
+    CHECK(diags[18].code == diag::InvalidSpecifyDest);
+}
+
+TEST_CASE("Ref ports cannot be specify terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+interface itf;
+    logic c, r;
+    wire w, o;
+    modport flop (input c, ref r);
+    modport flopin (input c, input r);
+endinterface
+
+module m1 (itf.flop ch);
+    specify
+        $setup(ch.r, posedge ch.c, 1);
+    endspecify
+endmodule
+
+module m2 (itf ch);
+    specify
+        (ch.w => ch.r) = 1;
+        $hold(posedge ch.w, ch.r, 1);
+        (ch.w => ch.o) = 1;
+    endspecify
+endmodule
+
+module m3 (ref logic r, input logic c);
+    specify
+        $setup(r, posedge c, 1);
+    endspecify
+endmodule
+
+module m4 (itf.flopin ch);
+    specify
+        $setup(ch.r, posedge ch.c, 1);
+    endspecify
+endmodule
+
+module top;
+    itf i();
+    logic r, c;
+    m1 u1(i);
+    m2 u2(i);
+    m3 u3(r, c);
+    m4 u4(i);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::SpecifyTerminalRef);
 }
 
 TEST_CASE("Specify path terminal selects must be constant") {

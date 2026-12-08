@@ -82,9 +82,20 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
         return false;
     }
 
+    // A ref port cannot be used as a terminal in a specify block [25.6].
+    auto reportRef = [&] {
+        auto& diag = specifyParent.addDiag(diag::SpecifyTerminalRef, sourceRange) << terminal.name;
+        diag.addNote(diag::NoteDeclarationHere, terminal.location);
+    };
+
     if (terminal.kind == SymbolKind::ModportPort) {
         // Check that the modport port has the correct direction.
         auto portDir = terminal.as<ModportPortSymbol>().direction;
+        if (portDir == ArgumentDirection::Ref) {
+            reportRef();
+            return false;
+        }
+
         if (portDir != ArgumentDirection::InOut &&
             ((dir == SpecifyTerminalDir::Input && portDir != ArgumentDirection::In) ||
              (dir == SpecifyTerminalDir::Output && portDir != ArgumentDirection::Out))) {
@@ -102,8 +113,13 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
         terminalParent.as<InstanceBodySymbol>().getDefinition().definitionKind ==
             DefinitionKind::Interface) {
         // If the signal is part of an interface then the only way we could have accessed
-        // it is through an interface port, in which case the direction is "inout" and
-        // therefore fine no matter whether this is an input or output terminal.
+        // it is through an interface port without a modport. Nets in such an interface
+        // have inout access, which is fine no matter whether this is an input or output
+        // terminal, but variables have ref access, which is not allowed [25.3.2].
+        if (terminal.kind == SymbolKind::Variable) {
+            reportRef();
+            return false;
+        }
         return true;
     }
 
@@ -112,6 +128,14 @@ bool SpecifyBlockSymbol::checkPathTerminal(const ValueSymbol& terminal, const Ty
     if (&terminalParent != &specifyParent.asSymbol()) {
         specifyParent.addDiag(diag::InvalidSpecifyPath, sourceRange);
         return false;
+    }
+
+    for (auto portRef = terminal.getFirstPortBackref(); portRef;
+         portRef = portRef->getNextBackreference()) {
+        if (portRef->port->direction == ArgumentDirection::Ref) {
+            reportRef();
+            return false;
+        }
     }
 
     if (dir == SpecifyTerminalDir::Both)
