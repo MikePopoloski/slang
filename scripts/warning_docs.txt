@@ -1914,6 +1914,17 @@ module m(input clk, d, output q);
 endmodule
 ```
 
+-Wtimescale-repeat-adds
+A time units declaration that repeats a previous one must match it exactly, so it
+cannot add a time unit or precision that wasn't previously declared. Some tools
+accept such declarations and use the newly added value.
+```
+module m;
+    timeunit 1ns;
+    timeunit 1ns/1ps;
+endmodule
+```
+
 -Wspecify-condition-expr
 State-dependent path conditions in specify blocks are restricted to a subset of expression
 types and operators (see Table 30-1 in the LRM for the list of valid operators).

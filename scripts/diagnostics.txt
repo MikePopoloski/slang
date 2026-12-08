@@ -635,6 +635,7 @@ warning ref-arg-automatic RefArgAutomaticFunc "'ref' arguments can only be used 
 warning prefer-localparam PreferLocalparam "prefer 'localparam' because parameter cannot be overridden in this context"
 warning const-reassign ConstVarReassign "instance constant '{}' is assigned more than once in the constructor"
 warning automatic-class-property AutomaticClassProperty "class properties cannot be declared 'automatic'"
+warning timescale-repeat-adds TimeScaleRepeatAdds "repeated time scale declaration must match a previous declaration and cannot add a time {}"
 
 subsystem Expressions
 error BadUnaryExpression "invalid operand type {} to unary expression"
@@ -1393,7 +1394,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   negative-timing-limit bad-procedural-force duplicate-defparam implicit-port-type-mismatch
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
-                  ifnone-edge-sensitive edge-path-no-data-source
+                  ifnone-edge-sensitive edge-path-no-data-source timescale-repeat-adds
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
@@ -1480,14 +1481,14 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          bind-type-not-found format-type format-unspecified-type format-no-arg
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
                          nonstandard-stream-size-cast ifnone-edge-sensitive
-                         edge-path-no-data-source }
+                         edge-path-no-data-source timescale-repeat-adds }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
                      nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
-                     nonstandard-null-edge }
+                     nonstandard-null-edge timescale-repeat-adds }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

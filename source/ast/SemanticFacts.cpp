@@ -289,7 +289,10 @@ void SemanticFacts::populateTimeScale(TimeScale& timeScale, const Scope& scope,
                                       std::optional<SourceRange>& unitsRange,
                                       std::optional<SourceRange>& precisionRange, bool isFirst) {
     bool errored = false;
-    auto handle = [&](Token token, std::optional<SourceRange>& prevRange, TimeScaleValue& value) {
+    std::optional<SourceRange> repeatRange;
+    SmallVector<std::pair<Token, bool>, 2> newValues;
+    auto handle = [&](Token token, std::optional<SourceRange>& prevRange, TimeScaleValue& value,
+                      bool isUnit) {
         // If there were syntax errors just bail out, diagnostics have already been issued.
         if (token.isMissing() || token.kind != TokenKind::TimeLiteral)
             return;
@@ -308,8 +311,10 @@ void SemanticFacts::populateTimeScale(TimeScale& timeScale, const Scope& scope,
                 diag.addNote(diag::NotePreviousDefinition, *prevRange);
                 errored = true;
             }
+            repeatRange = *prevRange;
         }
         else {
+            newValues.emplace_back(token, isUnit);
             // The first time scale declarations must be the first elements in the parent scope.
             if (!isFirst && !errored) {
                 scope.addDiag(diag::TimeScaleFirstInScope, token.range());
@@ -322,12 +327,23 @@ void SemanticFacts::populateTimeScale(TimeScale& timeScale, const Scope& scope,
     };
 
     if (syntax.keyword.kind == TokenKind::TimeUnitKeyword) {
-        handle(syntax.time, unitsRange, timeScale.base);
+        handle(syntax.time, unitsRange, timeScale.base, true);
         if (syntax.divider)
-            handle(syntax.divider->value, precisionRange, timeScale.precision);
+            handle(syntax.divider->value, precisionRange, timeScale.precision, false);
     }
     else {
-        handle(syntax.time, precisionRange, timeScale.precision);
+        handle(syntax.time, precisionRange, timeScale.precision, false);
+    }
+
+    // A repeated time units declaration must match a previous declaration,
+    // so it can't also introduce a value that wasn't previously declared [23.2.4].
+    if (repeatRange && !errored) {
+        for (auto& [token, isUnit] : newValues) {
+            auto& diag = scope.addDiag(diag::TimeScaleRepeatAdds, token.range());
+            diag << (isUnit ? "unit"sv : "precision"sv);
+            diag.addNote(diag::NotePreviousDefinition, *repeatRange);
+            errored = true;
+        }
     }
 
     if (!errored && unitsRange && precisionRange && timeScale.precision > timeScale.base) {

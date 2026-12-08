@@ -3082,3 +3082,38 @@ endmodule
     CHECK(pp.getPathSource());
     CHECK(pp.getPathDest());
 }
+
+TEST_CASE("Repeated time units declarations cannot add values") {
+    auto tree = SyntaxTree::fromText(R"(
+module a;
+    timeunit 1ns;
+    timeunit 1ns/1ps;
+endmodule
+
+module b;
+    timeprecision 1ps;
+    timeunit 1ns/1ps;
+endmodule
+
+module c;
+    timeunit 1ns;
+    timeprecision 1ps;
+    timeunit 1ns;
+    timeprecision 1ps;
+endmodule
+
+module d;
+    timeunit 1ns/1ps;
+    timeunit 1ns/1ps;
+    timeprecision 1ps;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::TimeScaleRepeatAdds);
+    CHECK(diags[1].code == diag::TimeScaleRepeatAdds);
+}
