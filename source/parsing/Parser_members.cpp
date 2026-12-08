@@ -3264,6 +3264,7 @@ UdpEntrySyntax& Parser::parseUdpEntry() {
             switch (raw[0]) {
                 case '?':
                 case 'b':
+                case 'B':
                     if (isOutput)
                         addDiag(diag::UdpInvalidOutput, tok.location()) << raw[0];
                     break;

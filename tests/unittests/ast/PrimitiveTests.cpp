@@ -1061,3 +1061,33 @@ endmodule
     }
     CHECK(count == 5);
 }
+
+TEST_CASE("UDP uppercase B in output field") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(o, a, b);
+    output o;
+    input a, b;
+    table
+        0 1 : B ;
+        0 B : 1 ;
+    endtable
+endprimitive
+
+primitive p2(o, a, b);
+    output o;
+    reg o;
+    input a, b;
+    table
+        0 1 : 0 : B ;
+    endtable
+endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UdpInvalidOutput);
+    CHECK(diags[1].code == diag::UdpInvalidOutput);
+}
