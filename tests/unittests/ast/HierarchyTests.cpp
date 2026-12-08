@@ -1917,6 +1917,40 @@ endmodule
     CHECK(diags[7].code == diag::InvalidInstanceForParent);
 }
 
+TEST_CASE("Bind targets must be modules or interfaces; programs cannot be bound into interfaces") {
+    auto tree = SyntaxTree::fromText(R"(
+program p(input logic a); endprogram
+program pg; endprogram
+checker ck(logic a); endchecker
+interface tif; logic a = 0; endinterface
+interface other; endinterface
+
+module top;
+    tif t1();
+    pg pi();
+endmodule
+
+bind tif p bp1(a);
+bind top.t1 p bp2(a);
+bind tif: top.t1 p bp3(a);
+bind pg ck c1(1'b0);
+
+bind tif ck bc(a);
+bind tif other o();
+bind top p bp4(1'b0);
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::BindIntoInterface);
+    CHECK(diags[1].code == diag::BindIntoInterface);
+    CHECK(diags[2].code == diag::BindIntoInterface);
+    CHECK(diags[3].code == diag::InvalidBindTarget);
+}
+
 TEST_CASE("Bind underneath another bind") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

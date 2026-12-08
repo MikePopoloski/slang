@@ -2445,8 +2445,18 @@ void Compilation::resolveBindTargets(const BindDirectiveSyntax& syntax, const Sc
                 if (!def)
                     return;
 
-                if (def->kind == SymbolKind::Definition)
-                    resolvedBind.defTarget = &def->as<DefinitionSymbol>();
+                if (def->kind == SymbolKind::Definition) {
+                    // A bind target scope shall be a module or an interface [23.11].
+                    auto& defSym = def->as<DefinitionSymbol>();
+                    if (defSym.definitionKind != DefinitionKind::Module &&
+                        defSym.definitionKind != DefinitionKind::Interface) {
+                        auto& diag = scope.addDiag(diag::InvalidBindTarget, name.range());
+                        diag << defSym.name;
+                        diag.addNote(diag::NoteDeclarationHere, defSym.location);
+                        return;
+                    }
+                    resolvedBind.defTarget = &defSym;
+                }
             }
         }
 
@@ -2467,6 +2477,32 @@ void Compilation::resolveBindTargets(const BindDirectiveSyntax& syntax, const Sc
         if (!resolvedBind.instanceDef.configRoot) {
             if (auto inst = scope.getContainingInstance(); inst && inst->parentInstance)
                 resolvedBind.resolvedConfig = inst->parentInstance->resolvedConfig;
+        }
+
+        // If the bind target is an interface, the instantiation must be
+        // an interface or a checker [23.11]. Modules can't be instantiated
+        // in interfaces at all, which is diagnosed elsewhere, so we only
+        // need to check for programs here.
+        auto instDef = resolvedBind.instanceDef.definition;
+        if (instDef && instDef->kind == SymbolKind::Definition &&
+            instDef->as<DefinitionSymbol>().definitionKind == DefinitionKind::Program) {
+            const DefinitionSymbol* ifaceTarget = nullptr;
+            if (resolvedBind.defTarget &&
+                resolvedBind.defTarget->definitionKind == DefinitionKind::Interface) {
+                ifaceTarget = resolvedBind.defTarget;
+            }
+
+            for (auto target : resolvedBind.instTargets) {
+                auto& def = target->as<InstanceSymbol>().getDefinition();
+                if (def.definitionKind == DefinitionKind::Interface)
+                    ifaceTarget = &def;
+            }
+
+            if (ifaceTarget) {
+                auto& diag = scope.addDiag(diag::BindIntoInterface, his.type.range());
+                diag << ifaceTarget->name;
+                diag.addNote(diag::NoteDeclarationHere, ifaceTarget->location);
+            }
         }
     }
 }
