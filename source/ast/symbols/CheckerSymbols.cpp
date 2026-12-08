@@ -620,10 +620,17 @@ public:
     CheckerMemberVisitor(const CheckerInstanceBodySymbol& body) : body(body) {}
 
     void handle(const ProceduralBlockSymbol& symbol) {
-        // Everything is allowed in final blocks, and implicit procedures created
-        // for assertions should be ignored.
-        if (symbol.procedureKind == ProceduralBlockKind::Final || symbol.isFromAssertion)
+        // Everything is allowed in final blocks.
+        if (symbol.procedureKind == ProceduralBlockKind::Final)
             return;
+
+        // Implicit procedures created for assertions don't have procedural
+        // restrictions, but their expressions are still subject to the
+        // restrictions on references to the enclosing scope [17.2].
+        if (symbol.isFromAssertion) {
+            visitAssertion(symbol);
+            return;
+        }
 
         if (symbol.procedureKind == ProceduralBlockKind::Always) {
             body.addDiag(diag::AlwaysInChecker, symbol.location);
@@ -723,8 +730,11 @@ public:
 
     template<std::derived_from<Statement> T>
     void handle(const T& stmt) {
-        if (!currBlock)
+        if (!currBlock) {
+            if (inAssertion)
+                visitDefault(stmt);
             return;
+        }
 
         auto notAllowed = [&] {
             auto& diag = body.addDiag(diag::InvalidStmtInChecker, stmt.sourceRange);
@@ -762,6 +772,7 @@ public:
                     break;
                 case StatementKind::ImmediateAssertion:
                 case StatementKind::ConcurrentAssertion:
+                    return visitAssertion(stmt);
                 case StatementKind::ProceduralChecker:
                     return;
                 default:
@@ -823,6 +834,7 @@ public:
                     break;
                 case StatementKind::ImmediateAssertion:
                 case StatementKind::ConcurrentAssertion:
+                    return visitAssertion(stmt);
                 case StatementKind::ProceduralChecker:
                     return;
                 default:
@@ -838,6 +850,15 @@ public:
     void handle(const InstanceSymbol&) {}
 
 private:
+    template<typename T>
+    void visitAssertion(const T& node) {
+        auto prevBlock = std::exchange(currBlock, nullptr);
+        auto prevAssertion = std::exchange(inAssertion, true);
+        visitDefault(node);
+        currBlock = prevBlock;
+        inAssertion = prevAssertion;
+    }
+
     bool isFromChecker(const Symbol& symbol) const {
         auto scope = symbol.getParentScope();
         while (scope) {
@@ -856,6 +877,7 @@ private:
     const CheckerInstanceBodySymbol& body;
     const ProceduralBlockSymbol* currBlock = nullptr;
     bool inAssignmentRhs = false;
+    bool inAssertion = false;
 };
 
 void CheckerInstanceSymbol::verifyMembers() const {
