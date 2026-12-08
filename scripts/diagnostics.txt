@@ -266,6 +266,8 @@ error CoverageBinTransSize "transition coverage bins cannot have an explicit siz
 error InterconnectTypeSyntax "interconnect nets cannot have an explicit type"
 error InterconnectDelaySyntax "interconnect net delays can only be a single value"
 error InterconnectInitializer "interconnect nets cannot have initializers"
+error InterconnectStrength "interconnect nets cannot have a drive or charge strength"
+error InterconnectExpansionHint "interconnect nets cannot be declared '{}'"
 error InvalidEdgeDescriptor "invalid edge descriptor (expected 01, 10, or x/z transitions)"
 error MultipleParallelTerminals "cannot specify multiple terminals for parallel path connection"
 error WrongSpecifyDelayCount "expected one, two, three, six, or twelve delay values assigned to module path"

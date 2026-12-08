@@ -1206,6 +1206,26 @@ endmodule
     CHECK(diagnostics[3].code == diag::InterconnectInitializer);
 }
 
+TEST_CASE("Interconnect strength and expansion hint errors") {
+    auto& text = R"(
+module m;
+    interconnect vectored [3:0] a;
+    interconnect scalared b;
+    interconnect (strong0, strong1) c;
+    interconnect (small) d;
+    interconnect [3:0] e;
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 4);
+    CHECK(diagnostics[0].code == diag::InterconnectExpansionHint);
+    CHECK(diagnostics[1].code == diag::InterconnectExpansionHint);
+    CHECK(diagnostics[2].code == diag::InterconnectStrength);
+    CHECK(diagnostics[3].code == diag::InterconnectStrength);
+}
+
 TEST_CASE("UDP ANSI ports with attributes") {
     auto& text = R"(
 primitive p1((* a *) output o, (* b, c = 1 *) input i, input j);

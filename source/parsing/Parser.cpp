@@ -747,11 +747,12 @@ MemberSyntax& Parser::parseNetDeclaration(AttrList attributes) {
     if (peek(TokenKind::RegKeyword))
         addDiag(diag::RegAfterNettype, peek().location());
 
+    const bool isInterconnect = netType.kind == TokenKind::InterconnectKeyword;
     bool hasDriveStrength = false;
     NetStrengthSyntax* strength = nullptr;
     if (peek(TokenKind::OpenParenthesis)) {
         if (isChargeStrength(peek(1).kind)) {
-            if (netType.kind != TokenKind::TriRegKeyword)
+            if (netType.kind != TokenKind::TriRegKeyword && !isInterconnect)
                 addDiag(diag::ChargeWithTriReg, peek(1).location());
 
             auto openParen = consume();
@@ -761,13 +762,20 @@ MemberSyntax& Parser::parseNetDeclaration(AttrList attributes) {
         }
         else {
             strength = parseDriveStrength();
-            hasDriveStrength = true;
+            hasDriveStrength = !isInterconnect;
         }
+
+        if (isInterconnect)
+            addDiag(diag::InterconnectStrength, strength->sourceRange());
     }
 
     Token expansionHint;
-    if (peek(TokenKind::VectoredKeyword) || peek(TokenKind::ScalaredKeyword))
+    if (peek(TokenKind::VectoredKeyword) || peek(TokenKind::ScalaredKeyword)) {
         expansionHint = consume();
+        if (isInterconnect)
+            addDiag(diag::InterconnectExpansionHint, expansionHint.range())
+                << expansionHint.valueText();
+    }
 
     auto& type = parseDataType(TypeOptions::AllowImplicit);
     auto delay = parseDelay3();
@@ -777,7 +785,7 @@ MemberSyntax& Parser::parseNetDeclaration(AttrList attributes) {
                                                             : DeclaratorOptions::None);
 
     SeparatedSyntaxList<DeclaratorSyntax> declarators(declSpan);
-    if (netType.kind == TokenKind::InterconnectKeyword) {
+    if (isInterconnect) {
         if (type.kind != SyntaxKind::ImplicitType || type.as<ImplicitTypeSyntax>().signing)
             addDiag(diag::InterconnectTypeSyntax, type.sourceRange());
 
