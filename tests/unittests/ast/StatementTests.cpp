@@ -913,6 +913,31 @@ endmodule
     CHECK(diags[3].code == diag::TimingInFuncNotAllowed);
 }
 
+TEST_CASE("Intra-assignment timing controls not allowed on compound assignments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int i;
+    event e;
+    initial begin
+        i += #1 1;
+        i -= @(e) 1;
+        i <<= repeat (2) @(e) 1;
+        i = #1 1;
+        i <= @(e) 1;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::TimingControlNotAllowed);
+    CHECK(diags[1].code == diag::TimingControlNotAllowed);
+    CHECK(diags[2].code == diag::TimingControlNotAllowed);
+}
+
 TEST_CASE("Statement labels") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

@@ -333,9 +333,10 @@ Expression& AssignmentExpression::fromSyntax(Compilation& compilation,
     const ExpressionSyntax* rightExpr = syntax.right;
 
     // If we're in a top-level statement, check for an intra-assignment timing control.
+    // These are not allowed on compound assignment operators [A.6.2].
     // Otherwise, we'll let this fall through to the default handler which will issue an error.
     const TimingControl* timingControl = nullptr;
-    if (context.flags.has(ASTFlags::TopLevelStatement) &&
+    if (context.flags.has(ASTFlags::TopLevelStatement) && !op &&
         rightExpr->kind == SyntaxKind::TimingControlExpression) {
 
         ASTContext timingCtx = context;
