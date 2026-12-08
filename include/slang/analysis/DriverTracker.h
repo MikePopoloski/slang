@@ -120,6 +120,9 @@ private:
     void applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
                                  const HierPortDriver& hierPortDriver,
                                  const ast::InstanceSymbol& instance);
+    void propagateIndirectDriversFor(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                     const ast::ValueSymbol& symbol,
+                                     std::span<const ValueDriver* const> drivers);
     void addDrivers(AnalysisContext& context, DriverAlloc& driverAlloc, const ast::Expression& expr,
                     DriverKind driverKind, bitmask<DriverFlags> driverFlags,
                     const ast::Symbol& containingSymbol);

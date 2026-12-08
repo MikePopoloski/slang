@@ -151,43 +151,50 @@ void DriverTracker::propagateIndirectDrivers(AnalysisContext& context, DriverAll
         if (localCopy.empty())
             break;
 
-        localCopy.cvisit_all([&](auto& item) {
-            SmallVector<HierPortDriver> hierPortDrivers;
-            for (auto original : item.second) {
-                EvalContext evalCtx(*original->containingSymbol);
-                original->path.expandIndirectRefs(
-                    context.alloc, evalCtx, [&](const ValuePath& path) {
-                        if (!path.lsp)
-                            return;
-
-                        // If the LSP maps to the same symbol as the original driver,
-                        // skip it to avoid infinite recursion. This can happen only if
-                        // this is a ref port and `expandIndirectLSPs` determined that
-                        // the driver doesn't actually apply to the port due to a
-                        // non-overlapping internal connection expression.
-                        auto sym = path.rootSymbol();
-                        if (sym == item.first) {
-                            SLANG_ASSERT(sym->isConnectedToRefPort());
-                            return;
-                        }
-
-                        auto ogRange = original->getSourceRange();
-                        auto newDriver = ValueDriver::create(
-                            context.alloc, original->kind, path, *original->containingSymbol,
-                            original->flags | DriverFlags::ViaIndirectPort, &ogRange);
-
-                        auto updateFunc = [&](auto& elem) {
-                            addDriver(context, driverAlloc, elem.second, *newDriver,
-                                      hierPortDrivers);
-                        };
-                        symbolDrivers.try_emplace_and_visit(sym, updateFunc, updateFunc);
-                    });
-            }
-
-            for (auto& hpd : hierPortDrivers)
-                noteHierPortDriver(context, driverAlloc, hpd);
+        // Note: the per-symbol work is done in a separate function rather than
+        // inline in this visitor to avoid an MSVC internal compiler error.
+        localCopy.cvisit_all([&](const auto& item) {
+            propagateIndirectDriversFor(context, driverAlloc, *item.first, item.second);
         });
     }
+}
+
+void DriverTracker::propagateIndirectDriversFor(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                                const ValueSymbol& symbol,
+                                                std::span<const ValueDriver* const> drivers) {
+    SmallVector<HierPortDriver> hierPortDrivers;
+    for (auto original : drivers) {
+        EvalContext evalCtx(*original->containingSymbol);
+        original->path.expandIndirectRefs(context.alloc, evalCtx, [&](const ValuePath& path) {
+            if (!path.lsp)
+                return;
+
+            // If the LSP maps to the same symbol as the original driver,
+            // skip it to avoid infinite recursion. This can happen only if
+            // this is a ref port and `expandIndirectLSPs` determined that
+            // the driver doesn't actually apply to the port due to a
+            // non-overlapping internal connection expression.
+            auto sym = path.rootSymbol();
+            if (sym == &symbol) {
+                SLANG_ASSERT(sym->isConnectedToRefPort());
+                return;
+            }
+
+            auto ogRange = original->getSourceRange();
+            auto newDriver = ValueDriver::create(context.alloc, original->kind, path,
+                                                 *original->containingSymbol,
+                                                 original->flags | DriverFlags::ViaIndirectPort,
+                                                 &ogRange);
+
+            auto updateFunc = [&](auto& elem) {
+                addDriver(context, driverAlloc, elem.second, *newDriver, hierPortDrivers);
+            };
+            symbolDrivers.try_emplace_and_visit(sym, updateFunc, updateFunc);
+        });
+    }
+
+    for (auto& hpd : hierPortDrivers)
+        noteHierPortDriver(context, driverAlloc, hpd);
 }
 
 void DriverTracker::addDrivers(AnalysisContext& context, DriverAlloc& driverAlloc,
