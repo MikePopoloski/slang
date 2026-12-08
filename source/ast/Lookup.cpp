@@ -496,6 +496,17 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
             auto& body = symbol->as<InstanceSymbol>().body;
             symbol = &body;
 
+            // Program items cannot be referenced from outside of a program [24.3].
+            // The one exception is a defparam, which is explicitly allowed to
+            // target the parameters of program instances [23.10.1].
+            if (body.getDefinition().definitionKind == DefinitionKind::Program &&
+                !flags.has(LookupFlags::DefParamTarget) &&
+                !isInProgram(context.scope->asSymbol())) {
+                SourceRange errorRange{name.range.start(),
+                                       (nameParts.rend() - 1)->name.range.end()};
+                result.addDiag(*context.scope, diag::IllegalReferenceToProgramItem, errorRange);
+            }
+
             // If we had a modport restriction on an interface port lookup
             // we should switch to doing the next lookup in that modport's scope.
             // We need to re-lookup the modport symbol because the one we have
@@ -593,15 +604,6 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
                 // Types cannot be referenced hierarchically.
                 result.addDiag(*context.scope, diag::TypeHierarchical, name.range);
                 return false;
-            }
-
-            // Program signals (nets and variables declared within a program)
-            // cannot be referenced from outside of a program. Other kinds of
-            // symbols, such as parameters, are fine.
-            if ((symbol->kind == SymbolKind::Net || VariableSymbol::isKind(symbol->kind)) &&
-                isInProgram(*symbol) && !isInProgram(context.scope->asSymbol())) {
-                result.addDiag(*context.scope, diag::IllegalReferenceToProgramItem,
-                               result.nameRange);
             }
         }
         result.path.emplace_back(*symbol);

@@ -1625,7 +1625,7 @@ endmodule
     CHECK(diags[0].code == diag::IllegalReferenceToProgramItem);
 }
 
-TEST_CASE("Non-signal program items can be referenced from modules") {
+TEST_CASE("Program items cannot be referenced from modules, except by defparams") {
     auto tree = SyntaxTree::fromText(R"(
 program worker #(parameter int LIMIT = 2) ();
     localparam int L = LIMIT * 2;
@@ -1635,11 +1635,18 @@ program worker #(parameter int LIMIT = 2) ();
         logic q;
         localparam int K = 3;
     end
+    function int f; return 5; endfunction
+    task t; endtask
     initial $display("%0d", LIMIT);
+endprogram
+
+program reader;
+    int r = top.w.LIMIT + top.w.f();
 endprogram
 
 module top;
     worker w();
+    reader r();
     defparam w.LIMIT = 7;
     int x = w.LIMIT;
     int y = w.L;
@@ -1647,6 +1654,10 @@ module top;
     wire signed [31:0] a = w.v;
     wire b = w.w;
     wire c = w.blk.q;
+    initial begin
+        $display("%0d", w.f());
+        w.t();
+    end
 endmodule
 )");
 
@@ -1654,10 +1665,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
-    REQUIRE(diags.size() == 3);
-    CHECK(diags[0].code == diag::IllegalReferenceToProgramItem);
-    CHECK(diags[1].code == diag::IllegalReferenceToProgramItem);
-    CHECK(diags[2].code == diag::IllegalReferenceToProgramItem);
+    REQUIRE(diags.size() == 8);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::IllegalReferenceToProgramItem);
 
     auto& w = compilation.getRoot().lookupName<InstanceSymbol>("top.w").body;
     CHECK(w.find<ParameterSymbol>("LIMIT").getValue().integer() == 7);

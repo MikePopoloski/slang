@@ -493,7 +493,8 @@ void DefParamSymbol::resolve() const {
 
     ASTContext context(*scope, LookupLocation::before(*this));
     LookupResult result;
-    Lookup::name(*assignment.name, context, LookupFlags::NoSelectors, result);
+    Lookup::name(*assignment.name, context, LookupFlags::NoSelectors | LookupFlags::DefParamTarget,
+                 result);
     result.reportDiags(context);
 
     target = result.found;

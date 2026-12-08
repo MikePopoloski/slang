@@ -96,10 +96,14 @@ enum class SLANG_EXPORT LookupFlags {
     /// sequences and properties in a parent instance.
     HasArguments = 1 << 16,
 
+    /// The lookup is resolving the target of a defparam, which is allowed
+    /// to reference parameters of program instances from outside of a program.
+    DefParamTarget = 1 << 17,
+
     /// Treat this lookup as hierarchical even if it's a simple name.
     ForceHierarchical = AllowDeclaredAfter | NoUndeclaredErrorIfUninstantiated
 };
-SLANG_BITMASK(LookupFlags, HasArguments)
+SLANG_BITMASK(LookupFlags, DefParamTarget)
 
 /// Flags that indicate additional details about the result of a lookup operation.
 enum class SLANG_EXPORT LookupResultFlags : uint8_t {
