@@ -81,20 +81,20 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             return;
         symbol.getDeclaredRange();
 
-        if (symbol.interfaceDef) {
+        if (symbol.interfaceDef)
             usedIfacePorts.emplace(symbol.interfaceDef);
 
-            // If this interface port specifies a modport and that
-            // modport has export methods, store it in a list for later
-            // processing and checking.
-            if (!symbol.modport.empty()) {
-                auto [_, modport] = symbol.getConnection();
-                if (modport) {
-                    for (auto& method : modport->membersOfType<MethodPrototypeSymbol>()) {
-                        if (method.flags.has(MethodFlags::ModportExport)) {
-                            modportsWithExports.push_back({&symbol, modport});
-                            break;
-                        }
+        if (symbol.interfaceDef || symbol.isGeneric) {
+            // If this interface port is connected to a modport that has
+            // export methods, store it in a list for later processing and
+            // checking. The modport can come from either the port declaration
+            // or the connection [25.7].
+            auto [_, modport] = symbol.getConnection();
+            if (modport) {
+                for (auto& method : modport->membersOfType<MethodPrototypeSymbol>()) {
+                    if (method.flags.has(MethodFlags::ModportExport)) {
+                        modportsWithExports.push_back({&symbol, modport});
+                        break;
                     }
                 }
             }
