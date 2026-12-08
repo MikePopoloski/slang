@@ -265,7 +265,6 @@ error InterconnectInitializer "interconnect nets cannot have initializers"
 error InvalidEdgeDescriptor "invalid edge descriptor (expected 01, 10, or x/z transitions)"
 error MultipleParallelTerminals "cannot specify multiple terminals for parallel path connection"
 error WrongSpecifyDelayCount "expected one, two, three, six, or twelve delay values assigned to module path"
-error IfNoneEdgeSensitive "ifnone specify path cannot be an edge-sensitive path"
 error PulseControlSpecifyParent "pulse control specparams can only be declared in specify blocks"
 error PulseControlPATHPULSE "pulse control specparam names must start with 'PATHPULSE$'"
 error TooManyEdgeDescriptors "cannot have more than six pairs of edge transitions in list"
@@ -329,6 +328,7 @@ warning misplaced-trailing-separator MisplacedTrailingSeparator "misplaced trail
 warning qualifiers-on-out-of-block QualifiersOnOutOfBlock "qualifiers are not allowed on out-of-block method definitions"
 warning initializer-required InitializerRequired "initializer expression required"
 warning package-import-in-class PackageImportInClass "package import not allowed in class declaration"
+warning ifnone-edge-sensitive IfNoneEdgeSensitive "ifnone specify path cannot be an edge-sensitive path"
 note NoteToMatchThis "to match this '{}'"
 note NoteLastBlockStarted "last complete block started here"
 note NoteLastBlockEnded "and ended here"
@@ -1314,6 +1314,7 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   negative-timing-limit bad-procedural-force duplicate-defparam implicit-port-type-mismatch
                   split-distweight-op dpi-pure-task multibit-edge unknown-sys-name unknown-library
                   dup-config-rule unused-config-cell unused-config-instance specify-condition-expr
+                  ifnone-edge-sensitive
                   seq-no-match case-too-complex dynamic-non-procedural
                   nonstandard-string-concat nested-comment multi-write read-write mixed-var-assigns
                   multiple-cont-assigns multiple-always-assigns misplaced-trailing-separator
@@ -1332,7 +1333,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   bind-type-not-found
                   format-no-arg format-type format-unspecified-type
                   nonstandard-null-edge
-                  nonstandard-stream-size-cast }
+                  nonstandard-stream-size-cast
+                  ifnone-edge-sensitive }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
