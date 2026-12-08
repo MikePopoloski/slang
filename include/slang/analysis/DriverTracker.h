@@ -10,6 +10,10 @@
 #include "slang/util/ConcurrentMap.h"
 #include "slang/util/IntervalMap.h"
 
+namespace slang {
+class SourceManager;
+}
+
 namespace slang::ast {
 
 class ClockVarSymbol;
@@ -92,6 +96,11 @@ public:
     /// actual port connections.
     void propagateIndirectDrivers(AnalysisContext& context, DriverAlloc& driverAlloc);
 
+    /// Reports diagnostics for any conflicting drivers that were found while
+    /// adding drivers. This should be called once all drivers have been added.
+    void reportConflicts(AnalysisContext& context, DriverAlloc& driverAlloc,
+                         const SourceManager* sourceManager);
+
     /// Returns all of the tracked drivers for the given symbol.
     std::vector<const ValueDriver*> getDrivers(const ast::ValueSymbol& symbol) const;
 
@@ -104,6 +113,8 @@ private:
 
     void addDriver(AnalysisContext& context, DriverAlloc& driverAlloc, SymbolDriverMap& driverMap,
                    const ValueDriver& driver, SmallVector<HierPortDriver>& hierPortDrivers);
+    bool checkOverlaps(AnalysisContext& context, const ast::ValueSymbol& symbol,
+                       const SymbolDriverMap& driverMap, const ValueDriver& driver, bool report);
     void noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                             const HierPortDriver& hierPortDriver);
     void applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
@@ -118,6 +129,7 @@ private:
     concurrent_map<const ast::ValueSymbol*, SymbolDriverMap> symbolDrivers;
     concurrent_map<const ast::InstanceBodySymbol*, InstanceDriverState> instanceMap;
     concurrent_map<const ast::ValueSymbol*, std::vector<const ValueDriver*>> indirectDrivers;
+    concurrent_set<const ast::ValueSymbol*> conflictSymbols;
 };
 
 } // namespace slang::analysis

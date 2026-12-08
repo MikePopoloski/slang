@@ -15,6 +15,7 @@
 #include "slang/ast/ValuePath.h"
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/diagnostics/AnalysisDiags.h"
+#include "slang/text/SourceManager.h"
 
 namespace slang::analysis {
 
@@ -354,6 +355,139 @@ static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
     return false;
 }
 
+bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& symbol,
+                                  const SymbolDriverMap& driverMap, const ValueDriver& driver,
+                                  bool report) {
+    const bool isNet = symbol.kind == SymbolKind::Net;
+    bool isUWire = false;
+    bool isSingleDriverUDNT = false;
+    const NetType* netType = nullptr;
+
+    if (isNet) {
+        netType = &symbol.as<NetSymbol>().netType;
+        isUWire = netType->netKind == NetType::UWire;
+        isSingleDriverUDNT = netType->netKind == NetType::UserDefined &&
+                             netType->getResolutionFunction() == nullptr;
+    }
+
+    // We need to check for overlap in the following cases:
+    // - static variables (automatic variables can't ever be driven continuously)
+    // - uwire nets
+    // - user-defined nets (UDNTs) with no resolution function
+    const bool checkOverlap = (VariableSymbol::isKind(symbol.kind) &&
+                               symbol.as<VariableSymbol>().lifetime == VariableLifetime::Static) ||
+                              isUWire || isSingleDriverUDNT;
+
+    const bool allowDupInitialDrivers = context.manager->hasFlag(
+        AnalysisFlags::AllowDupInitialDrivers);
+    const bool allowMultiDrivenDynamicallySizedArrays = context.manager->hasFlag(
+        AnalysisFlags::AllowMultiDrivenDynamicallySizedArrays);
+
+    auto shouldIgnore = [&](const ValueDriver& vd) {
+        // We ignore drivers from subroutines and from initializers.
+        // We also ignore initial blocks and drivers of dynamically sized
+        // arrays if the user has set the corresponding flag.
+        return vd.source == DriverSource::Subroutine || vd.flags.has(DriverFlags::Initializer) ||
+               (vd.source == DriverSource::Initial && allowDupInitialDrivers) ||
+               (allowMultiDrivenDynamicallySizedArrays &&
+                vd.path.lsp->type->isDynamicallySizedArray());
+    };
+
+    bool foundProblem = false;
+    auto end = driverMap.end();
+    for (auto it = driverMap.find(driver.getBounds()); it != end; ++it) {
+        // Check whether this pair of drivers overlapping constitutes a problem.
+        // The conditions for reporting a problem are:
+        // - If this is for a mix of input/output and inout ports, always report.
+        // - Don't report for "Other" drivers (procedural force / release, etc)
+        // - Otherwise, if is this a static var or uwire net:
+        //      - Report if a mix of continuous and procedural assignments
+        //      - Report if multiple continuous assignments
+        bool isProblem = false;
+        auto curr = *it;
+
+        if (curr->isUnidirectionalPort() != driver.isUnidirectionalPort()) {
+            isProblem = true;
+        }
+        else if (checkOverlap) {
+            if (driver.kind == DriverKind::Continuous || curr->kind == DriverKind::Continuous) {
+                isProblem = true;
+            }
+            else if (curr->containingSymbol != driver.containingSymbol && !shouldIgnore(*curr) &&
+                     !shouldIgnore(driver) &&
+                     (curr->isInSingleDriverProcedure() || driver.isInSingleDriverProcedure())) {
+                isProblem = true;
+            }
+        }
+
+        if (isProblem) {
+            foundProblem = true;
+            if (!report)
+                break;
+
+            if (!handleOverlap(context, symbol, curr, &driver, isNet, isUWire, isSingleDriverUDNT,
+                               netType)) {
+                break;
+            }
+        }
+    }
+
+    return foundProblem;
+}
+
+void DriverTracker::reportConflicts(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                    const SourceManager* sourceManager) {
+    std::vector<const ValueSymbol*> symbols;
+    conflictSymbols.visit_all([&](auto symbol) { symbols.push_back(symbol); });
+    conflictSymbols.clear();
+
+    struct SortKey {
+        bool indirect;
+        uint64_t bufferKey;
+        uint32_t offset;
+        std::pair<uint64_t, uint64_t> bounds;
+        DriverKind kind;
+        uint32_t flags;
+        std::string path;
+        const ValueDriver* driver;
+
+        auto tie() const {
+            return std::tie(indirect, bufferKey, offset, bounds, kind, flags, path);
+        }
+    };
+
+    std::vector<SortKey> keys;
+    for (auto symbol : symbols) {
+        // Replay all of the drivers for this symbol in a deterministic order
+        // (based on source location and hierarchy) so that the set of diagnostics
+        // we report doesn't depend on the order in which they were originally added.
+        // Drivers applied through ref ports and modports are added after all others
+        // (see propagateIndirectDrivers) so we keep them last here as well.
+        keys.clear();
+        for (auto driver : getDrivers(*symbol)) {
+            auto loc = driver->getSourceRange().start();
+            uint64_t bufferKey = 0;
+            if (sourceManager) {
+                loc = sourceManager->getFullyExpandedLoc(loc);
+                bufferKey = sourceManager->getSortKey(loc.buffer());
+            }
+
+            keys.push_back({driver->flags.has(DriverFlags::ViaIndirectPort), bufferKey,
+                            uint32_t(loc.offset()), driver->getBounds(), driver->kind,
+                            uint32_t(driver->flags.bits()),
+                            driver->containingSymbol->getHierarchicalPath(), driver});
+        }
+        std::ranges::sort(keys, [](auto& a, auto& b) { return a.tie() < b.tie(); });
+
+        SymbolDriverMap driverMap;
+        for (auto& key : keys) {
+            checkOverlaps(context, *symbol, driverMap, *key.driver, /* report */ true);
+            driverMap.insert(key.driver->getBounds(), key.driver, driverAlloc);
+        }
+        driverMap.clear(driverAlloc);
+    }
+}
+
 void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                               SymbolDriverMap& driverMap, const ValueDriver& driver,
                               SmallVector<HierPortDriver>& hierPortDrivers) {
@@ -436,74 +570,11 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
         }
     }
 
-    const bool isNet = symbol.kind == SymbolKind::Net;
-    bool isUWire = false;
-    bool isSingleDriverUDNT = false;
-    const NetType* netType = nullptr;
-
-    if (isNet) {
-        netType = &symbol.as<NetSymbol>().netType;
-        isUWire = netType->netKind == NetType::UWire;
-        isSingleDriverUDNT = netType->netKind == NetType::UserDefined &&
-                             netType->getResolutionFunction() == nullptr;
-    }
-
-    // We need to check for overlap in the following cases:
-    // - static variables (automatic variables can't ever be driven continuously)
-    // - uwire nets
-    // - user-defined nets (UDNTs) with no resolution function
-    const bool checkOverlap = (VariableSymbol::isKind(symbol.kind) &&
-                               symbol.as<VariableSymbol>().lifetime == VariableLifetime::Static) ||
-                              isUWire || isSingleDriverUDNT;
-
-    const bool allowDupInitialDrivers = context.manager->hasFlag(
-        AnalysisFlags::AllowDupInitialDrivers);
-    const bool allowMultiDrivenDynamicallySizedArrays = context.manager->hasFlag(
-        AnalysisFlags::AllowMultiDrivenDynamicallySizedArrays);
-
-    auto shouldIgnore = [&](const ValueDriver& vd) {
-        // We ignore drivers from subroutines and from initializers.
-        // We also ignore initial blocks and drivers of dynamically sized
-        // arrays if the user has set the corresponding flag.
-        return vd.source == DriverSource::Subroutine || vd.flags.has(DriverFlags::Initializer) ||
-               (vd.source == DriverSource::Initial && allowDupInitialDrivers) ||
-               (allowMultiDrivenDynamicallySizedArrays &&
-                vd.path.lsp->type->isDynamicallySizedArray());
-    };
-
-    auto end = driverMap.end();
-    for (auto it = driverMap.find(bounds); it != end; ++it) {
-        // Check whether this pair of drivers overlapping constitutes a problem.
-        // The conditions for reporting a problem are:
-        // - If this is for a mix of input/output and inout ports, always report.
-        // - Don't report for "Other" drivers (procedural force / release, etc)
-        // - Otherwise, if is this a static var or uwire net:
-        //      - Report if a mix of continuous and procedural assignments
-        //      - Report if multiple continuous assignments
-        bool isProblem = false;
-        auto curr = *it;
-
-        if (curr->isUnidirectionalPort() != driver.isUnidirectionalPort()) {
-            isProblem = true;
-        }
-        else if (checkOverlap) {
-            if (driver.kind == DriverKind::Continuous || curr->kind == DriverKind::Continuous) {
-                isProblem = true;
-            }
-            else if (curr->containingSymbol != driver.containingSymbol && !shouldIgnore(*curr) &&
-                     !shouldIgnore(driver) &&
-                     (curr->isInSingleDriverProcedure() || driver.isInSingleDriverProcedure())) {
-                isProblem = true;
-            }
-        }
-
-        if (isProblem) {
-            if (!handleOverlap(context, symbol, curr, &driver, isNet, isUWire, isSingleDriverUDNT,
-                               netType)) {
-                break;
-            }
-        }
-    }
+    // Only check for overlap here; the actual diagnostics are issued later by
+    // reportConflicts, since the order in which drivers arrive depends on thread
+    // scheduling and we want diagnostics to be deterministic.
+    if (checkOverlaps(context, symbol, driverMap, driver, /* report */ false))
+        conflictSymbols.insert(&symbol);
 
     driverMap.insert(bounds, &driver, driverAlloc);
 }
