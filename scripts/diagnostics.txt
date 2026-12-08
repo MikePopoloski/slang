@@ -511,7 +511,6 @@ error BindTargetPrimitive "cannot bind a primitive"
 error BindUnderBind "cannot bind an instance underneath the scope of another bind instance"
 error DuplicateBind "bind directive targeting the same scope instantiated more than once"
 error UdpWrongInputCount "incorrect number of input fields in table row; have {} but expect {}"
-error UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
 error UdpAllX "primitive table row has all 'x' inputs so its output must also be 'x'"
 error UdpEdgeInComb "edge transition can only be used in a sequential primitive -- are you missing a 'reg' specifier on the output port?"
 error UdpCombState "combinational primitive row should not have a current state field"
@@ -600,6 +599,7 @@ warning init-self InitSelf "initializer of '{}' refers to itself"
 warning unnamed-generate UnnamedGenerate "generate block is unnamed"
 warning member-impl-not-found MemberImplNotFound "implementation not found in parent scope for '{}'"
 warning ref-arg-automatic RefArgAutomaticFunc "'ref' arguments can only be used in 'automatic' subroutines"
+warning udp-row-conflict UdpDupDiffOutput "primitive table row duplicates a set of inputs with a different specified output value"
 
 subsystem Expressions
 error BadUnaryExpression "invalid operand type {} to unary expression"
@@ -1334,7 +1334,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   format-no-arg format-type format-unspecified-type
                   nonstandard-null-edge
                   nonstandard-stream-size-cast
-                  ifnone-edge-sensitive }
+                  ifnone-edge-sensitive
+                  udp-row-conflict }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
