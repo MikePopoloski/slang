@@ -2512,3 +2512,23 @@ endmodule
     CHECK(getKind("top.u3.p_c") == SymbolKind::Net);
     CHECK(getKind("top.u4.p_c") == SymbolKind::Variable);
 }
+
+TEST_CASE("Duplicate port names") {
+    auto tree = SyntaxTree::fromText(R"(
+module m1(input .P(a), .P(b)); logic a, b; endmodule
+module m2(input .P(a), input P); logic a; endmodule
+module m3(input P, .P(a)); logic a; endmodule
+module m4(.P(x), .P(y)); input x, y; endmodule
+module m5(.P(x), P); input x, P; endmodule
+module m6(P, P); input P; endmodule
+module m7(.P(x), .Q(x)); input x; endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 5);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::Redefinition);
+}

@@ -95,12 +95,67 @@ const Expression& bindExplicitConnection(Expression& expr, ArgumentDirection dir
 }
 
 // Helper class to build up lists of port symbols.
+// Tracks port names within a port list. Once a port has been defined there
+// shall not be another port with the same name [23.2.2]. Some pairs of ports
+// whose names come from their declarations are exempt; see the callers.
+class PortNameTracker {
+public:
+    explicit PortNameTracker(const Scope& scope) : scope(scope) {}
+
+    void add(std::string_view name, SourceLocation location, bool nameIsImplicit) {
+        if (name.empty())
+            return;
+
+        auto [it, inserted] = names.emplace(name, Entry{location, nameIsImplicit});
+        if (inserted || (nameIsImplicit && it->second.nameIsImplicit))
+            return;
+
+        auto& diag = scope.addDiag(diag::Redefinition, location);
+        diag << name;
+        diag.addNote(diag::NotePreviousDefinition, it->second.location);
+    }
+
+private:
+    struct Entry {
+        SourceLocation location;
+        bool nameIsImplicit;
+    };
+
+    const Scope& scope;
+    SmallMap<std::string_view, Entry, 8> names;
+};
+
 class AnsiPortListBuilder {
 public:
     AnsiPortListBuilder(const Scope& scope,
                         SmallVectorBase<std::pair<Symbol*, const Symbol*>>& implicitMembers) :
-        comp(scope.getCompilation()), scope(scope), implicitMembers(implicitMembers) {}
+        comp(scope.getCompilation()), scope(scope), implicitMembers(implicitMembers),
+        portNames(scope) {}
 
+    Symbol* add(const MemberSyntax& syntax) {
+        Symbol* port;
+        bool nameIsImplicit;
+        switch (syntax.kind) {
+            case SyntaxKind::ImplicitAnsiPort:
+                // Duplicate implicit ANSI ports declare the same internal
+                // symbol twice, which is already reported as a redefinition.
+                port = createPort(syntax.as<ImplicitAnsiPortSyntax>());
+                nameIsImplicit = true;
+                break;
+            case SyntaxKind::ExplicitAnsiPort:
+                port = createPort(syntax.as<ExplicitAnsiPortSyntax>());
+                nameIsImplicit = false;
+                break;
+            default:
+                SLANG_UNREACHABLE;
+        }
+
+        if (port)
+            portNames.add(port->name, port->location, nameIsImplicit);
+        return port;
+    }
+
+private:
     Symbol* createPort(const ImplicitAnsiPortSyntax& syntax) {
         // Helper function to check if an implicit type syntax is totally empty.
         auto isEmpty = [](const DataTypeSyntax& typeSyntax) {
@@ -253,7 +308,6 @@ public:
         return port;
     }
 
-private:
     ArgumentDirection getDirection(Token token) const {
         return token ? SemanticFacts::getDirection(token.kind) : lastDirection;
     }
@@ -393,6 +447,7 @@ private:
     Compilation& comp;
     const Scope& scope;
     SmallVectorBase<std::pair<Symbol*, const Symbol*>>& implicitMembers;
+    PortNameTracker portNames;
 
     ArgumentDirection lastDirection = ArgumentDirection::InOut;
     const DataTypeSyntax* lastType = nullptr;
@@ -409,7 +464,8 @@ public:
         const Scope& scope,
         std::span<std::pair<const SyntaxNode*, const Symbol*> const> portDeclarations,
         SmallVectorBase<std::pair<Symbol*, const Symbol*>>& implicitMembers) :
-        comp(scope.getCompilation()), scope(scope), implicitMembers(implicitMembers) {
+        comp(scope.getCompilation()), scope(scope), implicitMembers(implicitMembers),
+        portNames(scope) {
 
         // All port declarations in the scope have been collected; index them for easy lookup.
         for (auto [syntax, insertionPoint] : portDeclarations) {
@@ -472,6 +528,43 @@ public:
         }
     }
 
+    Symbol* add(const NonAnsiPortSyntax& syntax) {
+        Symbol* port;
+        switch (syntax.kind) {
+            case SyntaxKind::ImplicitNonAnsiPort: {
+                // A list of implicit ports can refer to the same port
+                // identifier more than once [23.2.2.1].
+                auto& ips = syntax.as<ImplicitNonAnsiPortSyntax>();
+                port = createPort(ips);
+                portNames.add(port->name, ips.expr->getFirstToken().location(),
+                              /* nameIsImplicit */ true);
+                break;
+            }
+            case SyntaxKind::ExplicitNonAnsiPort: {
+                auto& eps = syntax.as<ExplicitNonAnsiPortSyntax>();
+                port = createPort(eps);
+                portNames.add(port->name, eps.name.location(), /* nameIsImplicit */ false);
+                break;
+            }
+            case SyntaxKind::EmptyNonAnsiPort:
+                // Empty ports have no name.
+                port = createPort(syntax.as<EmptyNonAnsiPortSyntax>());
+                break;
+            default:
+                SLANG_UNREACHABLE;
+        }
+        return port;
+    }
+
+    void finalize() {
+        // Error if any port declarations are unused.
+        for (auto& [name, info] : portInfos) {
+            if (!info.used)
+                scope.addDiag(diag::UnusedPortDecl, info.syntax->sourceRange()) << name;
+        }
+    }
+
+private:
     Symbol* createPort(const ImplicitNonAnsiPortSyntax& syntax) {
         auto loc = syntax.expr->getFirstToken().location();
         switch (syntax.expr->kind) {
@@ -516,18 +609,10 @@ public:
         return port;
     }
 
-    void finalize() {
-        // Error if any port declarations are unused.
-        for (auto& [name, info] : portInfos) {
-            if (!info.used)
-                scope.addDiag(diag::UnusedPortDecl, info.syntax->sourceRange()) << name;
-        }
-    }
-
-private:
     Compilation& comp;
     const Scope& scope;
     SmallVectorBase<std::pair<Symbol*, const Symbol*>>& implicitMembers;
+    PortNameTracker portNames;
 
     struct PortInfo {
         not_null<const DeclaratorSyntax*> syntax;
@@ -1621,39 +1706,14 @@ void PortSymbol::fromSyntax(
         case SyntaxKind::AnsiPortList: {
             SLANG_ASSERT(portDeclarations.empty());
             AnsiPortListBuilder builder{scope, implicitMembers};
-            for (auto port : syntax.as<AnsiPortListSyntax>().ports) {
-                switch (port->kind) {
-                    case SyntaxKind::ImplicitAnsiPort:
-                        results.push_back(builder.createPort(port->as<ImplicitAnsiPortSyntax>()));
-                        break;
-                    case SyntaxKind::ExplicitAnsiPort:
-                        results.push_back(builder.createPort(port->as<ExplicitAnsiPortSyntax>()));
-                        break;
-                    default:
-                        SLANG_UNREACHABLE;
-                }
-            }
+            for (auto port : syntax.as<AnsiPortListSyntax>().ports)
+                results.push_back(builder.add(*port));
             break;
         }
         case SyntaxKind::NonAnsiPortList: {
             NonAnsiPortListBuilder builder{scope, portDeclarations, implicitMembers};
-            for (auto port : syntax.as<NonAnsiPortListSyntax>().ports) {
-                switch (port->kind) {
-                    case SyntaxKind::ImplicitNonAnsiPort:
-                        results.push_back(
-                            builder.createPort(port->as<ImplicitNonAnsiPortSyntax>()));
-                        break;
-                    case SyntaxKind::ExplicitNonAnsiPort:
-                        results.push_back(
-                            builder.createPort(port->as<ExplicitNonAnsiPortSyntax>()));
-                        break;
-                    case SyntaxKind::EmptyNonAnsiPort:
-                        results.push_back(builder.createPort(port->as<EmptyNonAnsiPortSyntax>()));
-                        break;
-                    default:
-                        SLANG_UNREACHABLE;
-                }
-            }
+            for (auto port : syntax.as<NonAnsiPortListSyntax>().ports)
+                results.push_back(builder.add(*port));
             builder.finalize();
             break;
         }
