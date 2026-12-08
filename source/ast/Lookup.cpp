@@ -2560,7 +2560,11 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
         if (getContainingPackage(originalScope.asSymbol())) {
             unqualifiedImpl(*location.getScope(), name, location, sourceRange, flags,
                             outOfBlockIndex, result, originalScope, originalSyntax);
-            if (result.found && result.flags.has(LookupResultFlags::WasImported) && sourceRange) {
+            // The std package is implicitly imported into every compilation unit [26.7]
+            // but its items are visible everywhere, so they're exempt from this rule.
+            if (result.found && result.flags.has(LookupResultFlags::WasImported) && sourceRange &&
+                result.found->getParentScope() !=
+                    static_cast<const Scope*>(&scope.getCompilation().getStdPackage())) {
                 auto& diag = result.addDiag(originalScope, diag::CompilationUnitFromPackage,
                                             *sourceRange);
                 diag.addNote(diag::NoteDeclarationHere, result.found->location);

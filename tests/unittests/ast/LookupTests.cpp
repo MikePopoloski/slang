@@ -2804,6 +2804,22 @@ endmodule
     CHECK(diags[2].code == diag::CompilationUnitFromPackage);
 }
 
+TEST_CASE("Package can refer to std package items") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    function automatic void f();
+        process proc = process::self();
+        semaphore s = new;
+        mailbox #(int) m = new;
+    endfunction
+endpackage
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Virtual interface access is not necessarily hierarchical") {
     auto tree = SyntaxTree::fromText(R"(
 interface Blah;
