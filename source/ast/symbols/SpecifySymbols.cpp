@@ -210,14 +210,23 @@ static const Expression* bindTerminal(const ExpressionSyntax& syntax,
     if (expr->bad())
         return nullptr;
 
+    // Selects of path terminals must have constant indices [30.4.2].
     const Expression* valueExpr;
     switch (expr->kind) {
-        case ExpressionKind::ElementSelect:
-            valueExpr = &expr->as<ElementSelectExpression>().value();
+        case ExpressionKind::ElementSelect: {
+            auto& select = expr->as<ElementSelectExpression>();
+            valueExpr = &select.value();
+            if (!context.eval(select.selector()))
+                return nullptr;
             break;
-        case ExpressionKind::RangeSelect:
-            valueExpr = &expr->as<RangeSelectExpression>().value();
+        }
+        case ExpressionKind::RangeSelect: {
+            auto& select = expr->as<RangeSelectExpression>();
+            valueExpr = &select.value();
+            if (!context.eval(select.left()) || !context.eval(select.right()))
+                return nullptr;
             break;
+        }
         default:
             valueExpr = expr;
             break;
