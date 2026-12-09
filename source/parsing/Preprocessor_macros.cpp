@@ -317,6 +317,14 @@ private:
             return false;
         }
 
+        // If the tokens re-lex back into the same two tokens then nothing was joined.
+        // Treat that as no concatenation; otherwise a macro usage on the right would be
+        // reported as newly formed on every pass and argument expansion would never end.
+        if (results.size() == 2 && results[0].rawText() == targetBuf.back().rawText() &&
+            results[1].rawText() == right.rawText()) {
+            return false;
+        }
+
         targetBuf.pop_back();
 
         for (auto& newToken : results) {
