@@ -466,15 +466,68 @@ void TimingPathSymbol::checkDuplicatePaths(TimingPathMap& timingPathMap) const {
 
     EvalContext evalCtx(ASTContext(*parent, LookupLocation::max), EvalFlags::CacheResults);
 
-    auto terminalOverlaps = [&](const Symbol& ourTerminal,
-                                const std::optional<ConstantRange>& ourRange,
-                                const Expression& otherExpr, bool& identicalRanges) {
-        if (otherExpr.getSymbolReference() != &ourTerminal)
+    // Gets the range of bits selected by a terminal expression, normalized
+    // so that the LSB is zero. If there's no selector, it's the whole range.
+    auto bitRange =
+        [&](const Expression& expr,
+            const std::optional<ConstantRange>& selected) -> std::optional<ConstantRange> {
+        if (selected)
+            return selected;
+        if (expr.kind != ExpressionKind::ElementSelect &&
+            expr.kind != ExpressionKind::RangeSelect && expr.type->isIntegral()) {
+            return ConstantRange{int32_t(expr.type->getBitWidth()) - 1, 0};
+        }
+        return std::nullopt;
+    };
+
+    // In a parallel path each source bit connects only to the destination
+    // bit at the same position [30.4.5], so a path's (input, output) pair
+    // is either the full cross product of the two ranges or its diagonal.
+    struct PathBits {
+        std::optional<ConstantRange> in;
+        std::optional<ConstantRange> out;
+        bool diagonal;
+
+        PathBits(std::optional<ConstantRange> in, std::optional<ConstantRange> out, bool parallel) :
+            in(in), out(out),
+            diagonal(parallel && in && out && in->width() == out->width() && in->width() > 1) {}
+
+        // The output bits connected to input bit `b`, as [lower, upper].
+        std::pair<int32_t, int32_t> outputsFor(int32_t b) const {
+            if (!diagonal)
+                return {out->lower(), out->upper()};
+
+            auto o = b - in->lower() + out->lower();
+            return {o, o};
+        }
+    };
+
+    auto pathsOverlap = [](const PathBits& ours, const PathBits& other) {
+        auto overlaps = [](const std::optional<ConstantRange>& a,
+                           const std::optional<ConstantRange>& b) {
+            return !a || !b || a->overlaps(*b);
+        };
+
+        if (!overlaps(ours.in, other.in) || !overlaps(ours.out, other.out))
             return false;
 
-        auto otherRange = otherExpr.evalSelector(evalCtx, /* enforceBounds */ false);
-        identicalRanges = ourRange == otherRange;
-        return !ourRange || !otherRange || ourRange->overlaps(*otherRange);
+        if (!ours.diagonal && !other.diagonal)
+            return true;
+
+        // At least one side is a parallel path with known ranges; look for
+        // an input bit whose connected output bits coincide.
+        if (!ours.in || !other.in || !ours.out || !other.out)
+            return true;
+
+        auto lo = std::max(ours.in->lower(), other.in->lower());
+        auto hi = std::min(ours.in->upper(), other.in->upper());
+        for (auto b = lo; b <= hi; b++) {
+            auto [l1, u1] = ours.outputsFor(b);
+            auto [l2, u2] = other.outputsFor(b);
+            if (l1 <= u2 && l2 <= u1)
+                return true;
+        }
+        return false;
     };
 
     auto checkDup = [&](const TimingPathSymbol& otherPath, bool identicalRanges,
@@ -538,24 +591,38 @@ void TimingPathSymbol::checkDuplicatePaths(TimingPathMap& timingPathMap) const {
                     auto& vec = inputMap[input];
                     auto inputRange = inputExpr->evalSelector(evalCtx, /* enforceBounds */ false);
 
+                    PathBits ourBits(bitRange(*inputExpr, inputRange),
+                                     bitRange(*outputExpr, outputRange),
+                                     connectionKind == ConnectionKind::Parallel);
+
                     // Look at each existing path and determine whether it's a duplicate.
                     bool alreadyAdded = false;
                     for (auto path : vec) {
                         for (auto otherOutputExpr : path->getOutputs()) {
-                            // Only a dup if the output terminals overlap.
-                            bool outputRangeIdentical;
-                            if (terminalOverlaps(*output, outputRange, *otherOutputExpr,
-                                                 outputRangeIdentical)) {
-                                for (auto otherInputExpr : path->getInputs()) {
-                                    // Only a dup if the input terminals overlap.
-                                    bool inputRangeIdentical;
-                                    if (terminalOverlaps(*input, inputRange, *otherInputExpr,
-                                                         inputRangeIdentical)) {
-                                        checkDup(*path, outputRangeIdentical && inputRangeIdentical,
-                                                 *inputExpr, *outputExpr, *otherInputExpr,
-                                                 *otherOutputExpr);
-                                    }
-                                }
+                            if (otherOutputExpr->getSymbolReference() != output)
+                                continue;
+
+                            auto otherOutputRange =
+                                otherOutputExpr->evalSelector(evalCtx, /* enforceBounds */ false);
+
+                            for (auto otherInputExpr : path->getInputs()) {
+                                if (otherInputExpr->getSymbolReference() != input)
+                                    continue;
+
+                                // Only a dup if the connected bits overlap.
+                                auto otherInputRange = otherInputExpr->evalSelector(
+                                    evalCtx, /* enforceBounds */ false);
+                                PathBits otherBits(bitRange(*otherInputExpr, otherInputRange),
+                                                   bitRange(*otherOutputExpr, otherOutputRange),
+                                                   path->connectionKind ==
+                                                       ConnectionKind::Parallel);
+                                if (!pathsOverlap(ourBits, otherBits))
+                                    continue;
+
+                                bool identicalRanges = outputRange == otherOutputRange &&
+                                                       inputRange == otherInputRange;
+                                checkDup(*path, identicalRanges, *inputExpr, *outputExpr,
+                                         *otherInputExpr, *otherOutputExpr);
                             }
                         }
 

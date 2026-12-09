@@ -2463,6 +2463,38 @@ endmodule
     CHECK(diags[5].code == diag::DupTimingPath);
 }
 
+TEST_CASE("Duplicate timing paths with parallel bit pairing") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input [3:0] a, input [0:3] c, output [3:0] b);
+    specify
+        (a => b) = 1;
+        (a[3] => b[0]) = 2;
+        (a[1] *> b[1]) = 2;
+        (a[2:1] => b[2:1]) = 2;
+        (a[2:1] => b[1:0]) = 2;
+        (c => b) = 1;
+        (c[0] => b[3]) = 1;
+        (c[3] => b[3]) = 1;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::DupTimingPath);
+    CHECK(diags[1].code == diag::DupTimingPath);
+    CHECK(diags[2].code == diag::DupTimingPath);
+
+    // Only the paths whose bits actually coincide are duplicates.
+    auto& sm = *compilation.getSourceManager();
+    CHECK(sm.getLineNumber(diags[0].location) == 6);
+    CHECK(sm.getLineNumber(diags[1].location) == 7);
+    CHECK(sm.getLineNumber(diags[2].location) == 10);
+}
+
 TEST_CASE("Invalid pulse style warning") {
     auto tree = SyntaxTree::fromText(R"(
 module m(input a, output b, c);
