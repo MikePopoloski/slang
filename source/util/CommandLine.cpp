@@ -373,7 +373,7 @@ bool CommandLine::parseImpl(std::span<const ArgToken> args, const ParseOptions& 
 
         // If we were previously expecting a value, set that now.
         if (expectingVal) {
-            expectingVal->set(expectingValToken.str, arg, options.ignoreDuplicates, loc);
+            expectingVal->set(expectingValToken.str, arg, options, loc);
             expectingVal = nullptr;
             continue;
         }
@@ -387,7 +387,7 @@ bool CommandLine::parseImpl(std::span<const ArgToken> args, const ParseOptions& 
                 firstPositional = token;
 
             if (positional)
-                positional->set(""sv, arg, options.ignoreDuplicates, loc);
+                positional->set(""sv, arg, options, loc);
 
             continue;
         }
@@ -529,7 +529,7 @@ void CommandLine::handleArg(std::string_view arg, Option*& expectingVal,
         expectingValToken = {arg, loc};
     }
     else {
-        option->set(arg, value, options.ignoreDuplicates, loc);
+        option->set(arg, value, options, loc);
     }
 }
 
@@ -718,7 +718,7 @@ void CommandLine::handlePlusArg(std::string_view arg, const ParseOptions& option
         if (option->expectsValue())
             addError(fmt::format("no value provided for argument '{}'", arg), loc);
         else
-            option->set(arg, value, options.ignoreDuplicates, loc);
+            option->set(arg, value, options, loc);
         return;
     }
 
@@ -733,7 +733,7 @@ void CommandLine::handlePlusArg(std::string_view arg, const ParseOptions& option
             value = {};
         }
 
-        option->set(arg, curr, options.ignoreDuplicates, loc);
+        option->set(arg, curr, options, loc);
 
     } while (!value.empty());
 }
@@ -774,7 +774,7 @@ CommandLine::Option* CommandLine::tryGroupOrPrefix(std::string_view& arg, std::s
         }
 
         // Otherwise this is a single flag and we should move on.
-        option->set(name, ""sv, options.ignoreDuplicates, loc);
+        option->set(name, ""sv, options, loc);
         arg = value;
     }
 }
@@ -818,16 +818,25 @@ bool CommandLine::Option::expectsValue() const {
     return storage.index() != 0 && !std::holds_alternative<OptionBoolCallback>(storage);
 }
 
-void CommandLine::Option::set(std::string_view name, std::string_view value, bool ignoreDup,
-                              SourceLocation loc) {
+void CommandLine::Option::set(std::string_view name, std::string_view value,
+                              const ParseOptions& options, SourceLocation loc) {
     std::string pathMem;
     if (flags.has(CommandLineFlags::FilePath) && !value.empty() && value != "-" &&
         !value.starts_with("..."sv)) {
 
         std::error_code ec;
-        fs::path path = fs::weakly_canonical(value, ec);
+        fs::path rawPath(value);
+        const bool resolvedAgainstBase = !options.basePath.empty() && !rawPath.is_absolute();
+        if (resolvedAgainstBase) {
+            rawPath = fs::path(options.basePath) / rawPath;
+        }
+        fs::path path = fs::weakly_canonical(rawPath, ec);
         if (!ec) {
             pathMem = getU8Str(path);
+            value = pathMem;
+        }
+        else if (resolvedAgainstBase) {
+            pathMem = getU8Str(rawPath);
             value = pathMem;
         }
     }
@@ -848,7 +857,7 @@ void CommandLine::Option::set(std::string_view name, std::string_view value, boo
             }
             else {
                 if (!allowValue(*arg)) {
-                    if (!ignoreDup) {
+                    if (!options.ignoreDuplicates) {
                         parent.addError(
                             fmt::format("more than one value provided for argument '{}'", name),
                             loc);

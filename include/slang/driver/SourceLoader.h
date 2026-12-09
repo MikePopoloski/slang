@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "slang/syntax/SyntaxFwd.h"
 #include "slang/text/Glob.h"
 #include "slang/text/SourceLocation.h"
+#include "slang/text/SourceManager.h"
 #include "slang/util/FlatMap.h"
 #include "slang/util/Function.h"
 #include "slang/util/Util.h"
@@ -69,7 +71,7 @@ public:
     explicit SourceLoader(SourceManager& sourceManager);
 
     SourceLoader(const SourceLoader& other) = delete;
-    SourceLoader(SourceLoader&& other) = default;
+    SourceLoader(SourceLoader&& other);
 
     /// @brief Adds a pre-loaded buffer
     void addBuffer(SourceBuffer buffer);
@@ -79,7 +81,7 @@ public:
     /// All of the files that match the pattern will be added for loading.
     /// If no files match and the pattern is actually just a specific filename
     /// an error will be issued.
-    void addFiles(std::string_view pattern);
+    void addFiles(std::string_view pattern, const std::filesystem::path& basePath = {});
 
     /// @brief Adds library files to be loaded, specified via the given @a pattern.
     ///
@@ -90,7 +92,8 @@ public:
     /// Library files differ from regular source files in that they are only
     /// considered "used" if referenced in the main source and their modules
     /// are not automatically instantiated.
-    void addLibraryFiles(std::string_view libraryName, std::string_view pattern);
+    void addLibraryFiles(std::string_view libraryName, std::string_view pattern,
+                         const std::filesystem::path& basePath = {});
 
     /// @brief Adds directories in which to search for library module files,
     /// specified via the given @a pattern.
@@ -99,7 +102,7 @@ public:
     /// for unknown modules (or interfaces or programs). The given directories
     /// will be searched for files with the missing module's name plus any registered
     /// search extensions.
-    void addSearchDirectories(std::string_view pattern);
+    void addSearchDirectories(std::string_view pattern, const std::filesystem::path& basePath = {});
 
     /// @brief Adds a directory prefix for source file path resolution.
     ///
@@ -142,7 +145,8 @@ public:
     void addSeparateUnit(std::span<const std::string> filePatterns,
                          const std::vector<std::string>& includePaths,
                          std::vector<std::string> defines, const std::string& libraryName,
-                         std::vector<std::string> warningOptions);
+                         std::vector<std::string> warningOptions,
+                         const std::filesystem::path& basePath = {});
 
     /// Returns a list of all library map syntax trees that have been loaded and parsed.
     const SyntaxTreeList& getLibraryMaps() const { return libraryMapTrees; }
@@ -151,7 +155,8 @@ public:
     /// and false if none have been added to the loader.
     bool hasFiles() const { return !fileEntries.empty(); }
 
-    /// Returns the source paths that have been loaded.
+    /// Returns the normalized source paths registered with the loader (not
+    /// necessarily absolute).
     std::vector<std::filesystem::path> getFilePaths() const;
 
     /// Loads all of the sources that have been added to the loader,
@@ -198,7 +203,7 @@ private:
 
     // One entry per unique file path added to the loader.
     struct FileEntry {
-        // The filesystem path (as specified by the user).
+        // The normalized filesystem path (not necessarily absolute).
         std::filesystem::path path;
 
         // An optional pre-loaded buffer for when the source doesn't originate
@@ -230,7 +235,7 @@ private:
         // eligible for automatic instantiation).
         bool isLibraryFile = false;
 
-        FileEntry(std::filesystem::path&& path, bool isLibraryFile, const SourceLibrary* library,
+        FileEntry(std::filesystem::path path, bool isLibraryFile, const SourceLibrary* library,
                   const UnitEntry* unit, GlobRank libraryRank) :
             path(std::move(path)), preloadedBuffer(), library(library), unit(unit),
             libraryRank(libraryRank), isLibraryFile(isLibraryFile) {}
@@ -254,17 +259,17 @@ private:
                           bool expandEnvVars);
     void addLibraryMapsInternal(std::string_view pattern, const std::filesystem::path& basePath,
                                 const Bag& optionBag, bool expandEnvVars,
-                                flat_hash_set<std::filesystem::path>& seenMaps);
+                                flat_hash_set<std::string>& seenMaps);
     void createLibrary(const syntax::LibraryDeclarationSyntax& syntax,
                        const std::filesystem::path& basePath);
     LoadResult loadAndParse(const FileEntry& fileEntry, const Bag& optionBag,
-                            const SourceOptions& srcOptions, uint64_t fileSortKey = UINT64_MAX);
+                            const SourceOptions& srcOptions, uint32_t fileSortKey = UINT32_MAX);
     void addError(const std::filesystem::path& path, std::error_code ec);
 
     SourceManager& sourceManager;
 
     std::vector<FileEntry> fileEntries;
-    flat_hash_map<std::filesystem::path, size_t> fileIndex;
+    flat_hash_map<std::filesystem::path, size_t> fileEntryMap;
     flat_hash_map<std::string, std::unique_ptr<SourceLibrary>> libraries;
     std::deque<UnitEntry> unitEntries;
     std::vector<std::string> dirPrefixes;
@@ -273,6 +278,7 @@ private:
     flat_hash_set<std::string> uniqueExtensions;
     flat_hash_map<BufferID, std::vector<std::string>> bufferWarningOptions;
     std::vector<std::string> errors;
+    mutable std::mutex errorsMutex;
     SyntaxTreeList libraryMapTrees;
 
     static constexpr int MinFilesForThreading = 4;

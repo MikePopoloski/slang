@@ -66,7 +66,6 @@ SLANG_EXPORT GlobRank svGlob(const std::filesystem::path& basePath, std::string_
                              bool expandEnvVars, std::error_code& ec);
 
 /// Checks whether the given path matches the supplied pattern.
-SLANG_EXPORT bool svGlobMatches(const std::filesystem::path& path,
-                                const std::filesystem::path& pattern);
+SLANG_EXPORT bool svGlobMatches(std::string_view path, std::string_view pattern);
 
 } // namespace slang

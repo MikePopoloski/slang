@@ -39,6 +39,7 @@ TEST_CASE("TypeName test") {
 TEST_CASE("createRandomGenerator construction") {
     // Basic construction test, not much else we can do with it.
     auto rng = createRandomGenerator<std::mt19937>();
+    (void)rng;
 }
 
 TEST_CASE("OS print helpers capture raw messages") {
@@ -82,6 +83,53 @@ TEST_CASE("Bag constructor doesn't accept Bag") {
 
 #if defined(SLANG_USE_THREADS)
 
+TEST_CASE("TimeTrace - multi-threaded aggregation and generation reset") {
+    BS::thread_pool<> pool(2);
+    BS::thread_pool<> reusedPool(1);
+
+    TimeTrace::initialize();
+
+    for (int t = 0; t < 2; ++t) {
+        pool.detach_task([]() {
+            TimeTraceScope scope("worker_op"sv, ""sv);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        });
+    }
+    pool.wait();
+
+    std::thread::id gen1Tid;
+    reusedPool.detach_task([&gen1Tid]() {
+        gen1Tid = std::this_thread::get_id();
+        TimeTraceScope scope("reused_gen1"sv, ""sv);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    });
+    reusedPool.wait();
+
+    CHECK(TimeTrace::getDurationForKey("worker_op") >= 2000);
+    CHECK(TimeTrace::getDurationForKey("reused_gen1") >= 2000);
+    TimeTrace::destroy();
+
+    // Re-initializing advances generation so surviving worker TLS buffers
+    // reset cleanly before recording spans in the new session.
+    TimeTrace::initialize();
+    CHECK(TimeTrace::getDurationForKey("worker_op") == 0);
+    CHECK(TimeTrace::getDurationForKey("reused_gen1") == 0);
+
+    std::thread::id gen2Tid;
+    reusedPool.detach_task([&gen2Tid]() {
+        gen2Tid = std::this_thread::get_id();
+        TimeTraceScope scope("reused_gen2"sv, ""sv);
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    });
+    reusedPool.wait();
+
+    CHECK(gen1Tid == gen2Tid);
+    CHECK(TimeTrace::getDurationForKey("worker_op") == 0);
+    CHECK(TimeTrace::getDurationForKey("reused_gen1") == 0);
+    CHECK(TimeTrace::getDurationForKey("reused_gen2") >= 2000);
+    TimeTrace::destroy();
+}
+
 TEST_CASE("TimeTrace tests") {
     TimeTrace::initialize();
 
@@ -90,7 +138,7 @@ TEST_CASE("TimeTrace tests") {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     };
 
-    BS::thread_pool pool;
+    BS::thread_pool<> pool;
     for (int i = 0; i < 20; i++) {
         pool.detach_task([i, &frob] {
             if (i % 2 == 0) {

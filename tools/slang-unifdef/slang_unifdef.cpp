@@ -28,6 +28,7 @@
 #include "slang/text/SourceManager.h"
 #include "slang/util/CommandLine.h"
 #include "slang/util/OS.h"
+#include "slang/util/String.h"
 #include "slang/util/ThreadPool.h"
 #include "slang/util/Util.h"
 
@@ -89,7 +90,7 @@ RedactionResult redactPath(const std::filesystem::path& path,
                            std::span<const std::string> redactDefines,
                            std::span<const std::string> redactUndefines) {
     SourceManager sourceManager;
-    auto buffer = sourceManager.readSource(path);
+    auto buffer = sourceManager.readSource(getU8Str(path));
     if (!buffer)
         SLANG_THROW(InputError(fmt::format("{}: {}", path.string(), buffer.error().message())));
 

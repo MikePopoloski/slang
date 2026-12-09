@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "Test.h"
+#include <fstream>
 
 #include "slang/text/SourceManager.h"
 #include "slang/util/CommandLine.h"
+#include "slang/util/OS.h"
+#include "slang/util/ScopeGuard.h"
+#include "slang/util/String.h"
 
 // Test enum for enum command line option testing using SLANG_ENUM
 #define TM(x) x(Fast) x(Normal) x(Slow) x(VeryDetailedMode)
@@ -731,4 +735,69 @@ TEST_CASE("Test CommandLine -- enum options invalid value with valid prefix") {
               "invalid value 'fast-invalid', valid options are: 'fast', 'normal', "
               "'slow', 'very-detailed-mode'");
     }
+}
+
+TEST_CASE("Test CommandLine -- ParseOptions::basePath") {
+    std::error_code ec;
+    fs::path tempRoot = fs::temp_directory_path(ec) /
+                        ("slang_cl_basepath_test-" + std::to_string(OS::getpid()));
+    fs::remove_all(tempRoot, ec);
+    fs::create_directories(tempRoot / "sub", ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&]() {
+        std::error_code cleanupEc;
+        fs::remove_all(tempRoot, cleanupEc);
+    });
+
+    auto relFile = tempRoot / "sub" / "rel.txt";
+    auto absFile = tempRoot / "abs.txt";
+    {
+        std::ofstream out1(relFile);
+        std::ofstream out2(absFile);
+        REQUIRE(out1.is_open());
+        REQUIRE(out2.is_open());
+        out1 << "rel\n";
+        out2 << "abs\n";
+    }
+
+    fs::path origCwd = fs::current_path(ec);
+    REQUIRE(!ec);
+
+    std::optional<std::string> relOpt;
+    std::optional<std::string> absOpt;
+    std::optional<std::string> dashOpt;
+    std::optional<std::string> rawOpt;
+
+    CommandLine cmdLine;
+    cmdLine.add("--rel-file", relOpt, "Rel file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--abs-file", absOpt, "Abs file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--dash-file", dashOpt, "Dash file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--raw-str", rawOpt, "Raw string");
+
+    CommandLine::ParseOptions parseOpts;
+    parseOpts.ignoreProgramName = true;
+    parseOpts.basePath = getU8Str(tempRoot / "sub");
+
+    std::string args = fmt::format(
+        "--rel-file rel.txt --abs-file \"{}\" --dash-file - --raw-str rel.txt", getU8Str(absFile));
+    REQUIRE(cmdLine.parse(args, parseOpts));
+
+    // Process CWD must remain untouched.
+    fs::path postCwd = fs::current_path(ec);
+    REQUIRE(!ec);
+    CHECK(postCwd == origCwd);
+
+    fs::path canonRel = fs::weakly_canonical(relFile, ec);
+    REQUIRE(!ec);
+    fs::path canonAbs = fs::weakly_canonical(absFile, ec);
+    REQUIRE(!ec);
+
+    REQUIRE(relOpt.has_value());
+    CHECK(*relOpt == getU8Str(canonRel));
+    REQUIRE(absOpt.has_value());
+    CHECK(*absOpt == getU8Str(canonAbs));
+    REQUIRE(dashOpt.has_value());
+    CHECK(*dashOpt == "-");
+    REQUIRE(rawOpt.has_value());
+    CHECK(*rawOpt == "rel.txt");
 }

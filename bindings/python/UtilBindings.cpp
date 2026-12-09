@@ -18,6 +18,7 @@
 #include "slang/text/SourceManager.h"
 #include "slang/util/Bag.h"
 #include "slang/util/BumpAllocator.h"
+#include "slang/util/String.h"
 #include "slang/util/VersionInfo.h"
 
 namespace fs = std::filesystem;
@@ -133,8 +134,25 @@ void registerText(nb::module_& m) {
             },
             "path"_a)
         .def("getLineNumber", &SourceManager::getLineNumber, "location"_a)
-        .def("getFileName", &SourceManager::getFileName, "location"_a)
+        .def("getFileName",
+             nb::overload_cast<SourceLocation>(&SourceManager::getFileName, nb::const_),
+             "location"_a)
+        .def("getFileName", nb::overload_cast<BufferID>(&SourceManager::getFileName, nb::const_),
+             "buffer"_a)
+#if defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#elif defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#endif
         .def("getRawFileName", &SourceManager::getRawFileName, "buffer"_a)
+#if defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#    pragma warning(pop)
+#endif
+        .def("isFile", &SourceManager::isFile, "buffer"_a)
         .def("getFullPath", &SourceManager::getFullPath, "buffer"_a)
         .def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
         .def("addMacroPrefixMapping", &SourceManager::addMacroPrefixMapping, "oldPrefix"_a,
@@ -173,7 +191,7 @@ void registerText(nb::module_& m) {
         .def(
             "readSource",
             [](SourceManager& self, const fs::path& path, const SourceLibrary* library) {
-                auto result = self.readSource(path, library);
+                auto result = self.readSource(getU8Str(path), library);
                 if (!result)
                     throw fs::filesystem_error("", path, result.error());
                 return *result;
@@ -183,15 +201,22 @@ void registerText(nb::module_& m) {
             "readHeader",
             [](SourceManager& self, std::string_view path, SourceLocation includedFrom,
                const SourceLibrary* library, bool isSystemPath) {
-                auto result = self.readHeader(path, includedFrom, library, isSystemPath, {});
+                auto result = self.readHeader(path, includedFrom, library, isSystemPath);
                 if (!result)
                     throw fs::filesystem_error("", path, result.error());
                 return *result;
             },
             "path"_a, "includedFrom"_a, "library"_a, "isSystemPath"_a)
-        .def("isCached", &SourceManager::isCached, "path"_a)
+        .def(
+            "isCached",
+            [](const SourceManager& self, const fs::path& path) {
+                return self.isCached(getU8Str(path));
+            },
+            "path"_a)
         .def("setDisableProximatePaths", &SourceManager::setDisableProximatePaths, "set"_a)
         .def("setDisableLocalIncludes", &SourceManager::setDisableLocalIncludes, "set"_a)
+        .def("setFilesVolatile", &SourceManager::setFilesVolatile, "set"_a)
+        .def("getFilesVolatile", &SourceManager::getFilesVolatile)
         .def("addLineDirective", &SourceManager::addLineDirective, "location"_a, "lineNum"_a,
              "name"_a, "level"_a)
         .def("addDiagnosticDirective", &SourceManager::addDiagnosticDirective, "location"_a,

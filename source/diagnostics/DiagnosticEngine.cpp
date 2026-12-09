@@ -179,7 +179,7 @@ std::error_code DiagnosticEngine::addIgnorePaths(std::string_view pattern) {
 
     auto p = fs::weakly_canonical(pattern, ec);
     if (!ec)
-        ignoreWarnPatterns.emplace_back(std::move(p));
+        ignoreWarnPatterns.emplace_back(getU8Str(p));
 
     return ec;
 }
@@ -193,7 +193,7 @@ std::error_code DiagnosticEngine::addIgnoreMacroPaths(std::string_view pattern) 
 
     auto p = fs::weakly_canonical(pattern, ec);
     if (!ec)
-        ignoreMacroWarnPatterns.emplace_back(std::move(p));
+        ignoreMacroWarnPatterns.emplace_back(getU8Str(p));
 
     return ec;
 }
@@ -313,11 +313,12 @@ std::optional<ReportedDiagnosticInfo> DiagnosticEngine::getReportedDiag(
 
         showIncludeStack = reportedIncludeStack.emplace(loc.buffer()).second;
 
-        auto checkSuppressed = [&](const std::vector<fs::path>& patterns, SourceLocation location) {
+        auto checkSuppressed = [&](const std::vector<std::string>& patterns,
+                                   SourceLocation location) {
             if (patterns.empty())
                 return false;
 
-            auto& path = sourceManager.getFullPath(location.buffer());
+            auto path = sourceManager.getCanonicalPath(location.buffer());
             for (auto& pattern : patterns) {
                 if (svGlobMatches(path, pattern))
                     return true;

@@ -369,6 +369,10 @@ public:
         /// allowing errors to carry SourceLocation information.
         SourceBuffer sourceBuffer;
 
+        /// Optional base directory used to resolve relative paths passed to
+        /// options marked with @a CommandLineFlags::FilePath.
+        std::string basePath;
+
         ParseOptions() {}
     };
 
@@ -432,7 +436,8 @@ private:
 
         bool expectsValue() const;
 
-        void set(std::string_view name, std::string_view value, bool ignoreDup, SourceLocation loc);
+        void set(std::string_view name, std::string_view value, const ParseOptions& options,
+                 SourceLocation loc);
 
     private:
         void set(std::optional<bool>& target, std::string_view name, std::string_view value,

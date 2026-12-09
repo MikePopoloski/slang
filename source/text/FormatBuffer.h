@@ -115,6 +115,7 @@ public:
     void setColorsEnabled(bool enabled) { showColors = enabled; }
 
     std::string str() const { return fmt::to_string(buf); }
+    std::string_view view() const { return std::string_view(buf.data(), buf.size()); }
 
 private:
     fmt::memory_buffer buf;

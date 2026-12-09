@@ -162,6 +162,7 @@ public:
 
     /// @return a copy of the internal text buffer.
     std::string str() const { return buffer; }
+    std::string_view view() const { return buffer; }
 
     /// A helper method that assists in printing an entire syntax tree back to source
     /// text. A SyntaxPrinter with useful defaults is constructed, the tree is printed,

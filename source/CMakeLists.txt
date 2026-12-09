@@ -111,8 +111,12 @@ add_library(
   syntax/SyntaxTree.cpp
   syntax/SyntaxRewriter.cpp
   text/CharInfo.cpp
+  text/FileEntry.cpp
+  text/FileManager.cpp
   text/Glob.cpp
   text/Json.cpp
+  text/MemoryBuffer.cpp
+  text/Path.cpp
   text/SourceLocation.cpp
   text/SourceManager.cpp
   text/SourceSnippet.cpp

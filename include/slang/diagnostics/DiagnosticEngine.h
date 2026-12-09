@@ -374,8 +374,8 @@ private:
     flat_hash_map<BufferID, ParsedOptions> perBufferSeverity;
 
     // A list of path patterns in which to suppress warnings.
-    std::vector<std::filesystem::path> ignoreWarnPatterns;
-    std::vector<std::filesystem::path> ignoreMacroWarnPatterns;
+    std::vector<std::string> ignoreWarnPatterns;
+    std::vector<std::string> ignoreMacroWarnPatterns;
 
     // Optional waiver manager for external waiver file support.
     std::shared_ptr<WaiverManager> waiverManager;

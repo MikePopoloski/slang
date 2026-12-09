@@ -215,6 +215,15 @@ public:
         /// behavior of VCS and similar simulators.
         std::optional<bool> incDirFirst;
 
+        /// If true, treats physical files on disk as volatile (avoiding file-backed
+        /// `mmap` so concurrent edits or truncations cannot cause `SIGBUS` or torn
+        /// reads).
+        std::optional<bool> filesVolatile;
+
+        /// If true (the default), advises the OS to reclaim clean physical RAM
+        /// pages of file-backed source buffers in `reportCompilation()`.
+        std::optional<bool> evictSourcePages;
+
         /// If true, the preprocessor will allow trailing spaces after the continuation character
         /// in macro definitions.
         std::optional<bool> allowMacroTrailingSpace;
@@ -410,6 +419,8 @@ public:
     template<typename TArgs>
     [[nodiscard]] bool parseCommandLine(int argc, TArgs argv,
                                         const CommandLine::ParseOptions& parseOptions = {}) {
+        if (options.filesVolatile.has_value())
+            sourceManager.setFilesVolatile(*options.filesVolatile);
         if (!cmdLine.parse(argc, argv, parseOptions)) {
             issueCommandLineErrors(cmdLine);
             return false;
@@ -432,8 +443,11 @@ public:
     /// @param separateUnit if true, the file is a separate compilation unit listing;
     ///                     options within it apply only to that unit and not the
     ///                     broader compilation.
+    /// @param basePath optional base directory against which to resolve relative
+    /// paths.
     /// @returns true on success and false if errors were encountered.
-    bool processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit);
+    bool processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit,
+                             const std::filesystem::path& basePath = {});
 
     /// Processes and applies all configured options.
     /// @returns true on success and false if errors were encountered.
@@ -550,7 +564,11 @@ public:
 private:
     bool parseUnitListing(const SourceBuffer& sourceBuffer);
     std::string parseMapKeywordVersion(std::string_view value);
-    void addLibraryFiles(std::string_view pattern);
+    /// @brief Adds library files specified by pattern.
+    /// @param pattern The file path pattern for library files.
+    /// @param basePath Optional base directory against which to resolve relative
+    /// paths.
+    void addLibraryFiles(std::string_view pattern, const std::filesystem::path& basePath = {});
     void addParseOptions(Bag& bag) const;
     void addCompilationOptions(Bag& bag) const;
     void issueCommandLineErrors(const CommandLine& cl);
@@ -559,6 +577,7 @@ private:
     bool anyFailedLoads = false;
 
     std::filesystem::path currentCommandFile;
+    std::filesystem::path currentCommandFileDir;
     flat_hash_set<std::filesystem::path> activeCommandFiles;
     flat_hash_map<std::filesystem::path, CommandFileMetadata> commandFileMetadata;
     std::vector<std::tuple<std::string_view, std::string_view, std::string_view>>

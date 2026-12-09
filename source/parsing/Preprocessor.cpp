@@ -108,7 +108,7 @@ void Preprocessor::pushSource(SourceBuffer buffer) {
 
     if (!options.keywordMapping.empty()) {
         std::optional<KeywordVersion> bufVersion;
-        auto& bufferPath = sourceManager.getFullPath(buffer.id);
+        auto bufferPath = sourceManager.getCanonicalPath(buffer.id);
         for (auto& [pattern, version] : options.keywordMapping) {
             if (svGlobMatches(bufferPath, pattern)) {
                 bufVersion = version;
@@ -715,24 +715,29 @@ Trivia Preprocessor::handleIncludeDirective(Token directive) {
             addDiag(diag::ExceededMaxIncludeDepth, fileName.range());
         }
         else {
-            auto buffer = sourceManager.readHeader(path, directive.location(), getCurrentLibrary(),
-                                                   isSystem, options.additionalIncludePaths);
-            if (!buffer) {
+            auto fileRef = sourceManager.resolveHeader(path, directive.location(),
+                                                       getCurrentLibrary(), isSystem,
+                                                       options.additionalIncludePaths);
+            if (!fileRef) {
                 addDiag(diag::CouldNotOpenIncludeFile, fileName.range())
-                    << path << buffer.error().message();
+                    << path << fileRef.error().message();
             }
-            else if (auto onceIt = includeOnceHeaders.find(buffer->data.data());
+            else if (auto onceIt = includeOnceHeaders.find(fileRef->getBuffer());
                      onceIt == includeOnceHeaders.end() ||
                      (!onceIt->second.empty() && !isDefined(onceIt->second))) {
+                auto buffer = sourceManager.createBuffer(*fileRef, directive.location(),
+                                                         getCurrentLibrary());
                 includeDepth++;
                 hasProtectedCode = false;
                 expectedEndKind = TokenKind::Unknown;
-                pushSource(*buffer);
-                sourceBuffer = *buffer;
+                pushSource(buffer);
+                sourceBuffer = buffer;
             }
             else if (options.bufferChangeCB) {
-                options.bufferChangeCB(buffer->id, false, true);
-                sourceBuffer = *buffer;
+                auto buffer = sourceManager.createBuffer(*fileRef, directive.location(),
+                                                         getCurrentLibrary());
+                options.bufferChangeCB(buffer.id, false, true);
+                sourceBuffer = buffer;
             }
         }
         metadata.includeDirectives.push_back(IncludeMetadata{

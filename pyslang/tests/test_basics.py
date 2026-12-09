@@ -19,7 +19,7 @@ from pyslang.ast import (
     ScriptSession,
     SymbolKind,
 )
-from pyslang.parsing import LexerOptions, ParserOptions
+from pyslang.parsing import LexerOptions, ParserOptions, PreprocessorOptions
 from pyslang.syntax import SyntaxKind, SyntaxTree
 
 from pyslang import (
@@ -72,10 +72,23 @@ def test_bag():
 
 def test_source_manager():
     sm = SourceManager()
+    assert not sm.getFilesVolatile()
+    sm.setFilesVolatile(True)
+    assert sm.getFilesVolatile()
+    sm.setFilesVolatile(False)
+    assert not sm.getFilesVolatile()
+
     buf = sm.assignText("coolfile.sv", testFile)
 
     filename = sm.getFileName(SourceLocation(buf.id, 0))
     assert filename == "coolfile.sv"
+
+
+def test_preprocessor_additional_include_paths():
+    opts = PreprocessorOptions()
+    opts.additionalIncludePaths = ["foo/bar", "baz/qux"]
+    assert len(opts.additionalIncludePaths) == 2
+    assert Path(opts.additionalIncludePaths[0]) == Path("foo/bar")
 
 
 def test_syntax():

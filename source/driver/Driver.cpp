@@ -28,6 +28,7 @@
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/text/Json.h"
 #include "slang/util/Random.h"
+#include "slang/util/ScopeGuard.h"
 #include "slang/util/String.h"
 #include "slang/util/ThreadPool.h"
 
@@ -39,6 +40,13 @@ using namespace ast;
 using namespace parsing;
 using namespace syntax;
 using namespace analysis;
+
+static std::string resolveCommandFilePath(std::string_view value, const fs::path& commandFileDir) {
+    if (!commandFileDir.empty() && !value.empty() && !fs::path(value).has_root_path()) {
+        return getU8Str(commandFileDir / fs::path(value));
+    }
+    return std::string(value);
+}
 
 Driver::Driver() : diagEngine(sourceManager), sourceLoader(sourceManager) {
     textDiagClient = std::make_shared<StderrDiagnosticClient>();
@@ -66,7 +74,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-v,--libfile",
         [this](std::string_view value) {
-            addLibraryFiles(value);
+            addLibraryFiles(value, currentCommandFileDir);
             return "";
         },
         "One or more library files, which are separate compilation units "
@@ -76,7 +84,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--libmap",
         [this](std::string_view value) {
-            sourceLoader.addLibraryMaps(value, {}, createParseOptionBag());
+            sourceLoader.addLibraryMaps(value, currentCommandFileDir, createParseOptionBag());
             return "";
         },
         "One or more library map files to parse "
@@ -86,7 +94,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-y,--libdir",
         [this](std::string_view value) {
-            sourceLoader.addSearchDirectories(value);
+            sourceLoader.addSearchDirectories(value, currentCommandFileDir);
             return "";
         },
         "Library search paths, which will be searched for missing modules", "<dir-pattern>[,...]",
@@ -129,7 +137,7 @@ void Driver::addStandardArgs() {
                 }
             }
 
-            sourceLoader.addFiles(value);
+            sourceLoader.addFiles(value, currentCommandFileDir);
             return "";
         },
         "files");
@@ -137,7 +145,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-f",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ false, /* separateUnit */ false);
+            processCommandFiles(value, /* makeRelative */ false, /* separateUnit */ false,
+                                currentCommandFileDir);
             return "";
         },
         "One or more command files containing additional program options. "
@@ -147,7 +156,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-F",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ false);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ false,
+                                currentCommandFileDir);
             return "";
         },
         "One or more command files containing additional program options. "
@@ -157,7 +167,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-C",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true,
+                                currentCommandFileDir);
             return "";
         },
         "One or more files containing independent compilation unit listings. "
@@ -173,7 +184,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-I,--incdir,--include-directory,+incdir",
         [this](std::string_view value) {
-            if (auto ec = sourceManager.addUserDirectories(value)) {
+            auto resolved = resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = sourceManager.addUserDirectories(resolved)) {
                 printWarning(fmt::format("include directory '{}': {}", value, ec.message()));
             }
             return "";
@@ -183,7 +195,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--isystem",
         [this](std::string_view value) {
-            if (auto ec = sourceManager.addSystemDirectories(value)) {
+            auto resolved = resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = sourceManager.addSystemDirectories(resolved)) {
                 printWarning(fmt::format("system include directory '{}': {}", value, ec.message()));
             }
             return "";
@@ -444,7 +457,10 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--suppress-warnings",
         [this](std::string_view value) {
-            if (auto ec = diagEngine.addIgnorePaths(value))
+            std::string resolved = value.starts_with("..."sv)
+                                       ? std::string(value)
+                                       : resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = diagEngine.addIgnorePaths(resolved))
                 printWarning(fmt::format("--suppress-warnings path '{}': {}", value, ec.message()));
             return "";
         },
@@ -454,7 +470,10 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--suppress-macro-warnings",
         [this](std::string_view value) {
-            if (auto ec = diagEngine.addIgnoreMacroPaths(value)) {
+            std::string resolved = value.starts_with("..."sv)
+                                       ? std::string(value)
+                                       : resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = diagEngine.addIgnoreMacroPaths(resolved)) {
                 printWarning(
                     fmt::format("--suppress-macro-warnings path '{}': {}", value, ec.message()));
             }
@@ -525,6 +544,8 @@ void Driver::addStandardArgs() {
 
 [[nodiscard]] bool Driver::parseCommandLine(std::string_view argList,
                                             const CommandLine::ParseOptions& parseOptions) {
+    if (options.filesVolatile.has_value())
+        sourceManager.setFilesVolatile(*options.filesVolatile);
     if (!cmdLine.parse(argList, parseOptions)) {
         issueCommandLineErrors(cmdLine);
         return false;
@@ -544,21 +565,25 @@ void Driver::issueCommandLineErrors(const CommandLine& cl) {
     }
 }
 
-bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit) {
+bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit,
+                                 const fs::path& basePath) {
+    if (options.filesVolatile.has_value())
+        sourceManager.setFilesVolatile(*options.filesVolatile);
     auto onError = [this](const auto& name, std::error_code ec) {
         printError(fmt::format("command file '{}': {}", name, ec.message()));
         anyFailedLoads = true;
         return false;
     };
 
-    SmallVector<fs::path> files;
+    SmallVector<fs::path> commandFilePaths;
     std::error_code globEc;
-    svGlob({}, pattern, GlobMode::Files, files, /* expandEnvVars */ false, globEc);
+    svGlob(basePath, pattern, GlobMode::Files, commandFilePaths,
+           /* expandEnvVars */ false, globEc);
     if (globEc)
         return onError(pattern, globEc);
 
-    for (auto& path : files) {
-        auto buffer = sourceManager.readSource(path);
+    for (auto& path : commandFilePaths) {
+        auto buffer = sourceManager.readSource(getU8Str(path));
         if (!buffer)
             return onError(getU8Str(path), buffer.error());
 
@@ -569,12 +594,15 @@ bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bo
             return false;
         }
 
-        fs::path currPath;
-        std::error_code ec;
+        auto prevDir = currentCommandFileDir;
         if (makeRelative) {
-            currPath = fs::current_path(ec);
-            fs::current_path(path.parent_path(), ec);
+            currentCommandFileDir = path.parent_path();
         }
+        ScopeGuard commandFileDirGuard([&]() {
+            if (makeRelative)
+                currentCommandFileDir = prevDir;
+            activeCommandFiles.erase(path);
+        });
         auto commandFileGuard = setCurrentCommandFile(path);
 
         bool result;
@@ -587,14 +615,10 @@ bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bo
             parseOpts.ignoreProgramName = true;
             parseOpts.supportComments = true;
             parseOpts.ignoreDuplicates = true;
+            parseOpts.basePath = getU8Str(currentCommandFileDir);
             parseOpts.sourceBuffer = *buffer;
             result = parseCommandLine(buffer->data, parseOpts);
         }
-
-        if (makeRelative)
-            fs::current_path(currPath, ec);
-
-        activeCommandFiles.erase(path);
 
         if (!result) {
             anyFailedLoads = true;
@@ -706,6 +730,9 @@ bool Driver::processOptions(bool checkFiles) {
         if (anyBad)
             return false;
     }
+
+    if (options.filesVolatile.has_value())
+        sourceManager.setFilesVolatile(*options.filesVolatile);
 
     if (!reportLoadErrors())
         return false;
@@ -849,7 +876,9 @@ bool Driver::runPreprocessor(bitmask<PreprocessOutputFlags> flags) {
     }
 
     // A trailing newline would move the end of file off of its source line.
-    OS::print(emitLines ? output.str() : fmt::format("{}\n", output.str()));
+    OS::print(output.view());
+    if (!emitLines)
+        OS::print("\n");
     return true;
 }
 
@@ -887,7 +916,8 @@ void Driver::reportMacros(bool groupByFile) {
         for (auto t : macro->body)
             printer.print(t);
 
-        OS::print(fmt::format("{}\n", printer.str()));
+        OS::print(printer.view());
+        OS::print("\n");
     };
 
     if (groupByFile) {
@@ -984,8 +1014,8 @@ static std::vector<const SyntaxTree*> getSortedDependencies(
                     if (!buffers.empty()) {
                         Diagnostic note(diag::NoteCommandLine, SourceLocation::NoLocation);
                         note << fmt::format("referenced in file '{}'",
-                                            getProximatePathStr(
-                                                driver.sourceManager.getFullPath(buffers[0])));
+                                            getProximatePathStr(fs::path(
+                                                driver.sourceManager.getFilePath(buffers[0]))));
                         d.addNote(note);
                     }
                 }
@@ -1042,13 +1072,14 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
             depTrees.push_back(tree.get());
     }
 
-    auto writeDepFile = [&](const std::vector<std::string>& paths, std::string_view fileName) {
+    auto writeDepFile = [&](const std::vector<std::string_view>& filePaths,
+                            const fs::path& depFilePath) {
         FormatBuffer buffer;
         if (depOptions.depfileTarget)
             buffer.format("{}: ", *depOptions.depfileTarget);
 
-        for (auto& path : paths) {
-            buffer.append(path);
+        for (auto& filePath : filePaths) {
+            buffer.append(filePath);
 
             // If depfileTarget is provided the delimiter is a space, otherwise a newline.
             if (depOptions.depfileTarget)
@@ -1062,20 +1093,31 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
             buffer.append("\n");
         }
 
-        OS::writeFile(fileName, buffer.str());
+        OS::writeFile(depFilePath, buffer.view());
     };
 
-    std::vector<std::string> includePaths;
-    flat_hash_set<fs::path> seenPaths;
+    std::vector<std::string_view> includePaths;
+    flat_hash_set<const FileEntry*> seenEntries;
+    flat_hash_set<std::string_view> seenFilePaths;
     if (depOptions.includeDepfile || depOptions.allDepfile) {
         for (auto& tree : depTrees) {
             // The first id is the top-level source file; the rest were pushed
             // via `include directives.
             auto bufferIds = tree->getSourceBufferIds();
             for (size_t i = 1; i < bufferIds.size(); ++i) {
-                auto p = sourceManager.getFullPath(bufferIds[i]);
-                if (!p.empty() && seenPaths.insert(p).second)
-                    includePaths.emplace_back(getProximatePathStr(p));
+                auto entryRef = sourceManager.getFileEntryRefForID(bufferIds[i]);
+                if (entryRef && entryRef->getFileEntry()) {
+                    if (!seenEntries.insert(entryRef->getFileEntry()).second)
+                        continue;
+                    auto filePath = sourceManager.getBufferName(bufferIds[i]);
+                    if (!filePath.empty())
+                        includePaths.push_back(filePath);
+                }
+                else {
+                    auto filePath = sourceManager.getBufferName(bufferIds[i]);
+                    if (!filePath.empty() && seenFilePaths.insert(filePath).second)
+                        includePaths.push_back(filePath);
+                }
             }
         }
 
@@ -1083,14 +1125,14 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
             writeDepFile(includePaths, *depOptions.includeDepfile);
     }
 
-    std::vector<std::string> modulePaths;
+    std::vector<std::string_view> modulePaths;
     if (depOptions.moduleDepfile || depOptions.allDepfile) {
         for (auto& tree : depTrees) {
             auto bufferIds = tree->getSourceBufferIds();
             if (!bufferIds.empty()) {
-                auto path = sourceManager.getFullPath(bufferIds.front());
-                if (!path.empty())
-                    modulePaths.emplace_back(getProximatePathStr(path));
+                auto filePath = sourceManager.getBufferName(bufferIds.front());
+                if (!filePath.empty())
+                    modulePaths.push_back(filePath);
             }
         }
 
@@ -1131,15 +1173,15 @@ bool Driver::parseAllSources(function_ref<void(BufferID, bool, bool)> bufferChan
     if (options.showParsedFiles == true) {
         concurrent_map<size_t, std::vector<std::string>> parsedFiles;
         auto showParsedFilesCB = [&](BufferID buf, bool isBack, bool isSkip) {
-            auto path = getU8Str(sourceManager.getFullPath(buf));
+            auto filePath = sourceManager.getFilePath(buf);
             std::string msg;
             if (isBack) {
-                msg = fmt::format("Back to file '{}'.\n", path);
+                msg = fmt::format("Back to file '{}'.\n", filePath);
             }
             else {
                 auto kind = bufferKindToStr(sourceManager.getBufferKind(buf));
                 msg = fmt::format("{} {} file '{}'.\n", isSkip ? "Skipping" : "Parsing", kind,
-                                  path);
+                                  filePath);
             }
 
 #if defined(SLANG_USE_THREADS)
@@ -1370,6 +1412,14 @@ bool Driver::reportParseDiags() {
 }
 
 void Driver::reportCompilation(Compilation& compilation, bool quiet) {
+    // Reclaim clean physical pages of file-backed source buffers after parsing
+    // and before AST elaboration allocates peak memory. Subsequent reads of
+    // Token rawText slices or diagnostic source snippets transparently fault
+    // back only touched 4 KB pages from the OS page cache.
+    if (options.evictSourcePages.value_or(true)) {
+        sourceManager.getFileManager().evictAllPhysicalPages();
+    }
+
     if (!quiet) {
         auto topInstances = compilation.getRoot().topInstances;
         if (!topInstances.empty()) {
@@ -1405,7 +1455,7 @@ std::unique_ptr<AnalysisManager> Driver::runAnalysis(ast::Compilation& compilati
 bool Driver::reportDiagnostics(bool quiet) {
     if (jsonWriter) {
         jsonWriter->endArray();
-        OS::writeFile(*options.diagJson, jsonWriter->view());
+        OS::writeFile(fs::path(*options.diagJson), jsonWriter->view());
     }
 
     bool succeeded = diagEngine.getNumErrors() == 0;
@@ -1460,7 +1510,8 @@ bool Driver::parseUnitListing(const SourceBuffer& buffer) {
     unitCmdLine.add(
         "-C",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true,
+                                currentCommandFileDir);
             return "";
         },
         "", "", CommandLineFlags::CommaList);
@@ -1494,7 +1545,7 @@ bool Driver::parseUnitListing(const SourceBuffer& buffer) {
 
     sourceLoader.addSeparateUnit(files, includes, std::move(defines),
                                  std::move(libraryName).value_or(std::string()),
-                                 std::move(warningOptions));
+                                 std::move(warningOptions), currentCommandFileDir);
 
     return true;
 }
@@ -1523,7 +1574,7 @@ std::string Driver::parseMapKeywordVersion(std::string_view value) {
     return "";
 }
 
-void Driver::addLibraryFiles(std::string_view pattern) {
+void Driver::addLibraryFiles(std::string_view pattern, const fs::path& basePath) {
     // Parse the pattern; there's an optional leading library name
     // followed by an equals sign. If not there, we use the default
     // library (represented by the empty string).
@@ -1533,7 +1584,7 @@ void Driver::addLibraryFiles(std::string_view pattern) {
         libraryName = pattern.substr(0, index);
         pattern = pattern.substr(index + 1);
     }
-    sourceLoader.addLibraryFiles(libraryName, pattern);
+    sourceLoader.addLibraryFiles(libraryName, pattern, basePath);
 }
 
 bool Driver::reportLoadErrors() {

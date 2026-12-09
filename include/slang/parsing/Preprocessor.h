@@ -58,7 +58,7 @@ struct SLANG_EXPORT PreprocessorOptions {
     /// A set of macro names to undefine at the start of file preprocessing.
     std::vector<std::string> undefines;
 
-    /// Additional include paths to use when preprocessing.
+    /// Additional include paths to search when handling include directives.
     std::vector<std::filesystem::path> additionalIncludePaths;
 
     /// A set of preprocessor directives to be ignored.

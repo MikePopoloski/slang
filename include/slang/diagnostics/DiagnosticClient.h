@@ -42,7 +42,7 @@ protected:
     ColumnUnit columnUnit = ColumnUnit::Byte;
     bool absPaths = false;
 
-    std::string getFileName(SourceLocation location) const;
+    std::string_view getFileName(SourceLocation location) const;
     void getIncludeStack(BufferID buffer, SmallVectorBase<SourceLocation>& stack) const;
     size_t getColumnNumber(SourceLocation location) const;
     static std::string_view getSeverityString(DiagnosticSeverity severity);

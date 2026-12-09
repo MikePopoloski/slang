@@ -12,7 +12,7 @@ struct MainVisitor : public TidyVisitor, ASTVisitor<MainVisitor, VisitFlags::All
     explicit MainVisitor(Diagnostics& diagnostics) : TidyVisitor(diagnostics) {}
 
     void handle(const ExpressionConstraint& c) {
-        if (skip(sourceManager->getFileName(c.expr.sourceRange.start())))
+        if (skip(c.expr.sourceRange.start()))
             return;
 
         // Violation: top-level constraint expr is a conditional (?:) whose
