@@ -66,9 +66,9 @@ public:
     static void setStdoutColorsEnabled(bool enabled) { showColorsStdout = enabled; }
     static void setStderrColorsEnabled(bool enabled) { showColorsStderr = enabled; }
 
-    /// Reads a file from @a path into memory. If successful, the bytes are placed
-    /// into @a buffer -- otherwise, returns false.
-    /// Note that the buffer will be null-terminated.
+    /// Reads the entire contents of @a path into @a buffer and appends a
+    /// trailing null terminator. If @a path is '-', reads from standard input.
+    /// @return std::error_code indicating success or failure.
     static std::error_code readFile(const std::filesystem::path& path, SmallVector<char>& buffer);
 
     /// Maps or reads @a path into a null-terminated buffer.

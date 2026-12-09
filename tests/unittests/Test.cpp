@@ -4,6 +4,7 @@
 #include "Test.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -33,7 +34,62 @@ TempFile::~TempFile() {
 #endif
 
 static std::string findTestDirInternal() {
-    return TEST_DATA_DIR;
+    fs::path dataPath;
+    const char* testSrcDir = std::getenv("TEST_SRCDIR");
+    const char* testWorkspace = std::getenv("TEST_WORKSPACE");
+    if (testSrcDir && testWorkspace) {
+        dataPath = fs::path(testSrcDir) / testWorkspace / TEST_DATA_DIR;
+        if (const char* testTmpDir = std::getenv("TEST_TMPDIR"); testTmpDir && *testTmpDir) {
+            std::error_code copyEc;
+            fs::path staged = fs::path(testTmpDir) / "slang_test_data" / "data";
+            fs::remove_all(staged, copyEc);
+            copyEc.clear();
+            fs::create_directories(staged, copyEc);
+            if (!copyEc) {
+                for (auto it = fs::recursive_directory_iterator(
+                         dataPath, fs::directory_options::follow_directory_symlink, copyEc);
+                     !copyEc && it != fs::recursive_directory_iterator(); it.increment(copyEc)) {
+                    fs::path rel = it->path().lexically_relative(dataPath);
+                    fs::path dst = staged / rel;
+                    if (fs::is_directory(it->path(), copyEc)) {
+                        if (!copyEc)
+                            fs::create_directories(dst, copyEc);
+                    }
+                    else if (fs::is_regular_file(it->path(), copyEc)) {
+                        if (!copyEc)
+                            fs::create_directories(dst.parent_path(), copyEc);
+                        if (!copyEc) {
+                            std::ifstream in(it->path(), std::ios::binary);
+                            std::ofstream out(dst, std::ios::binary);
+                            if (!in || !out) {
+                                copyEc = std::make_error_code(std::errc::io_error);
+                                break;
+                            }
+                            if (in.peek() != std::ifstream::traits_type::eof()) {
+                                out << in.rdbuf();
+                            }
+                            if (!out) {
+                                copyEc = std::make_error_code(std::errc::io_error);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!copyEc) {
+                    dataPath = staged;
+                }
+            }
+        }
+    }
+    else {
+        dataPath = TEST_DATA_DIR;
+    }
+
+    std::error_code ec;
+    auto p = fs::absolute(dataPath, ec).string();
+    if (!p.empty() && p.back() != '/' && p.back() != '\\')
+        p += "/";
+    return p;
 }
 
 std::string findTestDir() {

@@ -36,7 +36,7 @@ struct SLANG_EXPORT WaiverRule {
     /// The scope glob normalized once at load time for matching.
     /// For file rules: '**' converted to slang's '...' then lexically_normal'd.
     /// For hier rules: '.' replaced with '/' then '**' converted to '...'.
-    std::filesystem::path normalizedPattern;
+    std::string normalizedPattern;
 
     /// Optional source line content pattern (regex). Matched with regex_search
     /// (substring), not regex_match - anchor with ^ / $ if you need full-line.

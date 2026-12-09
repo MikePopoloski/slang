@@ -33,12 +33,23 @@ SourceLoader::SourceLoader(SourceManager& sourceManager) : sourceManager(sourceM
         searchExtensions.emplace_back(ext);
 }
 
+SourceLoader::SourceLoader(SourceLoader&& other) :
+    sourceManager(other.sourceManager), fileEntries(std::move(other.fileEntries)),
+    fileEntryMap(std::move(other.fileEntryMap)), libraries(std::move(other.libraries)),
+    unitEntries(std::move(other.unitEntries)), dirPrefixes(std::move(other.dirPrefixes)),
+    searchDirectories(std::move(other.searchDirectories)),
+    searchExtensions(std::move(other.searchExtensions)),
+    uniqueExtensions(std::move(other.uniqueExtensions)),
+    bufferWarningOptions(std::move(other.bufferWarningOptions)), errors(std::move(other.errors)),
+    libraryMapTrees(std::move(other.libraryMapTrees)) {
+}
+
 void SourceLoader::addBuffer(SourceBuffer buffer) {
     fileEntries.emplace_back(buffer);
 }
 
-void SourceLoader::addFiles(std::string_view pattern) {
-    addFilesInternal(pattern, {}, /* isLibraryFile */ false, /* library */ nullptr,
+void SourceLoader::addFiles(std::string_view pattern, const fs::path& basePath) {
+    addFilesInternal(pattern, basePath, /* isLibraryFile */ false, /* library */ nullptr,
                      /* unit */ nullptr,
                      /* expandEnvVars */ false);
 }
@@ -46,27 +57,35 @@ void SourceLoader::addFiles(std::string_view pattern) {
 std::vector<std::filesystem::path> SourceLoader::getFilePaths() const {
     std::vector<std::filesystem::path> paths;
     paths.reserve(fileEntries.size());
-    for (const auto& entry : fileEntries)
-        paths.push_back(entry.path);
+    for (const auto& entry : fileEntries) {
+        if (entry.preloadedBuffer) {
+            auto path = sourceManager.getFilePath(entry.preloadedBuffer.id);
+            paths.push_back(fs::path(path));
+        }
+        else {
+            paths.push_back(entry.path);
+        }
+    }
     return paths;
 }
 
-void SourceLoader::addLibraryFiles(std::string_view libName, std::string_view pattern) {
-    addFilesInternal(pattern, {}, /* isLibraryFile */ true, getOrAddLibrary(libName),
+void SourceLoader::addLibraryFiles(std::string_view libraryName, std::string_view pattern,
+                                   const fs::path& basePath) {
+    addFilesInternal(pattern, basePath, /* isLibraryFile */ true, getOrAddLibrary(libraryName),
                      /* unit */ nullptr,
                      /* expandEnvVars */ false);
 }
 
-void SourceLoader::addSearchDirectories(std::string_view pattern) {
-    SmallVector<fs::path> directories;
+void SourceLoader::addSearchDirectories(std::string_view pattern, const fs::path& basePath) {
+    SmallVector<fs::path> dirPaths;
     std::error_code ec;
-    svGlob({}, pattern, GlobMode::Directories, directories, /* expandEnvVars */ false, ec);
+    svGlob(basePath, pattern, GlobMode::Directories, dirPaths, /* expandEnvVars */ false, ec);
     if (ec) {
         addError(pattern, ec);
         return;
     }
 
-    searchDirectories.insert(searchDirectories.end(), directories.begin(), directories.end());
+    searchDirectories.insert(searchDirectories.end(), dirPaths.begin(), dirPaths.end());
 }
 
 void SourceLoader::addSearchExtension(std::string_view extension) {
@@ -88,54 +107,61 @@ static std::string_view getPathFromSpec(const FilePathSpecSyntax& syntax) {
 
 void SourceLoader::addLibraryMaps(std::string_view pattern, const fs::path& basePath,
                                   const Bag& optionBag) {
-    flat_hash_set<fs::path> seenMaps;
+    flat_hash_set<std::string> seenMaps;
     addLibraryMapsInternal(pattern, basePath, optionBag, /* expandEnvVars */ false, seenMaps);
 }
 
 void SourceLoader::addSeparateUnit(std::span<const std::string> filePatterns,
                                    const std::vector<std::string>& includePaths,
                                    std::vector<std::string> defines, const std::string& libraryName,
-                                   std::vector<std::string> warningOptions) {
-    std::error_code ec;
+                                   std::vector<std::string> warningOptions,
+                                   const fs::path& basePath) {
     SmallVector<fs::path> includeDirs;
-    for (auto& str : includePaths)
-        svGlob({}, str, GlobMode::Directories, includeDirs, /* expandEnvVars */ false, ec);
+    for (auto& str : includePaths) {
+        std::error_code ec;
+        svGlob(basePath, str, GlobMode::Directories, includeDirs, /* expandEnvVars */ false, ec);
+        if (ec) {
+            addError(str, ec);
+        }
+    }
 
     auto& unit = unitEntries.emplace_back();
     unit.defines = std::move(defines);
     unit.warningOptions = std::move(warningOptions);
     unit.library = getOrAddLibrary(libraryName);
 
-    for (auto&& path : includeDirs)
-        unit.includePaths.emplace_back(std::move(path));
+    unit.includePaths.reserve(unit.includePaths.size() + includeDirs.size());
+    for (auto&& path : includeDirs) {
+        unit.includePaths.push_back(std::move(path));
+    }
 
     const bool isLibraryFile = unit.library != nullptr;
     for (auto& pattern : filePatterns) {
-        addFilesInternal(pattern, {}, isLibraryFile, unit.library, &unit,
+        addFilesInternal(pattern, basePath, isLibraryFile, unit.library, &unit,
                          /* expandEnvVars */ false);
     }
 }
 
 void SourceLoader::addLibraryMapsInternal(std::string_view pattern, const fs::path& basePath,
                                           const Bag& optionBag, bool expandEnvVars,
-                                          flat_hash_set<fs::path>& seenMaps) {
-    SmallVector<fs::path> files;
+                                          flat_hash_set<std::string>& seenMaps) {
+    SmallVector<fs::path> filePaths;
     std::error_code ec;
-    svGlob(basePath, pattern, GlobMode::Files, files, expandEnvVars, ec);
+    svGlob(basePath, pattern, GlobMode::Files, filePaths, expandEnvVars, ec);
 
     if (ec) {
         addError(pattern, ec);
         return;
     }
 
-    for (auto& path : files) {
-        auto buffer = sourceManager.readSource(path);
+    for (auto& path : filePaths) {
+        auto buffer = sourceManager.readSource(getU8Str(path));
         if (!buffer) {
             addError(path, buffer.error());
             continue;
         }
 
-        if (!seenMaps.insert(path).second) {
+        if (!seenMaps.insert(getU8Str(path)).second) {
             errors.emplace_back(
                 fmt::format("library map '{}' includes itself recursively", getU8Str(path)));
             continue;
@@ -167,7 +193,7 @@ void SourceLoader::addLibraryMapsInternal(std::string_view pattern, const fs::pa
             }
         }
 
-        seenMaps.erase(path);
+        seenMaps.erase(getU8Str(path));
     }
 }
 
@@ -178,7 +204,7 @@ std::vector<SourceBuffer> SourceLoader::loadSources() {
     for (auto& entry : fileEntries) {
         SourceManager::BufferOrError buffer;
         if (!entry.preloadedBuffer)
-            buffer = sourceManager.readSource(entry.path, entry.library);
+            buffer = sourceManager.readSource(getU8Str(entry.path), entry.library);
         else
             buffer = entry.preloadedBuffer;
 
@@ -198,10 +224,10 @@ SourceBuffer SourceLoader::findBuffer(std::string_view name) const {
 
         for (auto& ext : searchExtensions) {
             path.replace_extension(ext);
-            if (!sourceManager.isCached(path)) {
+            if (!sourceManager.isCached(getU8Str(path))) {
                 // This file is never part of a library because if
                 // it was we would have already loaded it earlier.
-                auto readResult = sourceManager.readSource(path);
+                auto readResult = sourceManager.readSource(getU8Str(path));
                 if (readResult) {
                     return *readResult;
                 }
@@ -248,7 +274,7 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
             case 2: {
                 // Error occurred.
                 auto [entry, code] = std::get<2>(result);
-                addError(entry->path, code);
+                addError(fs::path(entry->path), code);
                 break;
             }
             case 3: {
@@ -303,7 +329,8 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
         // Load all source files that were specified on the command line
         // or via library maps.
         pool->detach_loop(size_t(0), fileEntries.size(), [&](size_t i) {
-            loadResults[i] = loadAndParse(fileEntries[i], optionBag, srcOptions, i);
+            loadResults[i] = loadAndParse(fileEntries[i], optionBag, srcOptions,
+                                          static_cast<uint32_t>(i));
         });
         pool->wait();
 
@@ -538,7 +565,7 @@ void SourceLoader::addFilesInternal(std::string_view pattern, const fs::path& ba
 
     fileEntries.reserve(fileEntries.size() + files.size());
     for (auto&& path : files) {
-        auto [it, inserted] = fileIndex.try_emplace(path, fileEntries.size());
+        auto [it, inserted] = fileEntryMap.emplace(path, fileEntries.size());
         if (inserted) {
             fileEntries.emplace_back(std::move(path), isLibraryFile, library, unit, rank);
         }
@@ -557,10 +584,6 @@ void SourceLoader::addFilesInternal(std::string_view pattern, const fs::path& ba
             entry.isLibraryFile &= isLibraryFile;
 
             if (library) {
-                // If there is already a library for this entry and our rank is lower,
-                // we overrule it. If it's higher, we ignore. If it's a tie, we remember
-                // that fact for now and later we will issue an error if the tie is
-                // never resolved.
                 if (!entry.library || rank < entry.libraryRank) {
                     entry.library = library;
                     entry.libraryRank = rank;
@@ -603,7 +626,9 @@ void SourceLoader::createLibrary(const LibraryDeclarationSyntax& syntax, const f
                 else {
                     auto& lid = library->includeDirs;
                     lid.reserve(lid.size() + dirs.size());
-                    lid.insert(lid.end(), dirs.begin(), dirs.end());
+                    for (auto& dir : dirs) {
+                        lid.push_back(sourceManager.internPath(getU8Str(dir)));
+                    }
                 }
             }
         }
@@ -612,8 +637,9 @@ void SourceLoader::createLibrary(const LibraryDeclarationSyntax& syntax, const f
 
 SourceLoader::LoadResult SourceLoader::loadAndParse(const FileEntry& entry, const Bag& optionBag,
                                                     const SourceOptions& srcOptions,
-                                                    uint64_t fileSortKey) {
+                                                    uint32_t fileSortKey) {
     if (entry.secondLib) {
+        std::lock_guard<std::mutex> lock(errorsMutex);
         errors.emplace_back(fmt::format("'{}': file matches multiple libraries ('{}' and '{}')",
                                         getU8Str(entry.path), entry.library->name,
                                         entry.secondLib->name));
@@ -623,7 +649,7 @@ SourceLoader::LoadResult SourceLoader::loadAndParse(const FileEntry& entry, cons
     if (entry.preloadedBuffer)
         buffer = entry.preloadedBuffer;
     else
-        buffer = sourceManager.readSource(entry.path, entry.library, fileSortKey);
+        buffer = sourceManager.readSource(getU8Str(entry.path), entry.library, fileSortKey);
 
     if (!buffer)
         return std::pair{&entry, buffer.error()};
@@ -657,6 +683,7 @@ SourceLoader::LoadResult SourceLoader::loadAndParse(const FileEntry& entry, cons
 }
 
 void SourceLoader::addError(const std::filesystem::path& path, std::error_code ec) {
+    std::lock_guard<std::mutex> lock(errorsMutex);
     errors.emplace_back(fmt::format("'{}': {}", getU8Str(path), ec.message()));
 }
 

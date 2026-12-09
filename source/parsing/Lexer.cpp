@@ -350,8 +350,8 @@ Token Lexer::lexToken(KeywordVersion keywordVersion) {
             if (bufferId != BufferID::getPlaceholder() && sourceBuffer > originalBegin) {
                 char lastChar = *(sourceBuffer - 1);
                 if (lastChar != '\n' && lastChar != '\r') {
-                    auto rawName = sourceManager.getRawFileName(bufferId);
-                    if (!rawName.empty() && rawName.front() != '<')
+                    auto name = sourceManager.getFilePath(bufferId);
+                    if (!name.empty() && name.front() != '<')
                         addDiag(diag::NewlineEOF, currentOffset());
                 }
             }

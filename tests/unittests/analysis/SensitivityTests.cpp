@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AnalysisTests.h"
+#include <set>
 
 // Owns a Compilation + AnalysisManager pair, runs analysis on the supplied code
 // snippet, asserts no diagnostics, and exposes the resulting procedures.

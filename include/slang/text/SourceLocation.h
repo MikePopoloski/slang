@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "slang/slang_export.h"
+#include "slang/text/Path.h"
 #include "slang/util/Enum.h"
 #include "slang/util/FlatMap.h"
 #include "slang/util/Util.h"
@@ -183,7 +185,7 @@ struct SLANG_EXPORT SourceLibrary {
 
     /// Additional include directories that are used when
     /// parsing files that are part of this library.
-    std::vector<std::filesystem::path> includeDirs;
+    std::vector<PathID> includeDirs;
 
     /// The priority of this library relative to others in the
     /// search order. Lower numbers are higher priority.

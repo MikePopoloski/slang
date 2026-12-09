@@ -14,16 +14,16 @@
 #include "slang/ast/ASTVisitor.h"
 
 // Helpers to support --skip-file and --skip-path
-#define NEEDS_SKIP_SYMBOL(__symbol)                            \
-    if (skip(sourceManager->getFileName((__symbol).location))) \
+#define NEEDS_SKIP_SYMBOL(__symbol) \
+    if (skip((__symbol).location))  \
         return;
 
-#define NEEDS_SKIP_STATEMENT(__stmt)                                  \
-    if (skip(sourceManager->getFileName(__stmt.sourceRange.start()))) \
+#define NEEDS_SKIP_STATEMENT(__stmt)      \
+    if (skip(__stmt.sourceRange.start())) \
         return;
 
-#define NEEDS_SKIP_NODE(__node)                                              \
-    if (skip(sourceManager->getFileName(__node.getFirstToken().location()))) \
+#define NEEDS_SKIP_NODE(__node)                  \
+    if (skip(__node.getFirstToken().location())) \
         return;
 
 // Function that tries to get the name of the variable in an expression
@@ -39,8 +39,46 @@ protected:
         sourceManager(Registry::getSourceManager()), diags(diagnostics),
         config(Registry::getConfig()) {}
 
-    [[nodiscard]] bool skip(std::string_view path) const {
-        std::filesystem::path fsPath(path);
+    [[nodiscard]] bool skip(slang::SourceLocation loc) const {
+        if (!loc)
+            return false;
+        auto fileLoc = sourceManager->getFullyExpandedLoc(loc);
+        if (!fileLoc)
+            return false;
+        if (sourceManager->hasLineDirectives(fileLoc.buffer())) {
+            std::string_view fileName = sourceManager->getFileName(fileLoc);
+            auto it = skipPathCache.find(fileName);
+            if (it != skipPathCache.end())
+                return it->second;
+            bool result = !fileName.empty() && matchesSkipLists(fileName);
+            skipPathCache[fileName] = result;
+            return result;
+        }
+        return skip(fileLoc.buffer());
+    }
+
+    /// Determines whether diagnostic checks should be skipped for the given
+    /// buffer. Returns true if the buffer's resolved filename or directory
+    /// matches any of the user-configured exclusion patterns (e.g., skip-files or
+    /// skip-paths). Uses a local cache (`skipCache`) to avoid executing slow
+    /// filesystem path matches on highly repetitive AST traversal check calls.
+    [[nodiscard]] bool skip(slang::BufferID buffer) const {
+        if (!buffer)
+            return false;
+
+        // Check the cache first to prevent repeated file path resolutions
+        auto it = skipCache.find(buffer);
+        if (it != skipCache.end())
+            return it->second;
+
+        std::string_view filePath = sourceManager->getFilePath(buffer);
+        bool result = !filePath.empty() && matchesSkipLists(filePath);
+        skipCache[buffer] = result;
+        return result;
+    }
+
+    [[nodiscard]] bool matchesSkipLists(std::string_view filePath) const {
+        std::filesystem::path fsPath(filePath);
         auto file = fsPath.filename().string();
         const auto& skipFiles = config.getSkipFiles();
         return std::find(skipFiles.begin(), skipFiles.end(), file) != skipFiles.end() ||
@@ -50,6 +88,8 @@ protected:
     slang::not_null<const slang::SourceManager*> sourceManager;
     slang::Diagnostics& diags;
     const TidyConfig& config;
+    mutable slang::flat_hash_map<slang::BufferID, bool> skipCache;
+    mutable slang::flat_hash_map<std::string_view, bool> skipPathCache;
 };
 
 /// ASTVisitor that will collect all identifiers under a node

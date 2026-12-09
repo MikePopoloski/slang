@@ -388,7 +388,7 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
             },
             "arg"_a, "parseOptions"_a = CommandLine::ParseOptions{})
         .def("processCommandFiles", &Driver::processCommandFiles, "fileName"_a, "makeRelative"_a,
-             "separateUnit"_a)
+             "separateUnit"_a, "basePath"_a = std::filesystem::path{})
         .def("processOptions", &Driver::processOptions, "checkFiles"_a = true)
         .def("runPreprocessor", &Driver::runPreprocessor, "flags"_a)
         .def("reportMacros", &Driver::reportMacros, "groupByFile"_a = false)
@@ -435,14 +435,18 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
 
     nb::class_<SourceLoader> sourceLoader(driver, "SourceLoader");
     sourceLoader.def(nb::init<SourceManager&>(), "sourceManager"_a)
-        .def("addFiles", &SourceLoader::addFiles, "pattern"_a)
-        .def("addLibraryFiles", &SourceLoader::addLibraryFiles, "libraryName"_a, "pattern"_a)
-        .def("addSearchDirectories", &SourceLoader::addSearchDirectories, "pattern"_a)
+        .def("addFiles", &SourceLoader::addFiles, "pattern"_a,
+             "basePath"_a = std::filesystem::path{})
+        .def("addLibraryFiles", &SourceLoader::addLibraryFiles, "libraryName"_a, "pattern"_a,
+             "basePath"_a = std::filesystem::path{})
+        .def("addSearchDirectories", &SourceLoader::addSearchDirectories, "pattern"_a,
+             "basePath"_a = std::filesystem::path{})
         .def("addSearchExtension", &SourceLoader::addSearchExtension, "extension"_a)
         .def("addLibraryMaps", &SourceLoader::addLibraryMaps, "pattern"_a, "basePath"_a,
              "optionBag"_a)
         .def("addSeparateUnit", &SourceLoader::addSeparateUnit, "filePatterns"_a, "includePaths"_a,
-             "defines"_a, "libraryName"_a, "warningOptions"_a)
+             "defines"_a, "libraryName"_a, "warningOptions"_a,
+             "basePath"_a = std::filesystem::path{})
         .def("loadSources", &SourceLoader::loadSources)
         .def(
             "loadAndParseSources",
