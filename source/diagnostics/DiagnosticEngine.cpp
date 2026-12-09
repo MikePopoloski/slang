@@ -839,8 +839,15 @@ Diagnostics DiagnosticEngine::setBufferWarningOptions(
     const flat_hash_map<BufferID, std::vector<std::string>>& options) {
     Diagnostics diags;
     for (auto& [buffer, opts] : options) {
+        // Per-unit options adjust the global ones, so a diagnostic the baseline
+        // sets starts from what the global options made of it.
         auto& bws = perBufferSeverity[buffer];
-        bws.overrides.insert(baselineSeverityTable.begin(), baselineSeverityTable.end());
+        for (auto& [code, severity] : baselineSeverityTable) {
+            if (auto it = severityTable.find(code); it != severityTable.end())
+                bws.overrides.emplace(code, it->second);
+            else
+                bws.overrides.emplace(code, severity);
+        }
         parseWarningOptions(opts, diags, /* includeDefault */ false, bws);
     }
     return diags;
