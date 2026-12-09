@@ -4054,8 +4054,12 @@ FilePathSpecSyntax& Parser::parseFilePathSpec() {
         }
     };
 
-    if (!nextIsValidPathToken())
-        return factory.filePathSpec(expect(TokenKind::IncludeFileName));
+    if (!nextIsValidPathToken()) {
+        auto last = getLastConsumed();
+        auto loc = last ? last.location() + last.rawText().length() : peek().location();
+        addDiag(diag::ExpectedFilePath, loc);
+        return factory.filePathSpec(Token::createMissing(alloc, TokenKind::IncludeFileName, loc));
+    }
 
     SmallVector<char> text;
     text.push_back('"');

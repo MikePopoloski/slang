@@ -100,9 +100,18 @@ void ParameterBuilder::setAssignments(const ParameterValueAssignmentSyntax& synt
             auto arg = it->second.first;
             it->second.second = true;
             if (param.isLocalParam) {
-                // Can't assign to localparams, so this is an error.
-                DiagCode code = param.isPortParam ? diag::AssignedToLocalPortParam
-                                                  : diag::AssignedToLocalBodyParam;
+                // Can't assign to localparams, so this is an error. If the
+                // parameter was declared with 'parameter' it's only local
+                // because of the parameter port list, so explain that.
+                bool implicitlyLocal = false;
+                if (!param.isPortParam && param.hasSyntax) {
+                    auto keyword = param.isTypeParam ? param.typeSyntax->keyword
+                                                     : param.valueSyntax->keyword;
+                    implicitlyLocal = keyword.kind == parsing::TokenKind::ParameterKeyword;
+                }
+
+                DiagCode code = implicitlyLocal ? diag::AssignedToLocalBodyParam
+                                                : diag::AssignedToLocalPortParam;
 
                 auto& diag = scope.addDiag(code, arg->name.location());
                 diag.addNote(diag::NoteDeclarationHere, param.location);

@@ -1218,6 +1218,15 @@ CoverCrossSymbol& CoverCrossSymbol::fromSyntax(const Scope& scope, const CoverCr
     }
 
     SmallVector<const CoverpointSymbol*> targets;
+    auto addTarget = [&](const CoverpointSymbol& cp, const ExpressionSyntax& item) {
+        if (std::ranges::find(targets, &cp) != targets.end()) {
+            auto& diag = scope.addDiag(diag::DuplicateCrossTarget, item.sourceRange());
+            diag << cp.name;
+            return;
+        }
+        targets.push_back(&cp);
+    };
+
     for (auto item : syntax.items) {
         // For simple identifier names, try to look up an existing coverpoint or cross.
         const Symbol* symbol = nullptr;
@@ -1225,13 +1234,13 @@ CoverCrossSymbol& CoverCrossSymbol::fromSyntax(const Scope& scope, const CoverCr
             symbol = scope.find(item->as<IdentifierNameSyntax>().identifier.valueText());
 
         if (symbol && symbol->kind == SymbolKind::Coverpoint) {
-            targets.push_back(&symbol->as<CoverpointSymbol>());
+            addTarget(symbol->as<CoverpointSymbol>(), *item);
         }
         else if (symbol && symbol->kind == SymbolKind::CoverCross) {
             // If it's a cross, then we'll add all the targets of the cross.
             auto& cross = symbol->as<CoverCrossSymbol>();
             for (auto cp : cross.targets)
-                targets.push_back(cp);
+                addTarget(*cp, *item);
         }
         else {
             // If we didn't find a coverpoint, create one implicitly
@@ -1381,7 +1390,11 @@ BinsSelectExpr& ConditionBinsSelectExpr::fromSyntax(const BinsSelectConditionExp
     if (!sym || (sym->kind != SymbolKind::Coverpoint &&
                  (sym->kind != SymbolKind::CoverageBin ||
                   sym->getParentScope()->asSymbol().kind != SymbolKind::Coverpoint))) {
-        context.addDiag(diag::InvalidBinsTarget, syntax.name->sourceRange());
+        auto& diag = context.addDiag(diag::InvalidBinsTarget, syntax.name->sourceRange());
+        if (sym)
+            diag << sym->name;
+        else
+            diag << syntax.name->toString();
         return badExpr(comp, nullptr);
     }
 

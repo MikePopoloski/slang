@@ -3161,3 +3161,21 @@ endmodule
     CHECK(codes[2] == diag::NotifierNotLocal);
     CHECK(codes[3] == diag::NotifierNotLocal);
 }
+
+TEST_CASE("Timing check notifier that is a net") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input data, clk);
+    wire nw;
+    specify
+        $setup(data, posedge clk, 10, nw);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NotifierType);
+}

@@ -799,6 +799,36 @@ endmodule
     CHECK(diags[2].code == diag::UnusedAssertionDecl);
 }
 
+TEST_CASE("Instantiated checker isn't an unused assertion decl") {
+    auto& text = R"(
+checker chk(logic a);
+    x: assert #0 (a);
+endchecker
+module top;
+    logic a = 1;
+    chk ch(a);
+endmodule
+)";
+
+    Compilation compilation;
+    auto diags = analyze(text, compilation);
+    CHECK(diags.empty());
+}
+
+TEST_CASE("Output port driven by a net declaration assignment") {
+    auto& text = R"(
+module m(o, i);
+    output o;
+    input i;
+    wire o = i;
+endmodule
+)";
+
+    Compilation compilation;
+    auto diags = analyze(text, compilation);
+    CHECK(diags.empty());
+}
+
 TEST_CASE("Unused imports") {
     auto& text = R"(
 package p;
@@ -1162,6 +1192,21 @@ endmodule
     CHECK(diags[1].code == diag::ShadowHierarchy);
     CHECK(diags[2].code == diag::ShadowHierarchy);
     CHECK(diags[3].code == diag::ShadowValue);
+}
+
+TEST_CASE("Specparams don't shadow themselves") {
+    auto& text = R"(
+module m(input a, output b);
+    specify
+        specparam t = 1;
+        (a => b) = t;
+    endspecify
+endmodule
+)";
+
+    Compilation compilation;
+    auto diags = analyzeShadow(text, compilation);
+    CHECK(diags.empty());
 }
 
 TEST_CASE("Shadowing false positives") {

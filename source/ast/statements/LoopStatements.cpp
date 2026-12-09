@@ -246,7 +246,7 @@ Statement& RepeatLoopStatement::fromSyntax(Compilation& compilation,
 
     bool bad = countExpr.bad();
     if (!bad && !countExpr.type->isNumeric()) {
-        context.addDiag(diag::RepeatNotNumeric, countExpr.sourceRange);
+        context.addDiag(diag::RepeatNotNumeric, countExpr.sourceRange) << *countExpr.type;
         bad = true;
     }
 

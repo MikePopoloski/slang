@@ -2303,6 +2303,14 @@ void Compilation::checkExternIfaceMethods(std::span<const MethodPrototypeSymbol*
             if (parent.kind == SymbolKind::GenerateBlock)
                 continue;
 
+            // Prototypes declared implicitly by a modport export only need an
+            // implementation in modules connected to that modport [25.7],
+            // which checkModportExports handles.
+            if (auto syntax = proto->getSyntax();
+                syntax && syntax->kind == SyntaxKind::ModportSubroutinePort) {
+                continue;
+            }
+
             if (!parent.name.empty() && !proto->name.empty()) {
                 auto& diag = scope->addDiag(diag::MissingExternImpl, proto->location);
                 diag << SemanticFacts::getSubroutineKindStr(proto->subroutineKind);

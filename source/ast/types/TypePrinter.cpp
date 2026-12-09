@@ -264,7 +264,18 @@ void TypePrinter::visit(const DynamicArrayType& type, std::string_view) {
     printUnpackedArray(type);
 }
 
+static bool isPackedOpenArray(const Type& type) {
+    auto& ct = type.getCanonicalType();
+    return ct.kind == SymbolKind::DPIOpenArrayType && ct.as<DPIOpenArrayType>().isPacked;
+}
+
 void TypePrinter::visit(const DPIOpenArrayType& type, std::string_view) {
+    // A packed open array is a packed dimension on its element type.
+    if (type.isPacked) {
+        type.elementType.visit(*this, ""sv);
+        buffer->append("[]");
+        return;
+    }
     printUnpackedArray(type);
 }
 
@@ -505,7 +516,9 @@ void TypePrinter::printUnpackedArray(const Type& type) {
     const Type* elemType = &type;
     do {
         elemType = elemType->getArrayElementType();
-    } while (elemType->isUnpackedArray());
+    } while ((elemType->isUnpackedArray() ||
+              elemType->getCanonicalType().kind == SymbolKind::DPIOpenArrayType) &&
+             !isPackedOpenArray(*elemType));
 
     elemType->visit(*this, ""sv);
     buffer->append("$");
@@ -525,8 +538,13 @@ void TypePrinter::printUnpackedArrayDim(const Type& type) {
             }
             break;
         }
-        case SymbolKind::DynamicArrayType:
         case SymbolKind::DPIOpenArrayType:
+            // Packed open array dimensions are printed with the element type.
+            if (type.as<DPIOpenArrayType>().isPacked)
+                return;
+            buffer->append("[]");
+            break;
+        case SymbolKind::DynamicArrayType:
             buffer->append("[]");
             break;
         case SymbolKind::AssociativeArrayType: {

@@ -952,6 +952,18 @@ void SystemTimingCheckSymbol::resolve() const {
                     break;
                 }
 
+                // A net can't be a notifier; say so directly instead of
+                // letting the binding below complain about a procedural context.
+                auto notifierName = exprSyntax.as<IdentifierNameSyntax>().identifier;
+                if (auto sym = Lookup::unqualified(*context.scope, notifierName.valueText());
+                    sym && sym->kind == SymbolKind::Net) {
+                    auto& diag = context.addDiag(diag::NotifierType, exprSyntax.sourceRange());
+                    diag << sym->name << "a net"sv;
+                    diag.addNote(diag::NoteDeclarationHere, sym->location);
+                    argBuf.emplace_back();
+                    break;
+                }
+
                 ASTContext nonContinuous = context;
                 nonContinuous.flags &= ~ASTFlags::NonProcedural;
 

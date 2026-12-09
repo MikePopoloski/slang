@@ -833,6 +833,35 @@ endmodule
     CHECK(protos.begin()->getArguments().size() == 2);
 }
 
+TEST_CASE("Defaulted super arg name clash is reported at the derived arg") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    function new(int name); endfunction
+endclass
+class N1 extends Base;
+    function new(int name, default); endfunction
+endclass
+
+module m;
+    N1 n = new(1, 2);
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::Redefinition);
+
+    auto& sm = *compilation.getSourceManager();
+    CHECK(sm.getLineNumber(diags[0].location) == 6);
+    REQUIRE(diags[0].notes.size() == 1);
+    CHECK(sm.getLineNumber(diags[0].notes[0].location) == 3);
+}
+
 TEST_CASE("This handle in extern method default arg") {
     auto tree = SyntaxTree::fromText(R"(
 class A;
@@ -1079,6 +1108,43 @@ endmodule
     CHECK(diags[4].code == diag::LocalMemberAccess);
     CHECK(diags[5].code == diag::ProtectedMemberAccess);
     CHECK(diags[6].code == diag::ProtectedMemberAccess);
+}
+
+TEST_CASE("Local member access through a scoped name reported once") {
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    static local int sl;
+    local typedef int T;
+endclass
+module m;
+    int x;
+    initial x = Base::sl;
+    Base::T t;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::LocalMemberAccess);
+    CHECK(diags[1].code == diag::LocalMemberAccess);
+}
+
+TEST_CASE("Process objects cannot be created with new") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    process p = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NewProcessClass);
 }
 
 TEST_CASE("Constructor access visibility") {
@@ -3335,8 +3401,8 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::InvalidThisHandle);
-    CHECK(diags[1].code == diag::NonStaticClassProperty);
-    CHECK(diags[2].code == diag::NonStaticClassProperty);
+    CHECK(diags[1].code == diag::InvalidSuperHandle);
+    CHECK(diags[2].code == diag::InvalidSuperHandle);
 }
 
 TEST_CASE("Super handle and class randomize used from static contexts") {
@@ -3361,7 +3427,7 @@ endclass
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
     CHECK(diags[0].code == diag::NonStaticClassMethod);
-    CHECK(diags[1].code == diag::NonStaticClassProperty);
+    CHECK(diags[1].code == diag::InvalidSuperHandle);
     CHECK(diags[2].code == diag::NonStaticClassMethod);
 }
 

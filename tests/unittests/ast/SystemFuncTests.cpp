@@ -293,6 +293,23 @@ endmodule
     CHECK(diags[7].code == diag::QueryOnAssociativeNonIntegral);
 }
 
+TEST_CASE("sreadmem with a non-memory first argument") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [7:0] notmem;
+    initial $sreadmemb(notmem, 0, 3, "01");
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadSystemSubroutineArg);
+    CHECK(compilation.getSourceManager()->getColumnNumber(diags[0].location) == 24);
+}
+
 TEST_CASE("Methods allowed in constant context") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1836,6 +1853,20 @@ endmodule
     CHECK(diags[11].code == diag::ExpressionNotAssignable);
 }
 
+TEST_CASE("PLA system task literal inputs aren't range checked") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [1:7] mem[1:3];
+    logic [1:3] o;
+    initial $async$and$array(mem, 7'b1010101, o);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Non-standard system funcs") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2197,7 +2228,7 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::AutoFromNonProcedural);
-    CHECK(diags[1].code == diag::AutoFromNonProcedural);
+    CHECK(diags[1].code == diag::AutoInAssertionClock);
 }
 
 TEST_CASE("$isunbounded of non-param name") {

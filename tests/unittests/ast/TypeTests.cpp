@@ -2078,6 +2078,31 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("DPI open array type printing") {
+    auto tree = SyntaxTree::fromText(R"(
+import "DPI-C" function void f1(input logic [] i [][]);
+import "DPI-C" function void f2(input bit [] i);
+import "DPI-C" function void f3(input bit [] i [3]);
+import "DPI-C" function void f4(input logic i [][]);
+import "DPI-C" function void f5(input logic [3:0] i [][2]);
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& unit = *compilation.getRoot().compilationUnits[0];
+    auto argType = [&](std::string_view name) {
+        return unit.find<SubroutineSymbol>(name).getArguments()[0]->getType().toString();
+    };
+
+    CHECK(argType("f1") == "logic[]$[][]");
+    CHECK(argType("f2") == "bit[]");
+    CHECK(argType("f3") == "bit[]$[0:2]");
+    CHECK(argType("f4") == "logic$[][]");
+    CHECK(argType("f5") == "logic[3:0]$[][0:1]");
+}
+
 TEST_CASE("DPI import open array errors") {
     auto tree = SyntaxTree::fromText(R"(
 typedef string baz;

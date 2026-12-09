@@ -99,6 +99,7 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     bool isUnbounded = false;
     auto& comp = context.getCompilation();
     auto flags = context.flags;
+
     if (VariableSymbol::isKind(symbol.kind) &&
         symbol.as<VariableSymbol>().lifetime == VariableLifetime::Automatic) {
 
@@ -126,7 +127,12 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
         else if (!var.flags.has(VariableFlags::RefStatic) && flags.has(DisallowedAutoVarContexts) &&
                  !isExprScopedTemp) {
             if (flags.has(ASTFlags::NonProcedural)) {
-                context.addDiag(diag::AutoFromNonProcedural, sourceRange) << symbol.name;
+                // An automatic variable can only be in scope here in a
+                // procedure, where a non-procedural event expression is the
+                // clocking event of an assertion or sampled value function.
+                auto code = flags.has(ASTFlags::EventExpression) ? diag::AutoInAssertionClock
+                                                                 : diag::AutoFromNonProcedural;
+                context.addDiag(code, sourceRange) << symbol.name;
                 return badExpr(comp, nullptr);
             }
             else if (flags.has(ASTFlags::StaticInitializer)) {
@@ -192,6 +198,15 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
     }
     else if (symbol.kind == SymbolKind::Specparam && symbol.as<SpecparamSymbol>().isPathPulse) {
         context.addDiag(diag::PathPulseInExpr, sourceRange);
+        return badExpr(comp, nullptr);
+    }
+    else if (symbol.kind == SymbolKind::ModportPort &&
+             symbol.as<ModportPortSymbol>().getType().isVoid()) {
+        // A modport port declared with an empty expression doesn't connect to
+        // anything [25.5.4], so there's nothing to reference.
+        auto& diag = context.addDiag(diag::EmptyModportPortRef, sourceRange);
+        diag << symbol.name;
+        diag.addNote(diag::NoteDeclarationHere, symbol.location);
         return badExpr(comp, nullptr);
     }
 

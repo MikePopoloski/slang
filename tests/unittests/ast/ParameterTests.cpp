@@ -2506,3 +2506,22 @@ endmodule
     CHECK(getParam("top.v.P") == 7);
     CHECK(getParam("top.w.P") == 1);
 }
+
+TEST_CASE("Overriding explicit and implicit body localparams") {
+    auto tree = SyntaxTree::fromText(R"(
+module a; localparam q = 1; endmodule
+module b #(p = 1); parameter q = 2; endmodule
+module top;
+    a #(.q(2)) u1();
+    b #(.q(3)) u2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AssignedToLocalPortParam);
+    CHECK(diags[1].code == diag::AssignedToLocalBodyParam);
+}

@@ -672,7 +672,16 @@ static std::pair<const ClassType*, bool> resolveNewClassTarget(const NameSyntax&
     }
 
     if (!isSuperClass && classType->isAbstract) {
-        context.addDiag(diag::NewVirtualClass, range) << classType->name;
+        // The built-in process class is abstract only to prevent
+        // creating instances of it [9.7]; say that instead.
+        auto parent = classType->getParentScope();
+        if (parent && parent->asSymbol().kind == SymbolKind::Package &&
+            parent->asSymbol().name == "std"sv) {
+            context.addDiag(diag::NewProcessClass, range);
+        }
+        else {
+            context.addDiag(diag::NewVirtualClass, range) << classType->name;
+        }
         return {nullptr, false};
     }
 
@@ -1114,7 +1123,7 @@ static std::span<const Expression* const> bindExpressionList(
 
     if (!bad && expectedCount && expectedCount != elems.size() * replCount) {
         auto& diag = context.addDiag(diag::WrongNumberAssignmentPatterns, sourceRange);
-        diag << patternType << expectedCount << elems.size();
+        diag << patternType << expectedCount << elems.size() * replCount;
         bad = true;
     }
 

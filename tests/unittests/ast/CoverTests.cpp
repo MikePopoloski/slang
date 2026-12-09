@@ -689,6 +689,25 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Coverpoint crossed with itself") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    covergroup cg with function sample(int x);
+        cp: coverpoint x;
+        cr: cross cp, cp;
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DuplicateCrossTarget);
+    CHECK(diags[0].location != SourceLocation::NoLocation);
+}
+
 TEST_CASE("Cover cross filter bin selections") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

@@ -1460,6 +1460,22 @@ TEST_CASE("Library map path with glob wildcard containing /*") {
           std::string_view::npos);
 }
 
+TEST_CASE("Library map missing file paths") {
+    auto tree = SyntaxTree::fromLibraryMapText(R"(
+library x ;
+library y a/*.sv -incdir ;
+library z a/*.sv,;
+)",
+                                               getSourceManager());
+
+    REQUIRE(tree);
+    auto& diags = tree->diagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::ExpectedFilePath);
+    CHECK(diags[1].code == diag::ExpectedFilePath);
+    CHECK(diags[2].code == diag::ExpectedFilePath);
+}
+
 TEST_CASE("Genblock parsing regress") {
     auto& text = R"(
 module m;

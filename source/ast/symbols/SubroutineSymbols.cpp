@@ -726,6 +726,19 @@ void SubroutineSymbol::inheritDefaultedArgList(Scope& scope, const Scope& parent
                     }
 
                     auto& cloned = arg->clone(comp);
+
+                    // An argument declared before 'default' with the same name
+                    // as an inherited one is the redefinition, so report it there
+                    // rather than at the base class's declaration.
+                    if (!arg->name.empty()) {
+                        if (auto existing = scope.find(arg->name)) {
+                            auto& diag = scope.addDiag(diag::Redefinition, existing->location);
+                            diag << arg->name;
+                            diag.addNote(diag::NotePreviousDefinition, arg->location);
+                            cloned.name = ""sv;
+                        }
+                    }
+
                     scope.addMember(cloned);
                     arguments.push_back(&cloned);
                 }

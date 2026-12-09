@@ -239,6 +239,46 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Scoped name with a non-class type prefix") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef int TI;
+module m #(type T = int);
+    int a = TI::x;
+    int b = T::x;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NotAClass);
+    CHECK(diags[1].code == diag::NotAClass);
+}
+
+TEST_CASE("Import collision on a dotted name reported once") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    struct { logic [10:0] x; } s2;
+endpackage
+module m;
+    import p::*;
+    if (1) begin : s1
+        initial s2.x = 1;
+    end
+    logic s2;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ImportNameCollision);
+}
+
 TEST_CASE("Package references") {
     auto tree = SyntaxTree::fromText(R"(
 package ComplexPkg;

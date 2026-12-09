@@ -831,7 +831,7 @@ public:
 
                 if (elemType.hasFixedRange() && args[i]->kind != ExpressionKind::Concatenation &&
                     !isValidRange(elemType)) {
-                    return badRange(context, *args[i]);
+                    return badRange(context, *args[i], "memory"sv);
                 }
             }
             else {
@@ -846,10 +846,10 @@ public:
             if (arg->kind == ExpressionKind::Assignment)
                 arg = &arg->as<AssignmentExpression>().left();
 
-            if (type.hasFixedRange() && arg->kind != ExpressionKind::Concatenation &&
-                !isValidRange(type)) {
-                return badRange(context, *args[i]);
-            }
+            // Only declared variables have a range direction to check;
+            // literals and other expressions don't.
+            if (type.hasFixedRange() && arg->getSymbolReference() && !isValidRange(type))
+                return badRange(context, *args[i], i == 1 ? "input terms"sv : "output terms"sv);
         }
 
         return comp.getVoidType();
@@ -861,8 +861,9 @@ private:
         return range.right >= range.left;
     }
 
-    static const Type& badRange(const ASTContext& context, const Expression& arg) {
-        context.addDiag(diag::PlaRangeInAscendingOrder, arg.sourceRange) << *arg.type;
+    static const Type& badRange(const ASTContext& context, const Expression& arg,
+                                std::string_view role) {
+        context.addDiag(diag::PlaRangeInAscendingOrder, arg.sourceRange) << role << *arg.type;
         return context.getCompilation().getErrorType();
     }
 };
@@ -948,7 +949,7 @@ public:
             return comp.getErrorType();
 
         if (!args[0]->type->isUnpackedArray())
-            return badArg(context, *args[1]);
+            return badArg(context, *args[0]);
 
         if (!args[1]->type->isNumeric())
             return badArg(context, *args[1]);

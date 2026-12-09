@@ -546,20 +546,20 @@ bool lookupDownward(std::span<const NamePlusLoc> nameParts, NameComponents name,
         auto& scope = symbol->as<Scope>();
         symbol = scope.find(name.text);
         if (!symbol) {
+            // Check if we actually had a method prototype found here but it failed
+            // to resolve due to some other error (e.g. a modport import that doesn't
+            // match its method), in which case we should keep quiet.
+            auto& nameMap = scope.getNameMap();
+            if (auto scopeIt = nameMap.find(name.text);
+                scopeIt != nameMap.end() && scopeIt->second->kind == SymbolKind::MethodPrototype) {
+                return false;
+            }
+
             // If we did the lookup in a modport, check to see if the symbol actually
             // exists in the parent interface.
             auto& prevSym = scope.asSymbol();
             if (prevSym.kind != SymbolKind::Modport ||
                 (symbol = prevSym.getParentScope()->find(name.text)) == nullptr) {
-
-                // Check if we actually had a method prototype found here but it failed
-                // to resolve due to some other error, in which case we should keep quiet.
-                auto& nameMap = scope.getNameMap();
-                if (auto scopeIt = nameMap.find(name.text);
-                    scopeIt != nameMap.end() &&
-                    scopeIt->second->kind == SymbolKind::MethodPrototype) {
-                    return false;
-                }
 
                 // Which error we report depends on whether this is an array
                 // (in which case the user needs to use an index expression instead
@@ -850,6 +850,7 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
 
     // Unwrap the symbol if it's a type parameter, and bail early if it's an error type.
     const Symbol* symbol = std::exchange(result.found, nullptr);
+    const Symbol* prefixSymbol = symbol;
     const bool restrictedPrefix = symbol && isRestrictedScopePrefix(*symbol);
     if (symbol) {
         symbol = unwrapTypeParam(*context.scope, symbol);
@@ -882,8 +883,17 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
         symbol = context.getCompilation().getPackage(name.text, *context.scope);
         if (!symbol) {
             if (!context.scope->isUninstantiated()) {
-                result.addDiag(*context.scope, diag::UnknownClassOrPackage, name.range)
-                    << name.text;
+                if (prefixSymbol &&
+                    (prefixSymbol->isType() || prefixSymbol->kind == SymbolKind::TypeParameter)) {
+                    // The name was found but isn't a class.
+                    auto& diag = result.addDiag(*context.scope, diag::NotAClass, name.range);
+                    diag << name.text;
+                    diag.addNote(diag::NoteDeclarationHere, prefixSymbol->location);
+                }
+                else {
+                    result.addDiag(*context.scope, diag::UnknownClassOrPackage, name.range)
+                        << name.text;
+                }
             }
             return false;
         }
@@ -937,8 +947,10 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
             name.paramAssignments = nullptr;
         }
 
-        // If this is a type alias, check its visibility.
-        checkVisibility(*symbol, *context.scope, name.range, result);
+        // Check its visibility. The last scoped segment becomes the lookup
+        // result, which gets checked when it's unwrapped, so don't report twice.
+        if (!isLast)
+            checkVisibility(*symbol, *context.scope, name.range, result);
 
         return true;
     };
@@ -1234,7 +1246,7 @@ const Symbol* findSuperHandle(const Scope& scope, bitmask<LookupFlags> flags, So
     }
 
     if (inStatic || flags.has(LookupFlags::StaticInitializer)) {
-        result.addDiag(scope, diag::NonStaticClassProperty, range) << "super"sv;
+        result.addDiag(scope, diag::InvalidSuperHandle, range);
         return nullptr;
     }
 
@@ -2690,8 +2702,13 @@ void Lookup::qualified(const ScopedNameSyntax& syntax, const ASTContext& context
             SLANG_UNREACHABLE;
     }
 
-    if (result.hasError())
+    if (result.hasError()) {
+        // Don't hand back the first segment as the result of the whole
+        // name; the rest of the name was never resolved.
+        if (!nameParts.empty())
+            result.found = nullptr;
         return;
+    }
 
     // [23.7.1] If we are starting with a colon separator, always do a downwards name
     // resolution.

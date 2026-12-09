@@ -297,6 +297,52 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Modport export prototypes only need an implementation when connected") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    modport t(export task Read(input int x));
+endinterface
+module mem(I.t p); endmodule
+module top;
+    I i1();
+    I i2();
+    mem m(i1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MissingExportImpl);
+}
+
+TEST_CASE("Mismatched modport import prototypes don't cascade to access errors") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    modport u(import task D(input int a, input int b));
+    modport v(import task D(input int x, input int y, input int z));
+    task D(input int x, input int y); endtask
+endinterface
+module user1(I.u b); initial b.D(1, 2); endmodule
+module user2(I.v b); initial b.D(1, 2, 3); endmodule
+module top;
+    I i();
+    user1 u1(i.u);
+    user2 u2(i.v);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(
+        std::ranges::none_of(diags, [](auto& d) { return d.code == diag::InvalidModportAccess; }));
+}
+
 TEST_CASE("Modport export followed by a modport without exports") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;
@@ -428,7 +474,7 @@ endmodule
     CHECK(diags[0].code == diag::InOutVarPortConn);
     CHECK(diags[1].code == diag::InvalidRefArg);
     CHECK(diags[2].code == diag::UndeclaredIdentifier);
-    CHECK(diags[3].code == diag::BadAssignment);
+    CHECK(diags[3].code == diag::EmptyModportPortRef);
 }
 
 TEST_CASE("Modport import subroutine consteval rules") {

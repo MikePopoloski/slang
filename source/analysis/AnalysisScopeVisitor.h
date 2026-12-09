@@ -517,6 +517,10 @@ private:
 
         auto [rvalue, lvalue] = isReferenced(*syntax);
 
+        // A declaration initializer (e.g. a net declaration assignment)
+        // counts as driving the symbol.
+        const bool hasInitializer = symbol.getDeclaredType()->getInitializerSyntax() != nullptr;
+
         auto portRef = symbol.getFirstPortBackref();
         if (portRef) {
             // This is a variable or net connected internally to a port.
@@ -532,15 +536,15 @@ private:
                         addUnusedDiag(symbol, diag::UnusedPort);
                     break;
                 case ArgumentDirection::Out:
-                    if (!lvalue)
+                    if (!lvalue && !hasInitializer)
                         addUnusedDiag(symbol, diag::UndrivenPort);
                     break;
                 case ArgumentDirection::InOut:
-                    if (!rvalue && !lvalue)
+                    if (!rvalue && !lvalue && !hasInitializer)
                         addUnusedDiag(symbol, diag::UnusedPort);
                     else if (!rvalue)
                         addUnusedDiag(symbol, diag::UnusedButSetPort);
-                    else if (!lvalue)
+                    else if (!lvalue && !hasInitializer)
                         addUnusedDiag(symbol, diag::UndrivenPort);
                     break;
                 case ArgumentDirection::Ref:
@@ -561,7 +565,7 @@ private:
             addUnusedDiag(symbol, unusedCode);
         else if (!rvalue && unreadCode)
             addUnusedDiag(symbol, *unreadCode);
-        else if (!lvalue && !symbol.getDeclaredType()->getInitializerSyntax() && unsetCode &&
+        else if (!lvalue && !hasInitializer && unsetCode &&
                  symbol.getRandMode() == RandMode::None) {
             addUnusedDiag(symbol, *unsetCode);
         }
@@ -642,7 +646,10 @@ private:
             if (!scope || scope->asSymbol().kind == SymbolKind::Root)
                 break;
 
-            if (auto found = scope->find(symbol.name)) {
+            // Members of some scopes (e.g. specparams in specify blocks) are
+            // also visible in the parent scope; don't report those as
+            // shadowing themselves.
+            if (auto found = scope->find(symbol.name); found && found != &symbol) {
                 auto code = (found->isValue() && symbol.isValue()) ? diag::ShadowValue
                                                                    : diag::ShadowHierarchy;
 

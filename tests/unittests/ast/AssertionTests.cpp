@@ -1536,7 +1536,7 @@ endmodule
 
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::AutoFromNonProcedural);
+    CHECK(diags[0].code == diag::AutoInAssertionClock);
 }
 
 TEST_CASE("Assertion repetition error checking regress -- GH #1004") {
