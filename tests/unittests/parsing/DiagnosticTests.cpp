@@ -1099,4 +1099,26 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     auto diags2 = engine2.setBufferWarningOptions(bufOpts);
     CHECK(diags2.empty());
     CHECK(engine2.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Ignored);
+
+    // Mainline -Wno-error= still applies in a unit whose options do not name the diagnostic.
+    bufOpts[buf.id] = {"no-unconnected-port"s};
+    DiagnosticEngine engine5(sm);
+    engine5.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
+    auto diags5 = engine5.setWarningOptions(std::vector{"no-error=unknown-sys-name"s});
+    CHECK(diags5.empty());
+
+    diags5 = engine5.setBufferWarningOptions(bufOpts);
+    CHECK(diags5.empty());
+    CHECK(engine5.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
+
+    // Unless that unit names it too.
+    bufOpts[buf.id] = {"error=unknown-sys-name"s};
+    DiagnosticEngine engine6(sm);
+    engine6.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
+    auto diags6 = engine6.setWarningOptions(std::vector{"no-error=unknown-sys-name"s});
+    CHECK(diags6.empty());
+
+    diags6 = engine6.setBufferWarningOptions(bufOpts);
+    CHECK(diags6.empty());
+    CHECK(engine6.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Error);
 }
