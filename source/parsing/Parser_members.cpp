@@ -2900,6 +2900,12 @@ PrimitiveInstantiationSyntax& Parser::parsePrimitiveInstantiation(AttrList attri
     }
 
     auto delay = parseDelay3();
+
+    // A strength that follows the delay is in the wrong place [28.3.2];
+    // skip it as a unit rather than parsing it as the instance's ports.
+    if (delay && peek(TokenKind::OpenParenthesis) && isDriveStrength(peek(1).kind))
+        skipToken(diag::StrengthAfterDelay);
+
     if (delay) {
         switch (type.kind) {
             case TokenKind::PullDownKeyword:

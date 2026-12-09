@@ -721,6 +721,24 @@ endmodule
     CHECK(diagnostics[5].code == diag::Delay3NotAllowed);
 }
 
+TEST_CASE("Gate misplaced strength and extra delay recovery") {
+    auto& text = R"(
+module m;
+    and #1 (strong0, strong1) g1(a, b, c);
+    nmos #(1, 2, 3, (4)) g2(a, b, c);
+    wire #(1, 2, 3, 4) w;
+endmodule
+)";
+
+    auto& unit = parseCompilationUnit(text);
+    CHECK(SyntaxPrinter().setIncludeTrivia(true).setIncludeSkipped(true).print(unit).str() == text);
+
+    REQUIRE(diagnostics.size() == 3);
+    CHECK(diagnostics[0].code == diag::StrengthAfterDelay);
+    CHECK(diagnostics[1].code == diag::TooManyDelayValues);
+    CHECK(diagnostics[2].code == diag::TooManyDelayValues);
+}
+
 TEST_CASE("Subroutine prototype errors") {
     auto& text = R"(
 import "DPI-C" function automatic void foo();
