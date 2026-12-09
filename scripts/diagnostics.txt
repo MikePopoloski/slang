@@ -257,6 +257,7 @@ error RandJoinProdItem "rand join list can only contain simple references to oth
 error RandJoinNotEnough "rand join list must contain at least two productions"
 error InvalidDistExpression "cannot use a 'dist' expression in this context"
 error InvalidForInitializer "for loop initializer must be an assignment expression"
+error MixedForInitializer "for loop initializers must either all declare variables or all assign existing ones"
 error CoverCrossItems "cover cross declaration requires at least two coverage items"
 error CoverCrossSelectNotAllowed "element selects are not allowed in implicit coverpoints; extract expression to a named coverpoint"
 error InvalidCoverageOption "invalid coverage option assignment"

@@ -396,7 +396,14 @@ ForLoopStatementSyntax& Parser::parseForLoopStatement(NamedLabelSyntax* label,
     else {
         parseList<isPossibleExpressionOrComma, isEndOfParenList>(
             initializers, TokenKind::Semicolon, TokenKind::Comma, semi1, RequireItems::False,
-            diag::ExpectedForInitializer, [this] {
+            diag::ExpectedForInitializer, [this]() -> SyntaxNode* {
+                // Either all or none of the loop variables must be declared [12.7.1].
+                if (isVariableDeclaration()) {
+                    auto& decl = parseForInitializer();
+                    addDiag(diag::MixedForInitializer, decl.sourceRange());
+                    return &decl;
+                }
+
                 auto& expr = parseExpression();
                 if (expr.kind != SyntaxKind::AssignmentExpression &&
                     (expr.kind != SyntaxKind::IdentifierName ||

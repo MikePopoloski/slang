@@ -2015,6 +2015,22 @@ endmodule
     CHECK(diags[2].code == diag::InitializerRequired);
 }
 
+TEST_CASE("for loop initializers mixing declarations and assignments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int x, z;
+    initial for (x = 0, int y = 0, z = 1; x < 3; x++) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MixedForInitializer);
+}
+
 TEST_CASE("Additional statement block items") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
