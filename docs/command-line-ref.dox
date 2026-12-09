@@ -154,7 +154,7 @@ angle brackets to specify the path.
 +define+<macro>=<value>[+<macro>=<value>...]
 ```
 
-Define \<macro\> to \<value\> (or `1` if \<value\> is ommitted) at the start of all source files.
+Define \<macro\> to \<value\> (or `1` if \<value\> is omitted) at the start of all source files.
 Example:
 
 @code{.ansi}
@@ -657,7 +657,7 @@ Allow implicit call expressions (ones that lack parentheses) to be recursive fun
 The LRM states that directly recursive function calls require parentheses but many other tools
 allow this anyway so this flag can be used for compatibility purposes.
 
-`--allow-bare-value-param-assigment`
+`--allow-bare-value-param-assignment`
 
 Allow module instantiations to provide a single parameter value assignment without enclosing it
 in parentheses. SystemVerilog doesn't permit this, but some tools allow it anyway so this flag
