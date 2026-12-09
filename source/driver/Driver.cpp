@@ -207,7 +207,7 @@ void Driver::addStandardArgs() {
                 commandFileMetadata[currentCommandFile].defines.emplace_back(value);
             return "";
         },
-        "Define <macro> to <value> (or 1 if <value> ommitted) in all source files",
+        "Define <macro> to <value> (or 1 if <value> omitted) in all source files",
         "<macro>=<value>");
     cmdLine.add("-U,--undefine-macro", options.undefines,
                 "Undefine macro name at the start of all source files", "<macro>",
@@ -351,7 +351,8 @@ void Driver::addStandardArgs() {
                 "Allow top-level modules to have interface ports");
     addCompFlag(CompilationFlags::AllowRecursiveImplicitCall, "--allow-recursive-implicit-call",
                 "Allow implicit call expressions to be recursive function calls");
-    addCompFlag(CompilationFlags::AllowBareValParamAssignment, "--allow-bare-value-param-assigment",
+    addCompFlag(CompilationFlags::AllowBareValParamAssignment,
+                "--allow-bare-value-param-assignment",
                 "Allow module parameter assignments to elide the parentheses");
     addCompFlag(CompilationFlags::AllowSelfDeterminedStreamConcat,
                 "--allow-self-determined-stream-concat",

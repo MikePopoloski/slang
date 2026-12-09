@@ -119,7 +119,7 @@ enum class FunctionOptions {
     /// No special options specified.
     None = 0,
 
-    /// Allow the return type to be ommitted.
+    /// Allow the return type to be omitted.
     AllowImplicitReturn = 1 << 0,
 
     /// The function header is for a prototype, so parsing rules
