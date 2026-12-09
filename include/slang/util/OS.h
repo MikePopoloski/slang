@@ -8,15 +8,42 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <tuple>
 
+#include "slang/util/Hash.h"
 #include "slang/util/ScopeGuard.h"
 #include "slang/util/SmallVector.h"
 #include "slang/util/TextStyle.h"
 #include "slang/util/Util.h"
 
 namespace slang {
+
+/// Unique identifier for physical files on disk (device and inode numbers).
+struct UniqueID {
+    uint64_t device = 0;
+    uint64_t inode = 0;
+
+    bool operator==(const UniqueID& rhs) const {
+        return device == rhs.device && inode == rhs.inode;
+    }
+    bool operator!=(const UniqueID& rhs) const { return !(*this == rhs); }
+    bool operator<(const UniqueID& rhs) const {
+        return std::tie(device, inode) < std::tie(rhs.device, rhs.inode);
+    }
+};
+
+/// Combined file status retrieved in a single system call.
+struct FileStatus {
+    UniqueID uniqueId{0, 0};
+    std::filesystem::file_time_type modTime{};
+    size_t fileSize = 0;
+    bool isDirectory = false;
+    bool isRegular = false;
+};
 
 /// A collection of various OS-specific utility functions.
 class SLANG_EXPORT OS {
@@ -43,6 +70,34 @@ public:
     /// into @a buffer -- otherwise, returns false.
     /// Note that the buffer will be null-terminated.
     static std::error_code readFile(const std::filesystem::path& path, SmallVector<char>& buffer);
+
+    /// Maps or reads @a path into a null-terminated buffer.
+    /// When @a isVolatile is false (default), non-WASI POSIX hosts map regular
+    /// files at least max(16 KB, OS page size) whose size is not an exact
+    /// multiple of the OS page size directly via `MAP_PRIVATE` `mmap` (verifying
+    /// a zero byte at `address[size]` before returning) and set @a isFileMapped
+    /// to true. When @a isVolatile is true, files are treated as mutable on disk
+    /// and read into private `new char[]` heap buffers (`isFileMapped = false`)
+    /// to avoid `SIGBUS` or torn reads. Smaller regular files, exact page
+    /// multiples, non-regular streams (`!S_ISREG`), stdin (`"-"`), WASI files,
+    /// and Windows files also read into `new char[]` heap buffers (`isFileMapped
+    /// = false`).
+    static std::error_code mapFile(const std::filesystem::path& path, const char*& address,
+                                   size_t& size, size_t& allocSize, bool& isFileMapped,
+                                   bool isVolatile = false);
+
+    /// Frees a buffer allocated by mapFile.
+    static void freeMappedBuffer(const char* address, size_t allocSize, bool isFileMapped);
+
+    /// Advises the OS to reclaim clean physical RAM pages for file-backed
+    /// mappings (`madvise(MADV_DONTNEED)` on POSIX when @a isFileMapped is
+    /// true) without unmapping virtual addresses. No-op when @a isFileMapped is
+    /// false or on Windows.
+    static void reclaimPhysicalPages(const char* address, size_t allocSize, bool isFileMapped);
+
+    /// Queries all file status attributes (unique ID, modification time, size,
+    /// and type) in a single system call to avoid redundant stat invocations.
+    static std::error_code getFileStatus(const std::filesystem::path& path, FileStatus& status);
 
     /// Writes the given contents to the specified file.
     static void writeFile(const std::filesystem::path& path, std::string_view contents);
@@ -103,4 +158,23 @@ private:
     static inline std::atomic<bool> showColorsStderr = false;
 };
 
+template<>
+struct hash<UniqueID> {
+    using is_avalanching = void;
+    size_t operator()(const UniqueID& id) const noexcept {
+        size_t seed = 0;
+        hash_combine(seed, id.device, id.inode);
+        return seed;
+    }
+};
+
 } // namespace slang
+
+namespace std {
+template<>
+struct hash<slang::UniqueID> {
+    size_t operator()(const slang::UniqueID& id) const noexcept {
+        return slang::hash<slang::UniqueID>{}(id);
+    }
+};
+} // namespace std
