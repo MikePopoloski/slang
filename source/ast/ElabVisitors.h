@@ -439,7 +439,6 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // For all hierarchical assignments, make sure we actually visited their
         // target instances and didn't skip them due to caching.
         while (!compilation.hierarchicalAssignments.empty()) {
-            disableCache = true;
             auto hierarchicalAssignments = std::move(compilation.hierarchicalAssignments);
             compilation.hierarchicalAssignments.clear();
 
@@ -454,7 +453,12 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
                         auto& inst = sym->as<InstanceSymbol>();
                         if (inst.getCanonicalBody() != nullptr) {
                             inst.setCanonicalBody(nullptr);
+
+                            // Only this instance must skip the cache; instances below it
+                            // that are not on the path can still share a cached body.
+                            forceVisit = &inst;
                             inst.visit(*this);
+                            forceVisit = nullptr;
                         }
                     }
                 }
@@ -530,7 +534,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     }
 
     bool tryApplyFromCache(const InstanceSymbol& symbol) {
-        if (disableCache)
+        if (&symbol == forceVisit)
             return false;
 
         // We can use a cached version of this instance's body if we have already
@@ -613,7 +617,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     const size_t& numErrors;
     uint32_t errorLimit;
     bool visitInstances = true;
-    bool disableCache = false;
+    const InstanceSymbol* forceVisit = nullptr;
     bool hierarchyProblem = false;
     flat_hash_map<InstanceCacheKey, InstanceCacheEntry> instanceCache;
     flat_hash_set<const InstanceBodySymbol*> activeInstanceBodies;
