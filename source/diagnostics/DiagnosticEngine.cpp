@@ -891,10 +891,18 @@ std::optional<DiagnosticSeverity> DiagnosticEngine::findPerBufferSeverity(
     if (perBufferSeverity.empty())
         return std::nullopt;
 
-    auto fileLoc = sourceManager.getFullyExpandedLoc(location);
-    auto bwsIt = perBufferSeverity.find(fileLoc.buffer());
-    if (bwsIt == perBufferSeverity.end())
-        return std::nullopt;
+    // An included file's text is part of the unit that includes it, so a buffer
+    // without options of its own takes those of the buffer that included it.
+    auto buffer = sourceManager.getFullyExpandedLoc(location).buffer();
+    auto bwsIt = perBufferSeverity.find(buffer);
+    while (bwsIt == perBufferSeverity.end()) {
+        auto includedFrom = sourceManager.getIncludedFrom(buffer);
+        if (!includedFrom.buffer())
+            return std::nullopt;
+
+        buffer = sourceManager.getFullyExpandedLoc(includedFrom).buffer();
+        bwsIt = perBufferSeverity.find(buffer);
+    }
 
     const auto& bws = bwsIt->second;
     if (auto it = bws.overrides.find(code); it != bws.overrides.end())

@@ -359,8 +359,8 @@ is not provided, the compilation unit is assumed to be in the default library.
 
 Controls warning diagnostics for the files that make up this compilation unit. The flag uses the
 same syntax as the top-level `-W` flag (see @ref clr-warnings "Warning Control"), but applies only
-to the source files listed in this unit listing file. Per-unit warning flags take precedence over
-any matching global `-W` flags supplied on the command line.
+to the source files listed in this unit listing file and the files they include. Per-unit warning
+flags take precedence over any matching global `-W` flags supplied on the command line.
 
 The following forms are supported:
 

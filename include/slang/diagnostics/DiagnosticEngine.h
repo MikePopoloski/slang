@@ -269,6 +269,7 @@ public:
     Diagnostics setMappingsFromPragmas(BufferID buffer);
 
     /// Sets per-buffer specific warning options that override the global ones.
+    /// A buffer's options also apply to the files it includes, directly or not.
     /// Any errors encountered are returned via the diagnostics set.
     Diagnostics setBufferWarningOptions(
         const flat_hash_map<BufferID, std::vector<std::string>>& options);

@@ -1250,6 +1250,18 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags3.empty());
     CHECK(engine3.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
 
+    // A file the unit's file includes, however deeply, is read under the unit's options,
+    // and a file it does not include is not.
+    auto header = sm.assignText("dummy.svh", "", loc);
+    auto nested = sm.assignText("nested.svh", "", SourceLocation(header.id, 0));
+    auto other = sm.assignText("other.sv", "");
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(header.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(nested.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(other.id, 0)) ==
+          DiagnosticSeverity::Error);
+
     // A per-buffer -Wnone still turns it off.
     bufOpts[buf.id] = {"no-error=unknown-sys-name"s, "none"s};
     DiagnosticEngine engine4(sm);
