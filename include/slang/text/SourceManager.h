@@ -247,11 +247,18 @@ public:
     /// relative to the file containing the directive first.
     void setDisableLocalIncludes(bool set) { disableLocalIncludes = set; }
 
+    /// Gets whether "local" include path lookup is disabled.
+    bool getDisableLocalIncludes() const { return disableLocalIncludes; }
+
     /// Sets whether user-specified include directories (+incdir/-I) are searched before
     /// the local directory of the file containing the include directive. When false (the
     /// default), the local directory is searched first. When true, the behavior matches
     /// VCS and similar simulators that always prefer +incdir directories over local lookup.
     void setIncDirFirst(bool set) { incDirFirst = set; }
+
+    /// Gets whether user-specified include directories (+incdir/-I) are searched before
+    /// the local directory of the file containing the include directive.
+    bool getIncDirFirst() const { return incDirFirst; }
 
     /// Adds a mapping that replaces the path prefix @a oldPrefix with @a newPrefix in the
     /// file names that the `__FILE__` macro expands to. If several mappings match, the one

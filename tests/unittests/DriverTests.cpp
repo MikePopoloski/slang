@@ -59,6 +59,20 @@ TEST_CASE("Driver valid column unit") {
     CHECK(driver.options.diagColumnUnit == ColumnUnit::Display);
 }
 
+TEST_CASE("Driver include order options reach the source manager") {
+    for (bool given : {false, true}) {
+        Driver driver;
+        driver.addStandardArgs();
+
+        // --compat=vcs implies --incdir-first.
+        CHECK(driver.parseCommandLine(given ? "testfoo --compat=vcs --disable-local-includes"
+                                            : "testfoo"));
+        CHECK(driver.processOptions(false));
+        CHECK(driver.sourceManager.getIncDirFirst() == given);
+        CHECK(driver.sourceManager.getDisableLocalIncludes() == given);
+    }
+}
+
 TEST_CASE("Driver file preprocess -- obfuscation") {
     auto guard = OS::captureOutput();
 
