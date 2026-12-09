@@ -3262,6 +3262,34 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Hierarchical call through cached instances keeps caching off the path") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    task automatic poke; endtask
+endmodule
+
+module mid;
+    leaf l1();
+    leaf l2();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    initial m2.l1.poke();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l1").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l2").getCanonicalBody() != nullptr);
+}
+
 TEST_CASE("Incorrect generate loop regress -- GH #1328") {
     auto tree = SyntaxTree::fromText(R"(
 module Test;
