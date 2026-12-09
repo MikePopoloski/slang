@@ -709,6 +709,15 @@ TimingControlSyntax* Parser::parseDelay3() {
         if (peek(TokenKind::Comma)) {
             comma2 = consume();
             delay3 = &parseMinTypMaxExpression();
+
+            // Skip any extra delay values as a unit [28.3.3].
+            if (peek(TokenKind::Comma)) {
+                skipToken(diag::TooManyDelayValues);
+                while (!peek(TokenKind::CloseParenthesis) && !peek(TokenKind::Semicolon) &&
+                       !peek(TokenKind::EndOfFile)) {
+                    skipToken(std::nullopt);
+                }
+            }
         }
     }
 
