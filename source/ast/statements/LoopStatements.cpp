@@ -125,6 +125,10 @@ Statement& ForLoopStatement::fromSyntax(Compilation& compilation,
     }
     else {
         for (auto initializer : syntax.initializers) {
+            // The parser already reported declarations mixed in with assignments.
+            if (initializer->kind == SyntaxKind::ForVariableDeclaration)
+                continue;
+
             auto& init = Expression::bind(initializer->as<ExpressionSyntax>(), context,
                                           ASTFlags::AssignmentAllowed);
             initializers.push_back(&init);
