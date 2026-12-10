@@ -49,6 +49,7 @@ add_executable(
   util/IntervalMapTests.cpp
   util/NumericTests.cpp
   util/OSTests.cpp
+  util/SegmentedVectorTests.cpp
   util/SmallVectorTests.cpp
   util/UtilTests.cpp
   diagnostics/WaiverTests.cpp
