@@ -188,7 +188,7 @@ module test(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r);
     output a;           // Error, redefinition
     ref b;              // Error, net type can't be ref
     ref var c;
-    inout logic d;      // Error, variable type can't be inout
+    inout logic d;      // A net of the default net type
     input wire e;
     ref wire f;         // Error, net type can't be ref
 
@@ -231,7 +231,7 @@ endmodule
     checkPort("test", "a", InOut, wire, "logic");
     checkPort("test", "b", Ref, wire, "logic");
     checkPort("test", "c", Ref, nullptr, "logic");
-    checkPort("test", "d", InOut, nullptr, "logic");
+    checkPort("test", "d", InOut, wire, "logic");
     checkPort("test", "e", In, wire, "logic");
     checkPort("test", "f", Ref, wire, "logic");
 
@@ -254,13 +254,35 @@ endmodule
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::RefPortMustBeVariable);
-    CHECK((it++)->code == diag::InOutPortCannotBeVariable);
     CHECK((it++)->code == diag::RefPortMustBeVariable);
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::RedefinitionDifferentType);
     CHECK((it++)->code == diag::CantDeclarePortSigned);
     CHECK((it++)->code == diag::PortDeclDimensionsMismatch);
     CHECK(it == diags.end());
+}
+
+TEST_CASE("Module non-ANSI inout ports with only a data type") {
+    auto tree = SyntaxTree::fromText(R"(
+`default_nettype tri
+module test(a, b, c);
+    inout integer a;
+    inout logic [3:0] b;
+    inout var logic c;  // Error, variable can't be inout
+    assign a = 1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto tri = &compilation.getNetType(parsing::TokenKind::TriKeyword);
+    checkPort("test", "a", InOut, tri, "integer");
+    checkPort("test", "b", InOut, tri, "logic[3:0]");
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InOutPortCannotBeVariable);
 }
 
 TEST_CASE("Module non-ANSI port signedness") {

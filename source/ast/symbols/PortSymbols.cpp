@@ -660,6 +660,16 @@ private:
                             setInternalSymbol(*net, decl, nullptr, info);
                             break;
                         }
+
+                        // An inout declaration is always a net [23.2.2.1], so a
+                        // data type alone gives a net of the default net type,
+                        // the same as for ANSI ports.
+                        if (info.direction == ArgumentDirection::InOut) {
+                            auto net = comp.emplace<NetSymbol>(
+                                name, declLoc, getDefaultNetType(scope, declLoc, false));
+                            setInternalSymbol(*net, decl, varHeader.dataType, info);
+                            break;
+                        }
                     }
 
                     auto variable = comp.emplace<VariableSymbol>(name, declLoc,
