@@ -4178,3 +4178,65 @@ endmodule
     CHECK(result == expected);
     CHECK_DIAGNOSTICS_EMPTY;
 }
+
+TEST_CASE("Pragma protect raw data with a byte count that overruns the region") {
+    auto& text = R"(
+module m;
+`pragma protect begin_protected
+`pragma protect encoding=(enctype="raw", bytes=8), data_block
+abc
+def
+`pragma protect end_protected
+logic x;
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic x;\nendmodule\n");
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ProtectEncodingBytes);
+    CHECK(diagnostics[1].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect data block continues after an included file ends") {
+    SourceManager sm;
+    sm.setDisableProximatePaths(true);
+    auto includePath = (fs::temp_directory_path() / "slang_protect_begin.svh").string();
+    auto rootPath = (fs::temp_directory_path() / "slang_protect_root.sv").string();
+    sm.assignText(includePath,
+                  "`pragma protect begin_protected\n"
+                  "`pragma protect encoding=(enctype=\"base64\", bytes=7), data_block\n");
+
+    auto tree = SyntaxTree::fromFileInMemory(R"(
+module m;
+`include "slang_protect_begin.svh"
+ABCD1234
+FG==
+`pragma protect end_protected
+logic x;
+endmodule
+)",
+                                             sm, "", rootPath);
+
+    auto& diags = tree->diagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect digest_block outside an envelope") {
+    auto& text = R"(
+module m;
+`pragma protect data_keyname="k1"
+`pragma protect digest_block
+logic a;
+`pragma protect begin
+logic b;
+`pragma protect end
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic a;\nlogic b;\nendmodule\n");
+    CHECK(diagnostics.empty());
+}

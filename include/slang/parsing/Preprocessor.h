@@ -278,6 +278,8 @@ private:
                           SmallVectorBase<Token>& skippedTokens);
     void handleProtectBlock(Token keyword, const syntax::PragmaExpressionSyntax* args,
                             SmallVectorBase<Token>& skippedTokens);
+    void handleProtectDigestBlock(Token keyword, const syntax::PragmaExpressionSyntax* args,
+                                  SmallVectorBase<Token>& skippedTokens);
     void handleProtectLicense(Token keyword, const syntax::PragmaExpressionSyntax* args,
                               SmallVectorBase<Token>& skippedTokens);
     void handleProtectReset(Token keyword, const syntax::PragmaExpressionSyntax* args,

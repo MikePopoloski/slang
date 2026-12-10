@@ -124,6 +124,9 @@ public:
     /// is on the same line as the previous token we've lexed.
     bool isNextTokenOnSameLine();
 
+    /// Returns true if nothing but whitespace remains in the source buffer.
+    bool onlyWhitespaceRemains() const;
+
     /// Lexes a token that contains encoded text as part of a protected envelope.
     Token lexEncodedText(ProtectEncoding encoding, uint32_t expectedBytes, bool singleLine,
                          bool legacyProtectedMode);
