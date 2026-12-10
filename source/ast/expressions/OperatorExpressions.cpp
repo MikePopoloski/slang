@@ -78,7 +78,10 @@ bool Expression::bindMembershipExpressions(const ASTContext& context, TokenKind 
     bool bad = valueRes.bad();
     bool canBeStrings = valueRes.isImplicitString();
 
-    if ((!requireIntegral && type->isAggregate()) || (requireIntegral && !type->isIntegral())) {
+    // Void values are otherwise only caught when compared against an item,
+    // which never happens for a case statement with just a default item.
+    if ((!requireIntegral && (type->isAggregate() || type->isVoid())) ||
+        (requireIntegral && !type->isIntegral())) {
         if (!bad) {
             context.addDiag(diag::BadSetMembershipType, valueRes.sourceRange)
                 << *type << keywordStr;

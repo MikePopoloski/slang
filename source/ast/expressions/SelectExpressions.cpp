@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/expressions/SelectExpressions.h"
 
+#include <fmt/format.h>
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -1348,7 +1350,15 @@ Expression& MemberAccessExpression::fromSelector(
         auto& diag = context.addDiag(diag::UnknownMember, selector.nameRange);
         diag << expr.sourceRange;
         diag << selector.name;
-        diag << *expr.type;
+
+        // Coverpoints and crosses are void typed, so name them instead.
+        auto& scopeSym = scope->asSymbol();
+        if (scopeSym.kind == SymbolKind::Coverpoint)
+            diag << fmt::format("coverpoint '{}'", scopeSym.name);
+        else if (scopeSym.kind == SymbolKind::CoverCross)
+            diag << fmt::format("cross '{}'", scopeSym.name);
+        else
+            diag << *expr.type;
         Lookup::addTypoCorrectionNote(diag, selector.name, *scope);
         return badExpr(comp, &expr);
     }

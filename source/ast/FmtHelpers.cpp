@@ -12,9 +12,11 @@
 #include "slang/ast/Expression.h"
 #include "slang/ast/SFormat.h"
 #include "slang/ast/expressions/LiteralExpressions.h"
+#include "slang/ast/expressions/SelectExpressions.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
+#include "slang/diagnostics/LookupDiags.h"
 #include "slang/diagnostics/SysFuncsDiags.h"
 #include "slang/parsing/Lexer.h"
 #include "slang/text/CharInfo.h"
@@ -206,6 +208,22 @@ bool FmtHelpers::checkDisplayArgs(const ASTContext& context, const Args& args) {
             const Type& type = *arg->type;
             if (type.isAggregate() && !type.isByteArray() && !isFromTypeParam(type))
                 context.addDiag(diag::FormatUnspecifiedType, arg->sourceRange) << type;
+
+            // Coverpoints, crosses, bins, and constraint blocks can be selected
+            // from a handle but they have no value, so they can't be printed.
+            if (type.isVoid() && arg->kind == ExpressionKind::MemberAccess) {
+                auto& member = arg->as<MemberAccessExpression>().member;
+                switch (member.kind) {
+                    case SymbolKind::ConstraintBlock:
+                    case SymbolKind::Coverpoint:
+                    case SymbolKind::CoverCross:
+                    case SymbolKind::CoverageBin:
+                        context.addDiag(diag::NotAValue, arg->sourceRange) << member.name;
+                        return false;
+                    default:
+                        break;
+                }
+            }
         }
     }
 

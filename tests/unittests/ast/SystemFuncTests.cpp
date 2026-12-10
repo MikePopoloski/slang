@@ -2530,9 +2530,8 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
-    CHECK(diags[0].code == diag::UnusedResult);
-    CHECK(diags[1].code == diag::FormatMismatchedType);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::VoidCallValue);
 }
 
 TEST_CASE("Format args with type parameter types are not checked -- GH #2173") {

@@ -673,8 +673,17 @@ Expression& CallExpression::createSystemCall(
                             }
                         }
                         else if (auto exSyn = context.requireSimpleExpr(*arg.expr)) {
-                            buffer.push_back(
-                                &subroutine.bindArgument(index, argContext, *exSyn, buffer));
+                            auto& argExpr = subroutine.bindArgument(index, argContext, *exSyn,
+                                                                    buffer);
+
+                            // Many system subroutines accept arguments of any type,
+                            // but a call to a void function or task still has no value.
+                            if (argExpr.kind == ExpressionKind::Call && argExpr.type->isVoid()) {
+                                argContext.addDiag(diag::VoidCallValue, argExpr.sourceRange)
+                                    << argExpr.as<CallExpression>().getSubroutineName();
+                                return badExpr(compilation, nullptr);
+                            }
+                            buffer.push_back(&argExpr);
                         }
                         else {
                             return badExpr(compilation, nullptr);

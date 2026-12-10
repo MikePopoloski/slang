@@ -5730,3 +5730,46 @@ endmodule
     CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 0xA000);
     CHECK(root.lookupName<ParameterSymbol>("m.q").getValue().integer() == 0x5A);
 }
+
+TEST_CASE("Void calls used as values") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function void f(); endfunction
+    task t; endtask
+
+    int a, q[$];
+    string s;
+    logic clk;
+    initial begin
+        s = $typename(f());
+        $cast(a, f());
+        a = $isunbounded(q.delete());
+        $finish(f());
+        a = $stable(f(), @(posedge clk));
+        $display(t());
+        case (f()) default: ; endcase
+        a = f() inside {1};
+
+        // These are fine.
+        f();
+        void'(q.pop_back());
+        $display(a,,a);
+        case (a) default: ; endcase
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 8);
+    CHECK(diags[0].code == diag::VoidCallValue);
+    CHECK(diags[1].code == diag::VoidCallValue);
+    CHECK(diags[2].code == diag::VoidCallValue);
+    CHECK(diags[3].code == diag::VoidCallValue);
+    CHECK(diags[4].code == diag::VoidCallValue);
+    CHECK(diags[5].code == diag::VoidCallValue);
+    CHECK(diags[6].code == diag::BadSetMembershipType);
+    CHECK(diags[7].code == diag::BadSetMembershipType);
+}

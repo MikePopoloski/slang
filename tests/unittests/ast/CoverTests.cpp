@@ -1737,3 +1737,75 @@ endclass
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
 }
+
+TEST_CASE("Void values and coverage members as display arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    rand int a;
+    constraint c1 { a > 0; }
+endclass
+
+module m;
+    int i, j;
+    covergroup cg;
+        cp: coverpoint i { bins b0 = {0}; }
+        crs: cross cp, j { bins xb = binsof(cp.nosuch); }
+    endgroup
+
+    cg c = new;
+    C obj = new;
+    initial begin
+        $display(c.cp.get_coverage(), c.crs.get_inst_coverage());
+        $display(c.cp.b0);
+        $display("%d", 1, c.cp);
+        $write(c.crs);
+        $display(obj.c1);
+        c.cp.sample();
+        c.crs.set_inst_name("x");
+        $display(f(), , i);
+        $display("%d", i, f());
+        $info(f());
+    end
+
+    function void f(); endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:11:48: error: no member named 'nosuch' in coverpoint 'cp'
+        crs: cross cp, j { bins xb = binsof(cp.nosuch); }
+                                            ~~ ^~~~~~
+source:18:18: error: 'b0' cannot be used in an expression
+        $display(c.cp.b0);
+                 ^~~~~~~
+source:19:27: error: 'cp' cannot be used in an expression
+        $display("%d", 1, c.cp);
+                          ^~~~
+source:20:16: error: 'crs' cannot be used in an expression
+        $write(c.crs);
+               ^~~~~
+source:21:18: error: 'c1' cannot be used in an expression
+        $display(obj.c1);
+                 ^~~~~~
+source:22:14: error: no member named 'sample' in coverpoint 'cp'
+        c.cp.sample();
+        ~~~~ ^~~~~~
+source:23:15: error: no member named 'set_inst_name' in cross 'crs'
+        c.crs.set_inst_name("x");
+        ~~~~~ ^~~~~~~~~~~~~
+source:24:18: error: 'f' does not return a value and cannot be used in an expression
+        $display(f(), , i);
+                 ^~~
+source:25:27: error: 'f' does not return a value and cannot be used in an expression
+        $display("%d", i, f());
+                          ^~~
+source:26:15: error: 'f' does not return a value and cannot be used in an expression
+        $info(f());
+              ^~~
+)");
+}
