@@ -302,6 +302,23 @@ bool Lexer::isNextTokenOnSameLine() {
     }
 }
 
+bool Lexer::onlyWhitespaceRemains() const {
+    for (auto ptr = sourceBuffer; ptr < sourceEnd - 1; ptr++) {
+        switch (*ptr) {
+            case ' ':
+            case '\t':
+            case '\v':
+            case '\f':
+            case '\r':
+            case '\n':
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 Token Lexer::lexEncodedText(ProtectEncoding encoding, uint32_t expectedBytes, bool singleLine,
                             bool legacyProtectedMode) {
     triviaBuffer.clear();
@@ -1546,6 +1563,16 @@ void Lexer::scanEncodedText(ProtectEncoding encoding, uint32_t expectedBytes, bo
                 byteCount++;
                 if (c == '\r' && peek(-1) == '\n')
                     byteCount++;
+            }
+
+            // Raw data can contain anything, so if the expected byte count is wrong
+            // we could run into the pragma that ends the region. Stop before a
+            // line that starts a pragma instead.
+            if (encoding == ProtectEncoding::Raw && expectedBytes && peek() == '`' &&
+                lookingAtPragma()) {
+                addDiag(diag::ProtectEncodingBytes, currentOffset() - 1)
+                    << byteCount << expectedBytes;
+                return;
             }
 
             continue;
