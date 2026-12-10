@@ -576,8 +576,9 @@ bool Expression::requireLValue(const ASTContext& context, SourceLocation locatio
             return access.requireLValueImpl(context, location, flags);
         }
         case ExpressionKind::Concatenation: {
+            // An untyped concatenation is made of interconnect nets.
             auto& concat = as<ConcatenationExpression>();
-            if (!concat.type->isIntegral())
+            if (!concat.type->isIntegral() && !concat.type->isUntypedType())
                 break;
 
             for (auto op : concat.operands()) {

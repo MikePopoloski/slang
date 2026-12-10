@@ -2114,6 +2114,7 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
     bool errored = false;
     bool unsizedWarned = false;
     bool anyStrings = false;
+    size_t numInterconnects = 0;
     bitmask<IntegralFlags> flags;
     bitwidth_t totalWidth = 0;
     SmallVector<Expression*> buffer;
@@ -2143,6 +2144,13 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
             continue;
         }
 
+        // Interconnect nets can be concatenated in a net port connection, as long as
+        // everything in the concatenation is an interconnect [6.6.8].
+        if (type.isUntypedType() && context.flags.has(ASTFlags::AllowInterconnect)) {
+            numInterconnects++;
+            continue;
+        }
+
         if (!type.isIntegral()) {
             errored = true;
             if (!context.flags.has(ASTFlags::UnknownPortConn))
@@ -2165,6 +2173,25 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
 
         if (type.isFourState())
             flags |= IntegralFlags::FourState;
+    }
+
+    if (!errored && numInterconnects) {
+        if (numInterconnects == buffer.size()) {
+            for (auto arg : buffer)
+                selfDetermined(context, arg);
+
+            // The result is untyped too; its type comes from what it connects to.
+            return *comp.emplace<ConcatenationExpression>(*buffer[0]->type, buffer.copy(comp),
+                                                          syntax.sourceRange());
+        }
+
+        for (auto arg : buffer) {
+            if (arg->type->isUntypedType()) {
+                context.addDiag(diag::BadConcatExpression, arg->sourceRange) << *arg->type;
+                break;
+            }
+        }
+        errored = true;
     }
 
     if (!errored) {

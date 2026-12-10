@@ -1938,6 +1938,33 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Concatenations of interconnect nets in port connections") {
+    auto tree = SyntaxTree::fromText(R"(
+module c(inout wire [1:0] i); endmodule
+module d(input wire [2:0] i); endmodule
+
+module top;
+    interconnect a, b, e;
+    wire w;
+    c c1({a, b});
+    d d1({a, {b, e}});
+
+    c c2({a, w});
+    c c3({2{a}});
+    assign w = {a, b};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::BadConcatExpression);
+    CHECK(diags[1].code == diag::BadReplicationExpression);
+    CHECK(diags[2].code == diag::InterconnectReference);
+}
+
 TEST_CASE("More interconnect ports") {
     auto tree = SyntaxTree::fromText(R"(
 module top();
