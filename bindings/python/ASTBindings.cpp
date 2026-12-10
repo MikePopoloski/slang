@@ -138,7 +138,8 @@ void registerAST(nb::module_& m) {
         .value("ForkJoinAnyNone", ASTFlags::ForkJoinAnyNone)
         .value("DisallowUDNT", ASTFlags::DisallowUDNT)
         .value("BindInstantiation", ASTFlags::BindInstantiation)
-        .value("WildcardPortConn", ASTFlags::WildcardPortConn);
+        .value("WildcardPortConn", ASTFlags::WildcardPortConn)
+        .value("ImmediateAssertionCond", ASTFlags::ImmediateAssertionCond);
 
     nb::class_<EvaluatedDimension>(m, "EvaluatedDimension")
         .def_ro("kind", &EvaluatedDimension::kind)

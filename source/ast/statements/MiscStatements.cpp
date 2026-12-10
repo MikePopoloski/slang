@@ -263,7 +263,8 @@ Statement& ImmediateAssertionStatement::fromSyntax(Compilation& compilation,
         }
     }
 
-    auto& cond = Expression::bind(*syntax.expr->expression, context);
+    auto& cond = Expression::bind(*syntax.expr->expression, context,
+                                  ASTFlags::ImmediateAssertionCond);
     bool bad = cond.bad();
 
     if (!bad && !context.requireBooleanConvertible(cond))
