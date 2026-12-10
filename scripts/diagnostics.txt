@@ -921,7 +921,7 @@ error RandCInSolveBefore "'randc' variables cannot be used in 'solve before' con
 error RandCInSoft "'randc' variables cannot be used in 'soft' constraints"
 error RandNeededInDist "'dist' expression must reference at least one 'rand' variable"
 error BadUniquenessType "{} is not a valid type for a uniqueness constraint"
-error InvalidUniquenessExpr "uniqueness constraints can only contain references to random variables"
+error InvalidUniquenessExpr "uniqueness constraints can only contain references to variables"
 error InequivalentUniquenessTypes "type of '{}' is {} which is not equivalent to the type of other variables in the constraint (previously saw {})"
 error TaskInConstraint "cannot invoke tasks in constraints"
 error OutRefFuncConstraint "cannot call a function with ref or output arguments in constraints"

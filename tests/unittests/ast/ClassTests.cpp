@@ -2468,7 +2468,7 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 21);
+    REQUIRE(diags.size() == 20);
     CHECK(diags[0].code == diag::UnknownConstraintLiteral);
     CHECK(diags[1].code == diag::UnknownConstraintLiteral);
     CHECK(diags[2].code == diag::InvalidConstraintExpr);
@@ -2478,18 +2478,40 @@ endclass
     CHECK(diags[6].code == diag::RandCInDist);
     CHECK(diags[7].code == diag::InvalidUniquenessExpr);
     CHECK(diags[8].code == diag::RandCInUnique);
-    CHECK(diags[9].code == diag::InvalidUniquenessExpr);
-    CHECK(diags[10].code == diag::InequivalentUniquenessTypes);
-    CHECK(diags[11].code == diag::TaskInConstraint);
-    CHECK(diags[12].code == diag::OutRefFuncConstraint);
-    CHECK(diags[13].code == diag::BadDisableSoft);
+    CHECK(diags[9].code == diag::InequivalentUniquenessTypes);
+    CHECK(diags[10].code == diag::TaskInConstraint);
+    CHECK(diags[11].code == diag::OutRefFuncConstraint);
+    CHECK(diags[12].code == diag::BadDisableSoft);
+    CHECK(diags[13].code == diag::BadSolveBeforeType);
     CHECK(diags[14].code == diag::BadSolveBeforeType);
-    CHECK(diags[15].code == diag::BadSolveBeforeType);
-    CHECK(diags[16].code == diag::BadSolveBefore);
-    CHECK(diags[17].code == diag::RandCInSolveBefore);
-    CHECK(diags[18].code == diag::SolveBeforeDisallowed);
-    CHECK(diags[19].code == diag::BadSolveBeforeType);
-    CHECK(diags[20].code == diag::RandCInSoft);
+    CHECK(diags[15].code == diag::BadSolveBefore);
+    CHECK(diags[16].code == diag::RandCInSolveBefore);
+    CHECK(diags[17].code == diag::SolveBeforeDisallowed);
+    CHECK(diags[18].code == diag::BadSolveBeforeType);
+    CHECK(diags[19].code == diag::RandCInSoft);
+}
+
+TEST_CASE("State variables in uniqueness constraints") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    localparam int P = 1;
+    rand int a;
+    int s1 = 5;
+    int arr[2];
+    byte b;
+    constraint c1 { unique {a, s1, arr}; }
+    constraint c2 { unique {a, P}; }
+    constraint c3 { unique {a, b}; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidUniquenessExpr);
+    CHECK(diags[1].code == diag::InequivalentUniquenessTypes);
 }
 
 TEST_CASE("Range items in uniqueness constraints") {
@@ -6741,8 +6763,10 @@ class C;
     typedef struct { int first; int second; bit [3:0][1:0] ids; rand int r; } data_t;
     rand data_t data;
     constraint c1 { solve data.first before data.r; }
-    constraint c2 { unique {data.ids[0], data.ids[1]}; }
-    constraint c3 { disable soft data.second; disable soft data.r; }
+    constraint c2 { disable soft data.second; disable soft data.r; }
+
+    // Uniqueness items can be state variables, so no warning here.
+    constraint c3 { unique {data.ids[0], data.ids[1]}; }
 endclass
 )");
 
@@ -6750,11 +6774,9 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 4);
+    REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::NonRandStructMember);
     CHECK(diags[1].code == diag::NonRandStructMember);
-    CHECK(diags[2].code == diag::NonRandStructMember);
-    CHECK(diags[3].code == diag::NonRandStructMember);
 }
 
 TEST_CASE("Uniqueness constraint item types come from the item expression") {

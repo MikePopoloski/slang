@@ -505,7 +505,12 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
             while (itemType->isUnpackedArray())
                 itemType = itemType->getArrayElementType();
 
+            // Items may be any variables; non-random ones act as state
+            // variables, which other tools accept.
             auto sym = getRandVarReference(expr);
+            if (sym && !VariableSymbol::isKind(sym->kind))
+                sym = nullptr;
+
             if (!sym || !isAllowedForUniqueness(*itemType, lv)) {
                 if (!sym)
                     context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
@@ -517,8 +522,6 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
                 RandMode mode = context.getRandMode(*sym);
                 if (mode == RandMode::RandC)
                     context.addDiag(diag::RandCInUnique, expr.sourceRange);
-                else if (mode == RandMode::None)
-                    reportNonRandom(context, sym, diag::InvalidUniquenessExpr, expr.sourceRange);
                 else if (!commonType)
                     commonType = itemType;
                 else if (!commonType->isEquivalent(*itemType)) {
