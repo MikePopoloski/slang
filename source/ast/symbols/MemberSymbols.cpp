@@ -1265,7 +1265,8 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
             }
         }
     }
-    else if (allX && outputChar != 'x') {
+    else if (allX && outputChar != 'x' && !(outputChar == '-' && stateChar == 'x')) {
+        // A '-' output keeps the current state, which is fine if that state is 'x'.
         scope.addDiag(diag::UdpAllX, syntax.sourceRange());
         return;
     }
