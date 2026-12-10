@@ -6,6 +6,7 @@
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxVisitor.h"
 
 TEST_CASE("Simple module") {
     auto& text = "module foo(); endmodule";
@@ -2195,4 +2196,40 @@ endmodule
     CHECK(diags[0].code == diag::DirectionOnInterfacePort);
     CHECK(diags[1].code == diag::DirectionOnInterfacePort);
     CHECK(diags[2].code == diag::DirectionOnInterfacePort);
+}
+
+TEST_CASE("Bins select expressions give && higher precedence than ||") {
+    auto& text = R"(
+module m;
+    int a, b;
+    covergroup cg;
+        ca: coverpoint a;
+        cb: coverpoint b;
+        cross ca, cb {
+            bins s1 = binsof(ca) intersect {0} || binsof(cb) intersect {0} && binsof(ca) intersect {1};
+            bins s2 = binsof(ca) && binsof(cb) || binsof(ca) && binsof(cb);
+        }
+    endgroup
+endmodule
+)";
+    auto tree = SyntaxTree::fromText(text);
+    CHECK(tree->diagnostics().empty());
+
+    // Collect the outermost binary select expression of each bins.
+    struct Collector : public SyntaxVisitor<Collector> {
+        SmallVector<const BinaryBinsSelectExprSyntax*> exprs;
+        void handle(const BinaryBinsSelectExprSyntax& syntax) { exprs.push_back(&syntax); }
+    };
+
+    Collector collector;
+    tree->root().visit(collector);
+    REQUIRE(collector.exprs.size() == 2);
+
+    for (auto expr : collector.exprs) {
+        CHECK(expr->op.kind == TokenKind::DoubleOr);
+        CHECK(expr->right->kind == SyntaxKind::BinaryBinsSelectExpr);
+        CHECK(expr->right->as<BinaryBinsSelectExprSyntax>().op.kind == TokenKind::DoubleAnd);
+    }
+    CHECK(collector.exprs[1]->left->as<BinaryBinsSelectExprSyntax>().op.kind ==
+          TokenKind::DoubleAnd);
 }

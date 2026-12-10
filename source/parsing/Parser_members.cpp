@@ -2031,10 +2031,20 @@ BinsSelectExpressionSyntax& Parser::parseBinsSelectPrimary() {
 }
 
 BinsSelectExpressionSyntax& Parser::parseBinsSelectExpression() {
-    auto curr = &parseBinsSelectPrimary();
-    while (peek(TokenKind::DoubleAnd) || peek(TokenKind::DoubleOr)) {
+    // '&&' binds tighter than '||', as with the normal logical operators.
+    auto parseAnd = [&]() -> BinsSelectExpressionSyntax& {
+        auto curr = &parseBinsSelectPrimary();
+        while (peek(TokenKind::DoubleAnd)) {
+            auto op = consume();
+            curr = &factory.binaryBinsSelectExpr(*curr, op, parseBinsSelectPrimary());
+        }
+        return *curr;
+    };
+
+    auto curr = &parseAnd();
+    while (peek(TokenKind::DoubleOr)) {
         auto op = consume();
-        curr = &factory.binaryBinsSelectExpr(*curr, op, parseBinsSelectPrimary());
+        curr = &factory.binaryBinsSelectExpr(*curr, op, parseAnd());
     }
     return *curr;
 }
