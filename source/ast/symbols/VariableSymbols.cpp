@@ -629,7 +629,8 @@ IteratorSymbol::IteratorSymbol(std::string_view name, SourceLocation loc, const 
 PatternVarSymbol::PatternVarSymbol(std::string_view name, SourceLocation loc, const Type& type) :
     TempVarSymbol(SymbolKind::PatternVar, name, loc, VariableLifetime::Automatic) {
 
-    flags |= VariableFlags::Const;
+    // Pattern identifiers are implicitly declared variables [12.6], and other
+    // tools allow assigning to them, so they aren't const.
     setType(type);
 }
 
