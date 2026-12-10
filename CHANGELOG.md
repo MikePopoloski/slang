@@ -68,6 +68,25 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Coverage bin values that are negative for an unsigned coverpoint, change value when converted to the coverpoint type, or have x or z bits outside of wildcard bins are now diagnosed via the new [-Wcoverage-bin-value](https://sv-lang.com/warning-ref.html#coverage-bin-value) warning, and constant bin counts that aren't positive are diagnosed via the new [-Wcoverage-bin-count](https://sv-lang.com/warning-ref.html#coverage-bin-count) warning
 * Bounded queues with different bounds are no longer considered matching types
 * Packages with the same name can now exist in different libraries. A package reference resolves to the package in the referencing code's own library if there is one, and otherwise to the one from the highest priority library
+* Parameters, subroutines, and other items declared in a program can no longer be referenced from outside the program, reverting a change in v12.2; the LRM disallows references to any program item, not just nets and variables. `defparam`s can still target program parameters
+* Module parameters are now allowed in state-dependent path conditions in specify blocks, as other tools allow (they are still reported by [-Wspecify-param](https://sv-lang.com/warning-ref.html#specify-param))
+* Non-random state variables are now allowed in uniqueness constraints
+* Unpacked arrays whose inner dimensions mix fixed and dynamic sizes are now assignment compatible, as in the example in LRM section 7.6 (e.g. assigning an `int[][]` to an `int[2][100:1]`)
+* Integral values printed with `%p` are now shown in decimal without a size or base, as required by the LRM and as other tools do
+* The index arguments of queue `insert` and `delete` methods are now converted like any `integer` input argument, so real and wider values are accepted
+* UDP rows with all `x` inputs are now allowed to use a `-` output when the current state is `x`
+* DPI functions can now return enums whose base type is a small value type, like `int` or `bit`
+* Pattern variables and `randsequence` production value variables can now be assigned
+* Non-ANSI `inout` port declarations that only specify a data type (like `inout logic a;`) now declare nets of the default net type, as already done for ANSI ports
+* Checker formals bound to const casts or automatic values can now be used in immediate and deferred assertions in checker procedures, as was already allowed for concurrent assertions
+* Covergroup instances declared in a checker body can now be used (e.g. by calling `sample()`) in the checker's procedures
+* Concatenations of interconnect nets are now allowed as port connections, and take their type from the port
+* `$scale` now takes a hierarchical reference to a time value and returns a `real`, instead of taking a module name
+* Parameter overrides given in a config `use` clause that selects a nested config now apply to that config's top cell, instead of being ignored with an error
+* A wildcard import of a name that matches the implicit name of an unnamed generate block is no longer reported as a collision
+* Format strings passed to `$sscanf`, `$fscanf`, and `$value$plusargs` are now checked at compile time. A `$value$plusargs` format string without exactly one format specifier is reported via the new [-Wplusargs-format](https://sv-lang.com/warning-ref.html#plusargs-format) warning
+* Timing check notifiers that are wider than one bit are now reported via the new [-Wnotifier-width](https://sv-lang.com/warning-ref.html#notifier-width) warning
+* Switch primitive terminals in instance arrays are now sliced per instance like other primitive terminals
 * The following errors are now downgradeable, since other tools accept the corresponding code. They are errors by default but warnings in the vcs and all compat modes:
   * Out-of-order `pure` and `extern` qualifiers on class members, via [-Wqualifier-not-first](https://sv-lang.com/warning-ref.html#qualifier-not-first)
   * Empty parameter assignments (`#()`) on a class that isn't generic, via [-Wempty-class-params](https://sv-lang.com/warning-ref.html#empty-class-params)
@@ -76,11 +95,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   * `pre_randomize` and `post_randomize` overrides that aren't public, via [-Wrandomize-override-visibility](https://sv-lang.com/warning-ref.html#randomize-override-visibility)
   * Bind type parameter overrides whose types can't be found in the source scope, via [-Wbind-type-not-found](https://sv-lang.com/warning-ref.html#bind-type-not-found)
   * Format argument type errors in display and string formatting tasks, via [-Wformat-type](https://sv-lang.com/warning-ref.html#format-type), [-Wformat-unspecified-type](https://sv-lang.com/warning-ref.html#format-unspecified-type), and [-Wformat-no-arg](https://sv-lang.com/warning-ref.html#format-no-arg). These no longer invalidate the call expression
+  * Edge-sensitive `ifnone` specify paths, via [-Wifnone-edge-sensitive](https://sv-lang.com/warning-ref.html#ifnone-edge-sensitive)
 * Added support for the following non-standard constructs accepted by other tools, each reported by a diagnostic that is an error by default:
   * Untyped assignment patterns as an operand of an equality comparison, which infer their type from the other operand, via [-Wnonstandard-pattern-context](https://sv-lang.com/warning-ref.html#nonstandard-pattern-context) (a warning in the all compat mode)
   * Generate loop selects in config instance paths (like `instance top.g[0].u`), via [-Wnonstandard-config-select](https://sv-lang.com/warning-ref.html#nonstandard-config-select) (a warning in the compat modes)
   * `null` as an edge event expression, which never triggers, via [-Wnonstandard-null-edge](https://sv-lang.com/warning-ref.html#nonstandard-null-edge) (a warning in the all compat mode)
   * Size casts of streaming concatenations, like `16'({>>{x}})`, via [-Wnonstandard-stream-size-cast](https://sv-lang.com/warning-ref.html#nonstandard-stream-size-cast) (a warning in the compat modes)
+  * Edge identifiers on specify paths without a data source expression, like `(posedge clk => q)`, via [-Wedge-path-no-data-source](https://sv-lang.com/warning-ref.html#edge-path-no-data-source) (a warning in the compat modes)
+  * Repeated `timeunit` / `timeprecision` declarations that add a value not given by the previous declaration, via [-Wtimescale-repeat-adds](https://sv-lang.com/warning-ref.html#timescale-repeat-adds) (a warning in the all compat mode)
+  * UDP initial values not written as one of `1'b0`, `1'b1`, `1'bx`, `1`, or `0`, via [-Wudp-init-val-form](https://sv-lang.com/warning-ref.html#udp-init-val-form) (a warning in the compat modes)
 * The following are now reported as errors, as required by the LRM:
   * Casts to a predefined type with a signing keyword, like `int unsigned'(x)`
   * Net alias statements that only have one net
@@ -139,9 +162,31 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   * Calling covergroup instance methods other than `get_coverage` through the covergroup type with `::`
   * `binsof` targets that aren't items of the enclosing cross
   * PLA system task output terms that aren't variables
+  * Resolution functions on nettype aliases, which were previously silently ignored
+  * Bidirectional terminals of `rtran`, `rtranif0`, and `rtranif1` switches that aren't scalar nets or bit-selects
+  * Uppercase `B` in UDP output fields; such rows were previously silently dropped
+  * Non-constant selects in specify path terminals, and `ref` ports (including variables accessed through a modport-less interface port) as specify block terminals
+  * Timing check notifiers that aren't integral or aren't declared in the module
+  * Intra-assignment timing controls on compound assignments, like `a += #1 b`
+  * `reg` after a net type keyword in port declarations, like `output wire reg x`
+  * `vectored`, `scalared`, and strengths on interconnect nets
+  * Duplicate port names in port lists
+  * References from a package to names imported into `$unit`
+  * Writes to `input` checker formals, which previously silently wrote to the actual argument
+  * Disallowed references to the enclosing scope (like dynamic variables) from assertions in checkers; these were previously only checked in checker procedures
+  * Automatic variables as output actuals of checkers instantiated in procedures
+  * `defparam`s that target another element of the same instance array. Such `defparam`s also no longer take part in parameter overrides
+  * Programs as bind targets, programs bound into interfaces, and hierarchical references from anonymous programs into other programs
+  * User-defined function calls in config parameter overrides
+  * Streaming concatenations nested in left-hand assignment patterns
+  * Missing modport export implementations when the modport is selected in the connection to a generic or modport-less interface port
+  * Calls to void functions and tasks passed to system subroutines that accept any type (like `$display` or `$typename`), and `void` case and inside expressions with no items
+  * Coverpoints, crosses, bins, and constraint blocks passed as values to display tasks
+  * `$getpattern` arguments that aren't memory elements
 
 ### Notable Breaking Changes
 * Enum element ranges (like `enum { A[N] }`) must now be integer literals, as required by the LRM. Non-literal ranges were previously accepted with a warning; they are now a hard error and the `-Wenum-range` warning has been removed
+* The misspelled `--allow-bare-value-param-assigment` option has been renamed to `--allow-bare-value-param-assignment` (thanks to @hankhsu1996)
 * With `-E --directives`, conditional directives, the text of inactive conditional branches, and macro definitions are no longer included in the output, since they have already been evaluated; only directives that still affect compilation (like `` `timescale `` and `` `default_nettype ``) are kept. Evaluated directives also no longer leave their indentation and trailing comments behind in the output (thanks to @AndrewNolte)
 
 ### New Features
@@ -177,6 +222,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Local variable flow rules and the rules for referencing property-typed formals are now checked on sequence and property declarations even if they are never instantiated
 * Unknown module errors caused by a config that restricts the library search now include a note pointing to definitions of that name in other libraries
 * Release packages now include `slang-hier`, `slang-reflect`, `slang-tidy`, and `slang-unifdef` in addition to the main `slang` binary
+* Improved the wording, details, and locations of a variety of diagnostics, and removed a number of duplicate or follow-on errors
+* Mixing assignments and variable declarations in a `for` loop initializer, and misplaced gate strengths or extra delay values in gate instantiations, now report a single targeted error instead of a cascade of parse errors
 
 ### Fixes
 * Fixed [-Wcase-gen-dup](https://sv-lang.com/warning-ref.html#case-gen-dup) and [-Wcase-gen-none](https://sv-lang.com/warning-ref.html#case-gen-none) printing `<unset>` instead of the type when the case generate condition is a type reference
@@ -238,6 +285,18 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Fixed binary operators following a tagged union expression being parsed as applying to the enclosing assignment
 * Fixed the `?` of a conditional operator after a tagged pattern without a nested pattern (like `u matches tagged Inv ? 1 : 0`) being parsed as the start of a pattern
 * Fixed `type(T)'(expr)` casts being treated as size casts when used as an operand of an equality operator
+* Fixed `&&` in cross bins select expressions not having higher precedence than `||`
+* Fixed UDP rows with a `-` output and a `?` or `b` current state not being checked for conflicts against other rows. Since VCS accepts such tables, the diagnostic is now [-Wudp-row-conflict](https://sv-lang.com/warning-ref.html#udp-row-conflict), an error by default and a warning in the compat modes
+* Fixed the duplicate timing path check treating parallel paths with different bit positions (like `(a[3] => b[0])` and `(a => b)`) as duplicates
+* Fixed -Wshadow-value firing on specparams, -Wundriven-port firing on nets with a declaration assignment, and -Wunused-assertion-decl firing on instantiated checkers
+* Fixed a missing modport export implementation being reported even when the modport isn't connected
+* Fixed a location-less error about built-in methods hiding a prototype in classes that implement an interface class redeclaring `pre_randomize` or `post_randomize`
+* Fixed constants that use `%m` (in localparams, generate conditions, or elaboration task messages) taking the hierarchical path of the first instance in every instance that shares a cached body
+* Fixed hierarchical assignments into cached instances disabling instance caching for the whole subtree of every re-visited instance (thanks to @dannyoler)
+* Fixed the order of multiple driver diagnostics being non-deterministic when analysis runs on multiple threads
+* Fixed infinite recursion when comparing unpacked union constant values, and a misaligned memory access in trivia with explicit locations (thanks to @KitaevKN)
+* Fixed a unit's -W options not applying to the files it includes, and fixed a unit's own -W options undoing global -W options for diagnostics it doesn't name (thanks to @hankhsu1996)
+* Fixed three edge cases in protected envelope handling: a `digest_block` pragma outside a decryption envelope consuming the next line as encoded data, protected data not being read from the including file when an included file ends right after a block pragma, and raw data with a `bytes=` count consuming part of the pragma that ends the region
 * Fixed package and class scoped type names being rejected as struct assignment pattern keys
 * Fixed attributes being rejected on extern task and function prototypes in interfaces, and on the first port of an ANSI style UDP header
 * Fixed extern task and function prototypes being rejected in generate blocks within interfaces
@@ -308,9 +367,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 * Added a new `ConcurrentAssertHasFailAction` check that finds assertions without a fail action block (thanks to @vajeetha)
 * Added a new `ConditionalOperatorPrecedence` check that finds potentially misleading conditional operator usage (thanks to @vajeetha)
 * Added a new `UserClassDerivesFromUVMBase` check that finds classes that don't derive from UVM base classes (thanks to @svenka3)
+* Added a new `ArraySumOverflow` check that finds `sum()` reductions narrower than 32 bits in constraints, which can silently wrap (thanks to @vajeetha)
 
 #### pyslang
 * Added bindings for the `ChargeStrength` and `DriveStrength` enums, and for `Compilation.simulationTimeUnit`
+* Added bindings for `SourceManager.setIncDirFirst`, `getIncDirFirst`, and `getDisableLocalIncludes` (thanks to @hankhsu1996)
 
 
 ## [v12.2] - 2026-11-20
