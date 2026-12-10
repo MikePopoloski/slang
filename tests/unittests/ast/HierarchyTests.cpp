@@ -1113,6 +1113,36 @@ endmodule
     CHECK((it++)->getExternalName() == "genblk02");
 }
 
+TEST_CASE("Wildcard imports of names matching unnamed generate blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    int genblk1 = 7;
+endpackage
+
+module top;
+    import p::*;
+    if (1) begin
+        logic a;
+    end
+    int v;
+    initial v = genblk1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    auto& block = *top.membersOfType<GenerateBlockSymbol>().begin();
+    CHECK(block.getExternalName() == "genblk1");
+
+    auto& init = *top.membersOfType<ProceduralBlockSymbol>().begin();
+    auto& assign = init.getBody().as<ExpressionStatement>().expr.as<AssignmentExpression>();
+    CHECK(assign.right().as<NamedValueExpression>().symbol.getParentScope()->asSymbol().name ==
+          "p");
+}
+
 TEST_CASE("Error checking in uninstantiated modules") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;

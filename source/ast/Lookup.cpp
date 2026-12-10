@@ -2489,9 +2489,11 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
                     return;
                 }
 
-                if (symbol && sourceRange) {
-                    // The existing symbol might be an import for the thing we just imported
-                    // via wildcard, which is fine so don't error for that case.
+                // The existing symbol might be an import for the thing we just imported
+                // via wildcard, which is fine so don't error for that case. An unnamed
+                // generate block's implicit name can't be referenced this way, so it
+                // doesn't collide with the import either.
+                if (symbol && sourceRange && !isBadGenblkAccess(*symbol, scope, flags)) {
                     if (symbol->kind != SymbolKind::ExplicitImport ||
                         symbol->as<ExplicitImportSymbol>().importedSymbol() !=
                             imports[0].imported) {
