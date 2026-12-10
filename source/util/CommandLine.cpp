@@ -12,6 +12,7 @@
 #include <fmt/format.h>
 
 #include "slang/text/CharInfo.h"
+#include "slang/text/Path.h"
 #include "slang/util/OS.h"
 #include "slang/util/ScopeGuard.h"
 #include "slang/util/SmallVector.h"
@@ -826,7 +827,6 @@ void CommandLine::Option::set(std::string_view name, std::string_view value,
     if (flags.has(CommandLineFlags::FilePath) && !value.empty() && value != "-" &&
         !value.starts_with("..."sv)) {
 
-        std::error_code ec;
         fs::path rawPath(value);
         const bool resolvedAgainstBase = options.basePath && !options.basePath->empty() &&
                                          !rawPath.is_absolute();
@@ -834,9 +834,8 @@ void CommandLine::Option::set(std::string_view name, std::string_view value,
             rawPath = *options.basePath / rawPath;
         }
 
-        fs::path path = fs::weakly_canonical(rawPath, ec);
-        if (!ec) {
-            pathMem = getU8Str(path);
+        if (auto canon = canonicalizePath(rawPath)) {
+            pathMem = std::move(*canon);
             value = pathMem;
         }
         else if (resolvedAgainstBase) {
