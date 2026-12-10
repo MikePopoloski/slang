@@ -700,6 +700,33 @@ static bool isSameUnboundGenericClass(const Type& left, const Type& right) {
     return false;
 }
 
+// Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
+// compatible with each other, provided the elements are compatible and, if both
+// are fixed size, the ranges are the same width. A dynamically sized source
+// assigned to a fixed size target can only be checked at runtime.
+//
+// [7.6] says faster-varying dimensions must be equivalent, but its own example
+// (A = D[2], assigning int[][] to int[2][100:1]) mixes fixed and dynamic inner
+// dimensions, and other tools accept that, so the same rule applies to each
+// dimension in turn.
+static bool areUnpackedArraysCompatible(const Type& l, const Type& r) {
+    if (l.isEquivalent(r))
+        return true;
+
+    if (!l.isUnpackedArray() || !r.isUnpackedArray() || l.isAssociativeArray() ||
+        r.isAssociativeArray()) {
+        return false;
+    }
+
+    if (l.hasFixedRange() && r.hasFixedRange() &&
+        l.getFixedRange().width() != r.getFixedRange().width()) {
+        return false;
+    }
+
+    return areUnpackedArraysCompatible(l.getArrayElementType()->getCanonicalType(),
+                                       r.getArrayElementType()->getCanonicalType());
+}
+
 bool Type::isAssignmentCompatible(const Type& rhs) const {
     // See [6.22.3] for Assignment Compatible
     const Type* l = &getCanonicalType();
@@ -721,15 +748,7 @@ bool Type::isAssignmentCompatible(const Type& rhs) const {
             return false;
         }
 
-        // Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
-        // compatible with each other, provided element types are equivalent and,
-        // if the target is fixed size, the ranges are the same width. We don't
-        // need to check the fixed size condition here, since the only way it would
-        // matter is if the source (rhs) is dynamically sized, which can't be checked
-        // until runtime.
-        if (l->kind == r->kind && l->kind == SymbolKind::FixedSizeUnpackedArrayType)
-            return false; // !isEquivalent implies unequal widths or non-equivalent elements
-        return l->getArrayElementType()->isEquivalent(*r->getArrayElementType());
+        return areUnpackedArraysCompatible(*l, *r);
     }
 
     if (l->isClass()) {
