@@ -52,6 +52,9 @@ public:
 
 private:
     FmtHelpers() = default;
+
+    static bool formatSpecialArg(char spec, const Scope& scope, EvalContext& context,
+                                 std::string& result, bool& ok);
 };
 
 } // namespace slang::ast

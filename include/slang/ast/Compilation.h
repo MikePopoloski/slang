@@ -864,6 +864,7 @@ public:
     /// @}
 
 private:
+    friend class FmtHelpers;
     friend class Lookup;
     friend class Scope;
     friend struct DiagnosticVisitor;
