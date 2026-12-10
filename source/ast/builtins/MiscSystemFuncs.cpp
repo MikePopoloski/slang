@@ -490,12 +490,12 @@ private:
     }
 };
 
-// Implements $timeunit, $timeprecision, and $scale, which all take an optional
-// (or for $scale, required) module or scope name argument.
+// Implements $timeunit and $timeprecision, which take an optional module or
+// scope name argument.
 class TimeScaleFunction : public SystemSubroutine {
 public:
-    TimeScaleFunction(KnownSystemName knownNameId, bool isOptional) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function), isOptional(isOptional) {}
+    explicit TimeScaleFunction(KnownSystemName knownNameId) :
+        SystemSubroutine(knownNameId, SubroutineKind::Function) {}
 
     const Expression& bindArgument(size_t argIndex, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args& args) const final {
@@ -506,12 +506,10 @@ public:
                 return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
             }
 
-            bitmask<LookupFlags> extraFlags = LookupFlags::AllowUpwardInstances;
-            if (isOptional)
-                extraFlags |= LookupFlags::AllowRoot | LookupFlags::AllowUnit;
-
             return ArbitrarySymbolExpression::fromSyntax(comp, syntax.as<NameSyntax>(), context,
-                                                         extraFlags);
+                                                         LookupFlags::AllowUpwardInstances |
+                                                             LookupFlags::AllowRoot |
+                                                             LookupFlags::AllowUnit);
         }
 
         return SystemSubroutine::bindArgument(argIndex, context, syntax, args);
@@ -520,14 +518,12 @@ public:
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
         auto& comp = context.getCompilation();
-        if (!checkArgCount(context, false, args, range, isOptional ? 0 : 1, 1))
+        if (!checkArgCount(context, false, args, range, 0, 1))
             return comp.getErrorType();
 
-        if (isOptional) {
-            auto languageVersion = comp.languageVersion();
-            if (languageVersion < LanguageVersion::v1800_2023)
-                context.addDiag(diag::WrongLanguageVersion, range) << toString(languageVersion);
-        }
+        auto languageVersion = comp.languageVersion();
+        if (languageVersion < LanguageVersion::v1800_2023)
+            context.addDiag(diag::WrongLanguageVersion, range) << toString(languageVersion);
 
         if (args.size() > 0) {
             auto& sym = *args[0]->as<ArbitrarySymbolExpression>().symbol;
@@ -542,15 +538,8 @@ public:
         return comp.getIntType();
     }
 
-    ConstantValue eval(EvalContext& context, const Args& args, SourceRange range,
+    ConstantValue eval(EvalContext& context, const Args& args, SourceRange,
                        const CallExpression::SystemCallInfo& callInfo) const final {
-        // $timeunit and $timeprecision are constant system functions [11.2.1],
-        // but $scale is not.
-        if (knownNameId == KnownSystemName::Scale) {
-            notConst(context, range);
-            return nullptr;
-        }
-
         const bool isUnit = knownNameId == KnownSystemName::TimeUnit;
         auto& comp = context.getCompilation();
         TimeScale ts;
@@ -588,8 +577,36 @@ private:
             exp += 2;
         return exp;
     }
+};
 
-    bool isOptional;
+// $scale takes a time value from a module with a different time unit and
+// converts it to the time unit of the calling module [D.10].
+class ScaleFunction : public SystemSubroutine {
+public:
+    ScaleFunction() : SystemSubroutine(KnownSystemName::Scale, SubroutineKind::Function) {}
+
+    const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
+                               const Expression*) const final {
+        auto& comp = context.getCompilation();
+        if (!checkArgCount(context, false, args, range, 1, 1))
+            return comp.getErrorType();
+
+        // The argument is a hierarchical reference to a time value.
+        auto& arg = *args[0];
+        if ((arg.kind != ExpressionKind::NamedValue &&
+             arg.kind != ExpressionKind::HierarchicalValue) ||
+            !arg.type->isNumeric()) {
+            return badArg(context, arg);
+        }
+
+        return comp.getRealType();
+    }
+
+    ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
+                       const CallExpression::SystemCallInfo&) const final {
+        notConst(context, range);
+        return nullptr;
+    }
 };
 
 void Builtins::registerMiscSystemFuncs() {
@@ -609,9 +626,9 @@ void Builtins::registerMiscSystemFuncs() {
     addSystemSubroutine(
         std::make_shared<InferredValueFunction>(KnownSystemName::InferredDisable, false));
 
-    addSystemSubroutine(std::make_shared<TimeScaleFunction>(KnownSystemName::TimeUnit, true));
-    addSystemSubroutine(std::make_shared<TimeScaleFunction>(KnownSystemName::TimePrecision, true));
-    addSystemSubroutine(std::make_shared<TimeScaleFunction>(KnownSystemName::Scale, false));
+    addSystemSubroutine(std::make_shared<TimeScaleFunction>(KnownSystemName::TimeUnit));
+    addSystemSubroutine(std::make_shared<TimeScaleFunction>(KnownSystemName::TimePrecision));
+    addSystemSubroutine(std::make_shared<ScaleFunction>());
 
     addSystemMethod(SymbolKind::ClassType, std::make_shared<ClassRandomizeFunction>());
     addSystemMethod(SymbolKind::SequenceType,

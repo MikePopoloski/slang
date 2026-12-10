@@ -2414,6 +2414,7 @@ module m;
     initial begin : baz
         bit f;
         int a, b, c, d, e;
+        real r;
         f = $countdrivers(m.n, a, b, c, d, e);
         $list;
         $list(m);
@@ -2428,7 +2429,7 @@ module m;
         $reset("SDF");
         $incsave("SDF");
         $scope(m.baz);
-        c = $scale(m);
+        r = $scale(m.n);
         $showscopes;
         $showscopes(1);
         $showvars;
@@ -3598,7 +3599,6 @@ module k;
         $printtimescale(k);
         $list(k);
         $scope(k);
-        c = $scale(k);
         c = $timeunit(k);
         c = $timeprecision(k);
         $dumpports(k);
@@ -3613,7 +3613,6 @@ module m;
         $printtimescale(m);
         $list(m);
         $scope(m);
-        c = $scale(m);
         c = $timeunit(m);
         c = $timeprecision(m);
         $dumpports(m);
@@ -3627,7 +3626,6 @@ module leaf;
         $printtimescale(b);
         $list(b);
         $scope(b);
-        c = $scale(b);
         c = $timeunit(b);
         c = $timeprecision(b);
         $dumpports(b);
@@ -3790,4 +3788,39 @@ endmodule
 
     auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
     CHECK(p.getValue().integer() == 5000 + 990 + 4);
+}
+
+TEST_CASE("$scale takes a time value from another module") {
+    auto tree = SyntaxTree::fromText(R"(
+`timescale 1ns/1ps
+module sub;
+    time t = 5;
+    parameter P = 10;
+    string s;
+endmodule
+
+`timescale 1us/1ps
+module top;
+    sub u();
+    real r;
+    initial begin
+        r = $scale(u.t);
+        r = $scale(u.P);
+        r = $scale(u);
+        r = $scale(u.s);
+        r = $scale(u.t + 1);
+    end
+    localparam real C = $scale(u.P);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NotAValue);
+    CHECK(diags[1].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[2].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[3].code == diag::SysFuncNotConst);
 }
