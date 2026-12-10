@@ -2244,6 +2244,32 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Pattern variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a, b; } T;
+    function automatic int f(T s);
+        case (s) matches
+            '{.x, .*}: begin
+                x += 5;
+                return x;
+            end
+        endcase
+        return 0;
+    endfunction
+
+    localparam int p = f('{1, 2});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 6);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
