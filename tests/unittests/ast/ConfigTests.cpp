@@ -560,9 +560,51 @@ endmodule
     CHECK(diags[4].code == diag::UnusedConfigInstance);
     CHECK(diags[5].code == diag::DupConfigRule);
     CHECK(diags[6].code == diag::ConfigInstanceWrongTop);
-    CHECK(diags[7].code == diag::ConfigParamsIgnored);
+    CHECK(diags[7].code == diag::ParameterDoesNotExist);
     CHECK(diags[8].code == diag::WarnUnknownLibrary);
     CHECK(diags[9].code == diag::NestedConfigMultipleTops);
+}
+
+TEST_CASE("Config param overrides applied to nested configs") {
+    auto tree = SyntaxTree::fromText(R"(
+module sub #(parameter P = 1, Q = 2) ();
+endmodule
+
+module top;
+    sub x();
+    sub y();
+endmodule
+
+config cs;
+    design sub;
+endconfig
+
+config cs2;
+    design sub;
+    instance sub use #(.Q(7));
+endconfig
+
+config ct;
+    design top;
+    instance top.x use cs #(.P(5)) : config;
+    instance top.y use cs2 #(.P(6)) : config;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("ct");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // The nested config's own overrides win over the parent's.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConfigParamsIgnored);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.x.P").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.P").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.Q").getValue().integer() == 7);
 }
 
 TEST_CASE("Config rules with param overrides") {
