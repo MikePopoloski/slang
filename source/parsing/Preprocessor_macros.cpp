@@ -646,17 +646,31 @@ bool Preprocessor::expandMacro(MacroDef macro, MacroExpansion& expansion,
         }
 
         if (inDefineDirective) {
-            // Inside a define directive we need to insert line continuations
-            // any time an expanded token will end up on a new line.
+            // Inside a define directive each newline in an expanded token's trivia needs
+            // a line continuation ahead of it. As when lexed, the continuation is only
+            // the backslash and the newline stays in the trivia of whatever follows.
             auto appendBody = [&](Token token) {
-                if (!token.isOnSameLine()) {
-                    Token lc(alloc, TokenKind::LineContinuation, token.trivia(), "\\"sv,
-                             token.location());
+                SmallVector<Trivia, 8> triviaBuffer;
+                triviaBuffer.append_range(token.trivia());
+                std::span<const Trivia> trivia = triviaBuffer;
+                size_t start = 0;
+                bool continued = false;
+                for (size_t i = 0; i < trivia.size(); i++) {
+                    // A newline with no text is left behind by a continuation that was
+                    // stripped from an expanded macro body; the real newline follows it.
+                    if (trivia[i].kind != TriviaKind::EndOfLine || trivia[i].getRawText().empty())
+                        continue;
+
+                    Token lc(alloc, TokenKind::LineContinuation, trivia.subspan(start, i - start),
+                             "\\"sv, token.location());
                     expansion.append(lc, argLoc, firstLoc, argRange,
                                      /* allowLineContinuation */ true);
-
-                    token = token.withTrivia(alloc, {});
+                    start = i;
+                    continued = true;
                 }
+
+                if (continued)
+                    token = token.withTrivia(alloc, trivia.subspan(start));
                 expansion.append(token, argLoc, firstLoc, argRange);
             };
 
