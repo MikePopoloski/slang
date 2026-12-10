@@ -1649,7 +1649,11 @@ endfunction
     CHECK(sformatf("%p", "va") == "'{10:'{sw:OFF, s:\"switch10\"}, 20:'{sw:ON, s:\"switch20\"}}");
     CHECK(sformatf("%p", "\"Hello World\"") == "\"Hello World\"");
     CHECK(sformatf("%0p", "va") == "'{10:'{OFF,\"switch10\"},20:'{ON,\"switch20\"}}");
-    CHECK(sformatf("%p", "up") == "'{a:4'b1111}");
+    CHECK(sformatf("%p", "up") == "'{a:15}");
+    CHECK(sformatf("%p", "8'd5") == "5");
+    CHECK(sformatf("%p", "-8'sd7") == "-7");
+    CHECK(sformatf("%p", "4'bx01z") == "X");
+    CHECK(sformatf("%p", "4'bxxxx") == "x");
     CHECK(sformatf("%p", "da") == "'{3, 0, 0, 1}");
     CHECK(sformatf("%0p", "fa") == "'{1,1,4,1,1,1,1,1}");
     CHECK(sformatf("%0p", "qa") == "'{1,2,3}");
