@@ -1059,6 +1059,9 @@ bool Type::isValidForDPIReturn() const {
             return true;
         case SymbolKind::PredefinedIntegerType:
             return !isFourState();
+        case SymbolKind::EnumType:
+            // The base type determines whether an enum is a small value [H.7.3].
+            return getCanonicalType().as<EnumType>().baseType.isValidForDPIReturn();
         default:
             return false;
     }
