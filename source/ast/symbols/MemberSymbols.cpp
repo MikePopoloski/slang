@@ -2202,7 +2202,9 @@ void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, co
     for (auto [symbol, count] : prodMap) {
         auto var = comp.emplace<VariableSymbol>(symbol->name, syntax.getFirstToken().location(),
                                                 VariableLifetime::Automatic);
-        var->flags |= VariableFlags::Const | VariableFlags::CompilerGenerated;
+        // These are implicitly declared variables [18.17.7], and other tools
+        // allow assigning to them, so they aren't const.
+        var->flags |= VariableFlags::CompilerGenerated;
 
         if (count == 1) {
             var->setType(symbol->getReturnType());

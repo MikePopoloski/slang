@@ -1852,6 +1852,25 @@ endmodule
     CHECK(diags[8].code == diag::TooFewArguments);
 }
 
+TEST_CASE("randsequence production value variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int res;
+    initial begin
+        randsequence()
+            A : B C C { B = 3; C[2] += 1; res = B + C[1] + C[2]; };
+            int B : { return 1; };
+            int C : { return 2; };
+        endsequence
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("randsequence weight code blocks") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
