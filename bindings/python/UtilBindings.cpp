@@ -192,6 +192,9 @@ void registerText(nb::module_& m) {
         .def("isCached", &SourceManager::isCached, "path"_a)
         .def("setDisableProximatePaths", &SourceManager::setDisableProximatePaths, "set"_a)
         .def("setDisableLocalIncludes", &SourceManager::setDisableLocalIncludes, "set"_a)
+        .def("getDisableLocalIncludes", &SourceManager::getDisableLocalIncludes)
+        .def("setIncDirFirst", &SourceManager::setIncDirFirst, "set"_a)
+        .def("getIncDirFirst", &SourceManager::getIncDirFirst)
         .def("addLineDirective", &SourceManager::addLineDirective, "location"_a, "lineNum"_a,
              "name"_a, "level"_a)
         .def("addDiagnosticDirective", &SourceManager::addDiagnosticDirective, "location"_a,
