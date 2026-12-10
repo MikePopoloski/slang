@@ -2746,12 +2746,29 @@ std::pair<Compilation::DefinitionLookupResult, bool> Compilation::resolveConfigR
                 return {{}, true};
             }
 
+            // Parameter overrides in this rule apply to the nested config's top cell,
+            // unless the nested config has its own overrides for it.
+            auto topRule = topCells[0].rule;
             if (rule.paramOverrides) {
-                scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
-                    << result->name;
+                if (topRule && topRule->paramOverrides) {
+                    scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
+                        << result->name;
+                }
+                else {
+                    ConfigRule* merged;
+                    if (topRule) {
+                        topRule->isUsed = true;
+                        merged = scope.getCompilation().emplace<ConfigRule>(*topRule);
+                    }
+                    else {
+                        merged = scope.getCompilation().emplace<ConfigRule>(*rule.syntax);
+                    }
+                    merged->paramOverrides = rule.paramOverrides;
+                    topRule = merged;
+                }
             }
 
-            return {{&topCells[0].definition, result, topCells[0].rule}, true};
+            return {{&topCells[0].definition, result, topRule}, true};
         }
     }
 
