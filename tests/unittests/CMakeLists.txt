@@ -54,6 +54,7 @@ add_executable(
   util/UtilTests.cpp
   diagnostics/WaiverTests.cpp
   DriverTests.cpp
+  FileManagerTests.cpp
   FileTests.cpp
   MemoryBufferTests.cpp
   PathTests.cpp
