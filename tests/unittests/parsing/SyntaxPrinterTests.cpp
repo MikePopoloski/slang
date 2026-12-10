@@ -388,6 +388,22 @@ endmodule
 )");
 }
 
+TEST_CASE("SyntaxPrinter keeps the newline that ends a continued directive") {
+    auto tree = SyntaxTree::fromText(R"(`define FIELD logic a; \
+
+module m;
+endmodule
+)");
+    REQUIRE(tree->diagnostics().empty());
+
+    auto output = SyntaxPrinter().setIncludeDirectives(true).print(*tree).str();
+    CHECK(output == R"(`define FIELD logic a; \
+
+module m;
+endmodule
+)");
+}
+
 TEST_CASE("SyntaxPrinter expands conditional directives") {
     auto tree = SyntaxTree::fromText(R"(`timescale 1ns/1ps
 `define A
@@ -421,4 +437,22 @@ module d; endmodule
 module a; endmodule
 module d; endmodule
 )");
+}
+
+TEST_CASE("SyntaxPrinter keeps the newline that ends a directive continued with trailing space") {
+    LexerOptions lo;
+    lo.allowMacroTrailingSpace = true;
+
+    for (std::string_view eol : {"\n"sv, "\r\n"sv}) {
+        std::string text = "`define FIELD logic a; \\" + std::string(eol);
+        text += "    logic b; \\ \t" + std::string(eol);
+        text += eol;
+        text += "module m;" + std::string(eol) + "endmodule" + std::string(eol);
+
+        auto tree = SyntaxTree::fromText(text, Bag(lo));
+        REQUIRE(tree->diagnostics().empty());
+
+        auto output = SyntaxPrinter().setIncludeDirectives(true).print(*tree).str();
+        CHECK(output == text);
+    }
 }
