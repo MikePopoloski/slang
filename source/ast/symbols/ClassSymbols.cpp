@@ -281,6 +281,11 @@ void ClassType::addBuiltInMethods(const Scope& scope) {
     }
 }
 
+static bool isBuiltInMethod(const Symbol& symbol) {
+    return symbol.kind == SymbolKind::Subroutine &&
+           symbol.as<SubroutineSymbol>().flags.has(MethodFlags::BuiltIn);
+}
+
 void ClassType::inheritMembers(function_ref<void(const Symbol&)> insertCB) const {
     // Check for invalid overrides of the special pre and post randomize methods.
     // Non-public visibility is checked separately since other tools allow it.
@@ -902,7 +907,11 @@ void ClassType::handleImplements(const ImplementsClauseSyntax& implementsClause,
                         else
                             derived.setOverride(parent);
                     }
-                    else if (toWrap->kind == SymbolKind::MethodPrototype) {
+                    else if (toWrap->kind == SymbolKind::MethodPrototype &&
+                             !isBuiltInMethod(*it->second)) {
+                        // Built-in methods like pre_randomize can't be redeclared as
+                        // prototypes; that already got an error in the parent, and the
+                        // built-in method here has no location to report.
                         auto& diag = context.addDiag(diag::IfaceMethodHidden, it->second->location);
                         diag << it->second->name << iface->name;
                         diag.addNote(diag::NoteDeclarationHere, toWrap->location);

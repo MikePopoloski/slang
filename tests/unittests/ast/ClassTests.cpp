@@ -1770,6 +1770,27 @@ endclass
     CHECK(diags[2].code == diag::VirtualReturnMismatch);
 }
 
+TEST_CASE("Interface class redeclaring pre_randomize") {
+    auto tree = SyntaxTree::fromText(R"(
+interface class A;
+    pure virtual function void pre_randomize();
+endclass
+
+interface class B extends A;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // Only the bad override is reported, not a follow-on error in B
+    // against its built-in method.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidRandomizeOverride);
+    CHECK(diags[0].location.valid());
+}
+
 TEST_CASE("Interface class diamond with generics") {
     auto tree = SyntaxTree::fromText(R"(
 interface class IntfBase #(type T = int);
