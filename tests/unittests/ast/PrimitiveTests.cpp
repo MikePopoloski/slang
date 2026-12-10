@@ -673,6 +673,37 @@ endprimitive
         CHECK(diag.code == diag::UdpDupDiffOutput);
 }
 
+TEST_CASE("UDP all-x rows that keep an 'x' state") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive p1(output reg q, input a, b);
+    table
+        x x : x : - ;
+    endtable
+endprimitive
+
+primitive p2(output reg q, input a, b);
+    table
+        x x : ? : - ;
+    endtable
+endprimitive
+
+primitive p3(output reg q, input a, b);
+    table
+        x x : 0 : - ;
+    endtable
+endprimitive
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The first row keeps state 'x' so it's fine; the next two can keep 0 or 1.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UdpAllX);
+    CHECK(diags[1].code == diag::UdpAllX);
+}
+
 TEST_CASE("More UDP error cases") {
     auto tree = SyntaxTree::fromText(R"(
 primitive p1(output reg o, input a);
