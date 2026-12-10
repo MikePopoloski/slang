@@ -6,6 +6,9 @@
 #include <fstream>
 #include <thread>
 
+#include "slang/diagnostics/DiagnosticEngine.h"
+#include "slang/diagnostics/TextDiagnosticClient.h"
+#include "slang/diagnostics/WaiverManager.h"
 #include "slang/text/Glob.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/String.h"
@@ -272,3 +275,50 @@ TEST_CASE("Line number queried from several threads") {
     }
 }
 #endif
+
+TEST_CASE("DiagnosticEngine and WaiverManager - suppress and waive relative file "
+          "opens by canonical path") {
+    std::error_code ec;
+    fs::path waiversDir = fs::path(findTestDir()) / "waivers";
+    fs::path canonSupp = fs::canonical(waiversDir / "x.sv", ec);
+    REQUIRE(!ec);
+    fs::path canonWaived = fs::canonical(waiversDir / "y.sv", ec);
+    REQUIRE(!ec);
+
+    TempFile waiverToml(fmt::format("[[waivers]]\nfile = \"{}\"\ndiagnostic = \"width-trunc\"\n",
+                                    canonWaived.generic_string()),
+                        ".toml");
+
+    ScopedCwd cwdGuard(waiversDir);
+
+    SourceManager sm;
+    auto suppTree = SyntaxTree::fromFile("x.sv", sm);
+    auto waivedTree = SyntaxTree::fromFile("y.sv", sm);
+    auto keptTree = SyntaxTree::fromFile("z.sv", sm);
+    REQUIRE(suppTree.has_value());
+    REQUIRE(waivedTree.has_value());
+    REQUIRE(keptTree.has_value());
+
+    Compilation comp;
+    comp.addSyntaxTree(*suppTree);
+    comp.addSyntaxTree(*waivedTree);
+    comp.addSyntaxTree(*keptTree);
+
+    DiagnosticEngine engine(sm);
+    const std::vector<std::string> warnOpts = {"width-trunc"};
+    CHECK(engine.setWarningOptions(warnOpts).empty());
+    REQUIRE(!engine.addIgnorePaths(getU8Str(canonSupp)));
+
+    auto wm = std::make_shared<WaiverManager>();
+    CHECK(wm->loadFromFile(waiverToml.path, engine).empty());
+    engine.setWaiverManager(wm);
+
+    auto client = std::make_shared<TextDiagnosticClient>();
+    client->showColors(false);
+    engine.addClient(client);
+
+    engine.issue(comp.getAllDiagnostics());
+    CHECK(engine.getNumWarnings() == 1);
+    CHECK(wm->getAppliedCount() == 1);
+    CHECK(client->getString().find("z.sv") != std::string::npos);
+}

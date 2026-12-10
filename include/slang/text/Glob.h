@@ -65,8 +65,14 @@ SLANG_EXPORT GlobRank svGlob(const std::filesystem::path& basePath, std::string_
                              GlobMode mode, SmallVector<std::filesystem::path>& results,
                              bool expandEnvVars, std::error_code& ec);
 
-/// Checks whether the given path matches the supplied pattern.
-SLANG_EXPORT bool svGlobMatches(const std::filesystem::path& path,
-                                const std::filesystem::path& pattern);
+/// @brief Tests whether a path matches a pattern using SystemVerilog globbing rules.
+///
+/// Inputs should be UTF-8 strings with host-compatible separators (`/` on POSIX,
+/// `/` or `\` on Windows); dot segments and duplicate separators are not normalized.
+///
+/// @param path The normalized path string to test.
+/// @param pattern The glob pattern to match against.
+/// @returns True if @a path matches @a pattern, false otherwise.
+SLANG_EXPORT bool svGlobMatches(std::string_view path, std::string_view pattern);
 
 } // namespace slang

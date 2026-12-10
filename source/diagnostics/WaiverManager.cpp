@@ -171,8 +171,8 @@ std::string WaiverManager::loadFromFile(const fs::path& path,
         if (hasFile) {
             rule.hierScope = false;
             rule.scopeGlob = fileStr;
-            rule.normalizedPattern =
-                fs::path(convertDoubleStarToEllipsis(fileStr)).lexically_normal();
+            rule.normalizedPattern = getU8Str(
+                fs::path(convertDoubleStarToEllipsis(fileStr)).lexically_normal());
         }
         else {
             rule.hierScope = true;
@@ -263,6 +263,7 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
     // at all - only file scope works for those. The unused-waivers report
     // tries to detect this case below and steer users to file scope.
     auto& filePath = sourceManager.getFullPath(buffer);
+    std::optional<std::string> normalizedFilePath;
     std::string hierPath;
     if (diagnostic.symbol) {
         // A symbol detached from the AST (no parent scope) has no meaningful
@@ -314,8 +315,12 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
             rule.scopeMatched = true;
         }
         else {
-            // File-scoped rule: match file path
-            bool fileMatch = svGlobMatches(filePath.lexically_normal(), rule.normalizedPattern);
+            // File-scoped rule: match file path (normalized lazily once per call)
+            if (!normalizedFilePath) {
+                normalizedFilePath = getU8Str(filePath.lexically_normal());
+            }
+
+            bool fileMatch = svGlobMatches(*normalizedFilePath, rule.normalizedPattern);
             if (waiverDebug) {
                 OS::printE(fmt::format("[waiver] rule {} scope=file glob={} file={} fileMatch={}\n",
                                        idx, rule.scopeGlob.generic_string(), getU8Str(filePath),

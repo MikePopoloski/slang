@@ -28,6 +28,35 @@ TempFile::~TempFile() {
     fs::remove(path, ec);
 }
 
+ScopedCwd::ScopedCwd(const fs::path& newDir) {
+    std::error_code ec;
+    origPath = fs::current_path(ec);
+    REQUIRE(!ec);
+
+    fs::path target = fs::weakly_canonical(newDir, ec);
+    if (ec) {
+        ec.clear();
+        target = newDir;
+    }
+
+    fs::current_path(target, ec);
+    REQUIRE(!ec);
+
+    currentPath = fs::current_path(ec);
+    if (ec) {
+        std::error_code restoreEc;
+        fs::current_path(origPath, restoreEc);
+    }
+    REQUIRE(!ec);
+}
+
+ScopedCwd::~ScopedCwd() {
+    if (!origPath.empty()) {
+        std::error_code ec;
+        fs::current_path(origPath, ec);
+    }
+}
+
 #ifndef TEST_DATA_DIR
 #    error "TEST_DATA_DIR is not defined. Please configure with CMake."
 #endif

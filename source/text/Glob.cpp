@@ -336,8 +336,8 @@ static bool svGlobMatchesInternal(std::string_view path, std::string_view patter
     return pattern.empty() && path.empty();
 }
 
-bool svGlobMatches(const fs::path& path, const fs::path& pattern) {
-    return svGlobMatchesInternal(getU8Str(path), getU8Str(pattern));
+bool svGlobMatches(std::string_view path, std::string_view pattern) {
+    return svGlobMatchesInternal(path, pattern);
 }
 
 } // namespace slang
