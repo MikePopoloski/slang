@@ -1100,7 +1100,28 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags2.empty());
     CHECK(engine2.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Ignored);
 
-    // Mainline -Wno-error= still applies in a unit whose options do not name the diagnostic.
+    // A per-unit downgrade of a baseline error is a warning.
+    bufOpts[buf.id] = {"no-error=unknown-sys-name"s};
+    DiagnosticEngine engine3(sm);
+    engine3.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
+
+    auto diags3 = engine3.setBufferWarningOptions(bufOpts);
+    CHECK(diags3.empty());
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
+
+    // A file the unit's file includes, however deeply, is read under the unit's options,
+    // and a file it does not include is not.
+    auto header = sm.assignText("dummy.svh", "", loc);
+    auto nested = sm.assignText("nested.svh", "", SourceLocation(header.id, 0));
+    auto other = sm.assignText("other.sv", "");
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(header.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(nested.id, 0)) ==
+          DiagnosticSeverity::Warning);
+    CHECK(engine3.getSeverity(diag::UnknownSystemName, SourceLocation(other.id, 0)) ==
+          DiagnosticSeverity::Error);
+
+    // A global -Wno-error= still applies to a buffer whose own options don't mention it.
     bufOpts[buf.id] = {"no-unconnected-port"s};
     DiagnosticEngine engine5(sm);
     engine5.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
@@ -1111,7 +1132,7 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags5.empty());
     CHECK(engine5.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
 
-    // Unless that unit names it too.
+    // A per-buffer -Werror= takes precedence over the global -Wno-error=.
     bufOpts[buf.id] = {"error=unknown-sys-name"s};
     DiagnosticEngine engine6(sm);
     engine6.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);

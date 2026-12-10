@@ -6,6 +6,11 @@
 // RUN: %slang -Wwidth-trunc -C %data/unit_warnings.f 2>&1
 // CHECK: Build succeeded: 0 errors, 0 warnings
 
+// unit_warn_include.f specifies -Wno-width-trunc, which also covers the files
+// its own file includes, however deeply nested.
+// RUN: %slang -Wwidth-trunc -C %data/unit_warn_include.f 2>&1
+// CHECK: Build succeeded: 0 errors, 0 warnings
+
 // unit_warn_enable.f specifies -Wwidth-trunc, so test5.sv produces a warning
 // even without the flag set globally.
 // RUN: %slang -C %data/unit_warn_enable.f 2>&1
