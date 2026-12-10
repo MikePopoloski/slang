@@ -49,9 +49,8 @@ using namespace slang::parsing;
 using namespace slang::syntax;
 using namespace slang::ast;
 
-// The Python 3 hard keywords. Any name that collides with one of these gets a
-// trailing underscore appended; soft keywords like "match" are valid attribute
-// names and are left unchanged.
+// Python keywords, which can't be used as attribute names. Soft keywords like
+// "match" are fine and aren't included.
 inline constexpr std::string_view pythonKeywords[] = {
     "False", "None",     "True",  "and",    "as",   "assert", "async",  "await",    "break",
     "class", "continue", "def",   "del",    "elif", "else",   "except", "finally",  "for",
@@ -59,20 +58,16 @@ inline constexpr std::string_view pythonKeywords[] = {
     "or",    "pass",     "raise", "return", "try",  "while",  "with",   "yield",
 };
 
-// For each name in the enum we need to sanitize it.
-// For simple Python keywords we need to simply add '_' to the end.
-// For names which start with '$' prepend 's_' in place of '$'.
-// For names which contain '$' replace '$' with '_'.
+// Converts an enum member name into a valid Python identifier.
 inline std::string sanitizeName(const std::string& name) {
-    // A trailing underscore resolves collisions with Python keywords, e.g.
-    // "None" -> "None_", "with" -> "with_".
+    // Keywords get a trailing underscore, e.g. "None" -> "None_".
     for (std::string_view keyword : pythonKeywords) {
         if (name == keyword)
             return name + "_";
     }
 
-    // '$' is not a valid identifier character. A leading '$' is replaced with
-    // "s_" ("$bits" -> "s_bits") and any other '$' with '_' ("a$b" -> "a_b").
+    // A leading '$' becomes "s_" ("$bits" -> "s_bits") and any other '$'
+    // becomes '_' ("a$b" -> "a_b").
     std::string result;
     result.reserve(name.size() + 1);
     for (size_t i = 0; i < name.size(); i++) {
@@ -95,34 +90,18 @@ inline std::string sanitizeName(const std::string& name) {
         }                                                                      \
     } while (0)
 
-// nanobind's return-value policies. Unlike pybind11, nanobind returns raw
-// pointers/references as non-owning by default, which is exactly what slang's
-// arena-allocated nodes require. These short aliases keep call sites terse.
+// Shorthands for common return value policies.
 static constexpr auto byref = nb::rv_policy::reference;
 static constexpr auto byrefint = nb::rv_policy::reference_internal;
 
-// ---------------------------------------------------------------------------
-// Multiple-inheritance shims.
+// nanobind only supports a single base class per bound type, so symbols that
+// also derive from Scope or ParameterSymbolBase are bound with Symbol (or Type)
+// as their base, and the helpers below copy the secondary base's methods onto
+// them. These must be kept in sync with the Scope and ParameterSymbolBase bindings.
 //
-// slang's IR mixes in slang::ast::Scope and slang::ast::ParameterSymbolBase
-// as additional base classes of many Symbol/Type subclasses. nanobind, unlike
-// pybind11, supports only a single base class per nb::class_ (plus an optional
-// trampoline alias), so we register these classes with just their primary
-// Symbol/Type base and re-expose the secondary base's Python API on each
-// subclass via the helpers below. The bindings mirror the standalone Scope /
-// ParameterSymbolBase class bindings exactly (same names, signatures and
-// return-value policies), differing only in that the lambdas take the concrete
-// Derived type and call through the (public) secondary base. `decltype(auto)`
-// return types preserve the reference/pointer/value category of each accessor
-// so that nanobind resolves the identical (method-default, non-owning)
-// rv_policy as the original member-pointer bindings.
-//
-// NOTE: a behavioral consequence is that `isinstance(x, Scope)` /
-// `isinstance(x, ParameterSymbolBase)` is False for these subclasses in Python,
-// since they no longer inherit the base type but only its methods. Scope-derived
-// symbols are still accepted wherever a Scope argument is expected, via an
-// implicit conversion registered alongside the Scope class binding (which can
-// also be invoked explicitly from Python as `Scope(symbol)`).
+// This means `isinstance(x, Scope)` is False for these classes in Python.
+// They're still accepted wherever a Scope is expected via an implicit conversion,
+// and `Scope(symbol)` can be called to convert one explicitly.
 template<typename Derived, typename... Extra>
 void addScopeMethods(nb::class_<Derived, Extra...>& cls) {
     cls.def_prop_ro("compilation",
@@ -179,10 +158,8 @@ void addScopeMethods(nb::class_<Derived, Extra...>& cls) {
             "__iter__",
             [](const Derived& self) {
                 auto members = self.Scope::members();
-                // Scope::members() dereferences to `const Symbol&`; nanobind's
-                // default automatic_reference policy would try to *copy* that
-                // (non-copyable) symbol and abort. Force non-owning references
-                // (the symbols live in the compilation arena).
+                // The default policy would try to copy each symbol,
+                // so return references instead.
                 return nb::make_iterator<nb::rv_policy::reference>(nb::type<Derived>(),
                                                                    "ScopeIterator", members.begin(),
                                                                    members.end());
@@ -190,9 +167,7 @@ void addScopeMethods(nb::class_<Derived, Extra...>& cls) {
             nb::keep_alive<0, 1>());
 }
 
-// Registers a Symbol/Type subclass that also inherits slang::ast::Scope,
-// re-exposing the Scope API. Returns the class_ so the caller can chain its own
-// members, e.g. `scopeClass<Foo, Symbol>(m, "Foo").def(...);`
+// Binds a class that also derives from Scope, including the Scope methods.
 template<typename Derived, typename Base>
 nb::class_<Derived, Base> scopeClass(nb::handle scope, const char* name) {
     nb::class_<Derived, Base> cls(scope, name);
@@ -200,7 +175,7 @@ nb::class_<Derived, Base> scopeClass(nb::handle scope, const char* name) {
     return cls;
 }
 
-// Re-exposes slang::ast::ParameterSymbolBase's Python API on a subclass.
+// Adds the ParameterSymbolBase methods to the given class.
 template<typename Derived, typename... Extra>
 void addParameterBaseMethods(nb::class_<Derived, Extra...>& cls) {
     cls.def_prop_ro("isLocalParam",
@@ -216,8 +191,7 @@ void addParameterBaseMethods(nb::class_<Derived, Extra...>& cls) {
         });
 }
 
-// Registers a Symbol subclass that also (C++-)inherits ParameterSymbolBase,
-// re-exposing its API. Returns the class_ so the caller can chain its members.
+// Binds a class that also derives from ParameterSymbolBase, including its methods.
 template<typename Derived, typename Base>
 nb::class_<Derived, Base> paramClass(nb::handle scope, const char* name) {
     nb::class_<Derived, Base> cls(scope, name);
@@ -228,9 +202,8 @@ nb::class_<Derived, Base> paramClass(nb::handle scope, const char* name) {
 namespace nanobind {
 namespace detail {
 
-// Returns the PEP 3118 buffer format character for an arithmetic type. This
-// mirrors pybind11's format_descriptor<T>::c mapping (which is size/signedness
-// based, so e.g. `long` maps to the same code as `int64_t`).
+// Returns the PEP 3118 buffer format character for an arithmetic type,
+// based on its size and signedness.
 template<typename T>
 constexpr char buffer_format_char() {
     using U = std::remove_cv_t<T>;
@@ -307,10 +280,8 @@ struct type_caster<std::span<T>> {
 
     static constexpr auto Name = const_name("span[") + make_caster<T>::Name + const_name("]");
 
-    // A span is a lightweight value (pointer + size) that points into storage
-    // owned either by the source Python buffer or by `listCaster` below. It
-    // remains valid for the duration of the enclosing function call, so it is
-    // safe to hand out by value.
+    // The span points into either the source Python buffer or `listCaster`,
+    // both of which live for the duration of the call.
     template<typename T_>
     using Cast = std::span<T>;
     template<typename T_>
@@ -325,9 +296,8 @@ struct type_caster<std::span<T>> {
         if (loaded)
             return true;
 
-        // Attempt to convert a native sequence. Only allowed for spans over
-        // const elements, since the backing std::vector is owned by this caster
-        // (a non-const span would let the caller mutate soon-to-be-freed data).
+        // Otherwise try to convert a sequence. The resulting vector is a copy,
+        // so this is only allowed for spans of const elements.
         if constexpr (std::is_const_v<T>) {
             if (listCaster.from_python(src, flags, cleanup)) {
                 std::vector<value_type>& v = listCaster.value;
@@ -339,10 +309,8 @@ struct type_caster<std::span<T>> {
         return false; // Python type cannot be loaded into a span.
     }
 
-    // A span never owns its elements, so they must always be converted as
-    // lvalues no matter the value category of the span itself. Forwarding an
-    // rvalue span would cause nanobind to *move* out of each element (which
-    // for trivially relocatable types zeroes out the source storage).
+    // Elements are always converted as lvalues, since the span doesn't own them;
+    // otherwise nanobind would move out of each one.
     static handle from_cpp(std::span<T> src, rv_policy policy, cleanup_list* cleanup) noexcept {
         object result = steal(PyList_New(Py_ssize_t(src.size())));
         if (!result.is_valid())
@@ -490,9 +458,7 @@ struct syntax_list_caster_base {
     explicit operator ListType&&() { return static_cast<ListType&&>(value); }
 
 protected:
-    // BumpAllocator that backs the wrapped list's storage. Owned by this caster
-    // so that the wrapped list remains valid for the duration of the binding
-    // call.
+    // Storage for the list, which needs to live for the duration of the call.
     slang::BumpAllocator alloc;
     ListType value{};
 };
@@ -576,13 +542,8 @@ struct type_caster<TokenList> : syntax_list_caster_base<type_caster<TokenList>, 
     }
 };
 
-// Helper for the polymorphic type hooks below. Unlike pybind11's
-// polymorphic_type_hook, nanobind's type_hook does NOT fall back to a
-// registered base class when the concrete type_info it returns is not
-// registered: nb_type_put simply fails the conversion. To preserve graceful
-// degradation, where only base classes are bound), only return the concrete
-// type when it is actually registered; otherwise return the statically-known
-// base so the conversion still succeeds.
+// nanobind fails the conversion if a type_hook returns a type that isn't
+// registered, so fall back to the given base type in that case.
 inline const std::type_info* registeredOr(const std::type_info* concrete,
                                           const std::type_info* fallback) noexcept {
     if (concrete && NB_CALL(nb_type_lookup)(NB_CTX, concrete))
@@ -647,22 +608,14 @@ struct type_hook<RandSequenceStatement::ProdBase> {
 #undef CASE
         }
 
-        // ProdItem/CodeBlockProd/... derive from ProdBase as their first (and
-        // only) base, so no pointer adjustment is required.
+        // ProdBase is the only base of each of these, so no pointer adjustment is needed.
         return registeredOr(type, &typeid(RandSequenceStatement::ProdBase));
     }
 };
 
-// NOTE: pybind11's hook downcast ParameterSymbolBase by offsetting to its
-// embedded `symbol` member (a Symbol subobject at a nonzero offset) and running
-// the Symbol hook. nanobind's type_hook cannot express a pointer adjustment --
-// it only returns a type_info while nb_type_put uses the original pointer -- so
-// we cannot reproduce that offsetting here, and this hook only reports the base
-// type. The one binding that surfaces ParameterSymbolBase pointers to Python
-// (InstanceBodySymbol.parameters) instead returns each parameter's embedded
-// `symbol` subobject, which the Symbol hook downcasts to the concrete
-// ParameterSymbol / TypeParameterSymbol (see SymbolBindings.cpp). This hook thus
-// remains as a safe fallback for any other ParameterSymbolBase pointer.
+// ParameterSymbolBase can't be downcast here, since it isn't at offset zero in
+// the concrete symbol and a type_hook can't adjust the pointer. Bindings should
+// return the parameter's `symbol` member instead, which can be downcast.
 template<>
 struct type_hook<ParameterSymbolBase> {
     static const std::type_info* get(const ParameterSymbolBase*) {

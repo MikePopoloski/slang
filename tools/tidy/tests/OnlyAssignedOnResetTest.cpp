@@ -316,9 +316,8 @@ endmodule
 
     CHECK_FALSE(result);
 
-    // This check used to raise RegisterNotAssignedOnReset (SYNTHESIS-1), which
-    // gave it the wrong code, the wrong message and RegisterHasNoReset's
-    // configured severity.
+    // Make sure this check reports its own code and message
+    // rather than those of RegisterNotAssignedOnReset.
     CHECK("\n" + output == R"(
 source:10:13: warning: [SYNTHESIS-0] register 'b' is only assigned on reset
             b <= 1'b1;

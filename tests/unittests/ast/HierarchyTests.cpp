@@ -87,8 +87,8 @@ endmodule
 }
 
 TEST_CASE("Duplicate module as auto-top -- only one instance created") {
-    // Regression test: when duplicate module definitions both qualify as valid top
-    // modules, only one top-level instance should be created (not one per definition).
+    // When duplicate module definitions both qualify as top modules,
+    // only one top-level instance should be created.
     auto tree = SyntaxTree::fromText(R"(
 module foo;
 endmodule

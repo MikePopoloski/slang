@@ -17,9 +17,8 @@
 #include "slang/ast/types/NetType.h"
 #include "slang/syntax/AllSyntax.h"
 
-// A tag type that only serves as the source of the implicit conversion to Scope.
-// Its caster matches any symbol that is also a scope, which lets the conversion
-// be skipped (instead of attempted and failed) for all other symbols.
+// A tag type used to implicitly convert symbols to Scope. Its caster only
+// matches symbols that are scopes.
 struct ScopeSymbol {};
 
 namespace nanobind::detail {
@@ -179,10 +178,8 @@ void registerSymbols(nb::module_& m) {
 
     nb::class_<Scope>(m, "Scope")
         .def(nb::new_([](const Symbol& symbol) {
-                 // Scope-derived symbols don't inherit from Scope on the Python side
-                 // (see the multiple-inheritance notes in pyslang.h), so this provides
-                 // the way to get at their Scope base: a non-owning view that keeps
-                 // the symbol it came from alive.
+                 // Scope-derived symbols don't inherit from Scope in Python
+                 // (see addScopeMethods), so this converts them.
                  if (!symbol.isScope())
                      throw nb::type_error("Symbol is not a Scope");
                  return nb::cast(&symbol.as<Scope>(), byrefint, nb::cast(&symbol));
@@ -224,16 +221,15 @@ void registerSymbols(nb::module_& m) {
             "__iter__",
             [](const Scope& self) {
                 auto members = self.members();
-                // See addScopeMethods: members() yields `const Symbol&`, which
-                // must be handed out as non-owning references (not copied).
+                // The default policy would try to copy each symbol,
+                // so return references instead.
                 return nb::make_iterator<nb::rv_policy::reference>(nb::type<Scope>(),
                                                                    "ScopeIterator", members.begin(),
                                                                    members.end());
             },
             nb::keep_alive<0, 1>());
 
-    // Allow any symbol that is also a scope to be passed directly to functions
-    // expecting a Scope argument; the conversion goes through Scope.__new__ above.
+    // Allow passing a scope symbol anywhere a Scope is expected.
     nb::implicitly_convertible<ScopeSymbol, Scope>();
 
     nb::class_<AttributeSymbol, Symbol>(m, "AttributeSymbol")
@@ -467,16 +463,8 @@ void registerSymbols(nb::module_& m) {
         .def_ro("parentInstance", &InstanceBodySymbol::parentInstance, byrefint)
         .def_prop_ro("parameters",
                      [](const InstanceBodySymbol& self) {
-                         // getParameters() yields ParameterSymbolBase pointers, which
-                         // nanobind cannot downcast on their own: ParameterSymbolBase is a
-                         // secondary base at a nonzero offset (see the type_hook note in
-                         // pyslang.h). Build the list from each parameter's embedded `symbol`
-                         // subobject instead. For ParameterSymbol or TypeParameterSymbol that
-                         // Symbol is the concrete object at offset 0, so the Symbol type_hook
-                         // downcasts it to the concrete parameter symbol type in Python. The
-                         // symbols are exposed non-owning (byrefint) tied to self; they live in the
-                         // compilation arena. Appending directly avoids an intermediate
-                         // std::vector.
+                         // Return each parameter's symbol, since ParameterSymbolBase
+                         // can't be downcast (see type_hook<ParameterSymbolBase>).
                          nb::list result;
                          for (const ParameterSymbolBase* param : self.getParameters())
                              result.append(nb::cast(&param->symbol, byrefint, nb::cast(&self)));

@@ -24,19 +24,9 @@ using namespace slang::driver;
 
 namespace {
 
-/// Keeps a Python reference to `obj` alive for as long as the Compilation Python
-/// object wrapping `self` is alive, in a garbage-collector-visible way.
-///
-/// The references are stored in a list attribute in the Compilation instance's
-/// __dict__ (enabled via nb::dynamic_attr). This is important for correctness in
-/// two ways:
-///   1. Python's cyclic GC traverses the instance dict, so it can discover and
-///      break reference cycles such as
-///      Compilation -> subroutine -> closure -> Compilation.
-///   2. nanobind clears the instance dict on every deallocation, so the held
-///      references are released without relying on a C++ destructor (a direct
-///      Compilation() instantiates the base type, not a trampoline subclass, so
-///      any extra C++ member destructor would not run).
+/// Keeps `obj` alive for as long as the Compilation `self` is alive.
+/// The reference is stored in the instance dict so that the garbage
+/// collector can see it and break cycles through the Compilation.
 void keepAliveInDict(nb::handle self, nb::handle obj) {
     static constexpr const char* key = "_pyslang_keepalive";
     nb::list lst;
@@ -133,8 +123,7 @@ std::shared_ptr<SystemSubroutine> wrapSubroutine(nb::object pySubroutine) {
         return nb::cast<std::shared_ptr<SystemSubroutine>>(pySubroutine);
     }
     if (nb::isinstance<SimpleSystemSubroutine>(pySubroutine)) {
-        // Safe: nanobind's trampoline registration ensures Python subclasses of
-        // SimpleSystemSubroutine always instantiate PySimpleSystemSubroutine.
+        // Python subclasses always instantiate the trampoline type.
         const auto& simple = static_cast<const PySimpleSystemSubroutine&>(
             nb::cast<const SimpleSystemSubroutine&>(pySubroutine));
         return std::make_shared<PySystemSubroutineBridge>(pySubroutine, simple);

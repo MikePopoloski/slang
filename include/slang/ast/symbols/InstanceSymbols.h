@@ -154,7 +154,7 @@ public:
         const ConfigBlockSymbol* configBlock = nullptr, const ConfigRule* configRule = nullptr);
 
     /// Creates a placeholder instance for a virtual interface type declaration.
-    /// Returns nullptr if the instance would recurse without end.
+    /// Returns nullptr if creating it would exceed the maximum instance depth.
     static const InstanceSymbol* createVirtual(
         const ASTContext& context, SourceLocation loc, const DefinitionSymbol& definition,
         const syntax::ParameterValueAssignmentSyntax* paramAssignments);

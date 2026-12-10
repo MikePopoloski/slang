@@ -198,7 +198,7 @@ private:
     // Set while printing the tokens of a directive after its first one.
     bool inDirective = false;
 
-    // Set after omitting an evaluated directive, to drop what trails it on its line.
+    // Set after omitting an evaluated directive, to skip the rest of its line.
     bool skipRestOfLine = false;
 
     const SourceManager* sourceManager = nullptr;

@@ -44,8 +44,8 @@ SyntaxPrinter& SyntaxPrinter::print(Trivia trivia) {
                 auto leading = syntax.getFirstToken().trivia();
                 size_t count = leading.size();
 
-                // An evaluated directive takes the rest of its line with it,
-                // meaning its indentation and anything trailing it.
+                // When omitting an evaluated directive, also omit its indentation
+                // and anything else on the rest of its line.
                 const bool wholeLine = isEvaluated(syntax);
                 while (wholeLine && count && leading[count - 1].kind == TriviaKind::Whitespace)
                     count--;

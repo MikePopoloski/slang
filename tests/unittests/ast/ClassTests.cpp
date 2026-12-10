@@ -3488,10 +3488,8 @@ endmodule
 }
 
 TEST_CASE("Recursive generic class specialization via property") {
-    // Regression test: a generic class with a property whose type is the
-    // class itself parameterized by a decrementing value with no base case
-    // used to recurse infinitely while computing its bitstream width and
-    // overflow the stack. It should be diagnosed instead.
+    // A property whose type is the class itself with a decrementing parameter
+    // and no base case recurses when computing the bitstream width.
     auto tree = SyntaxTree::fromText(R"(
 class Tree #(int DEPTH = 3);
     Tree #(DEPTH-1) child;

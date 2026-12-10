@@ -2419,14 +2419,13 @@ Expression& ReplicationExpression::fromSyntax(Compilation& compilation,
     // If the multiplier isn't constant this must be a string replication.
     EvalContext evalCtx(context, EvalFlags::CacheResults | EvalFlags::RequireConstant);
     if (ConstantValue leftVal = left.eval(evalCtx); !leftVal) {
-        // Parameters in an uninstantiated body have no values (they are forced
-        // invalid), so a multiplier that names one cannot be evaluated, and an
-        // operand that names one counts as an implicit string. Neither says
-        // the replication is a string one: `{N{E}}` with integral parameters is
-        // an ordinary vector. Typing it `string` would make every integral use
-        // of it (`~{N{E}}`, `{N{E}} + 1`) report a spurious error in a body
-        // that is never elaborated, so give up on it quietly instead. A real
-        // string operand keeps the string replication.
+        // Parameters in an uninstantiated body don't have values, so a multiplier
+        // that refers to one can't be evaluated and an operand that refers to one
+        // looks like an implicit string. That doesn't mean this is really a string
+        // replication though; `{N{E}}` with integral parameters is a normal vector,
+        // and giving it a string type would cause spurious errors in any integral
+        // use of it (e.g. `{N{E}} + 1`). Just return an invalid expression instead,
+        // unless the operand actually has a string type.
         if (context.scope->isUninstantiated() && !right->type->isString())
             return badExpr(compilation, result);
 

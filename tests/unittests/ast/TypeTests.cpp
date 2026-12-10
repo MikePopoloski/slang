@@ -153,7 +153,7 @@ endmodule
 }
 
 TEST_CASE("Enum signed overflow check") {
-    // Regression test: signed enum with previous value == -1 should not trigger overflow.
+    // A signed enum whose previous value is -1 shouldn't report overflow.
     auto tree = SyntaxTree::fromText(R"(
 module m;
     enum int { A = -1, B, C } e1;

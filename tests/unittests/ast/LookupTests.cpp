@@ -2537,14 +2537,10 @@ TEST_CASE("Mutually re-exporting packages resolve without crashing") {
     // a and b each import a symbol from the other and re-export it, forming a cycle
     // in the package dependency graph. Such a cycle has no valid separate-compilation
     // order and other tools reject it; slang doesn't currently diagnose it because it
-    // elaborates the whole design at once. This is a guard that export resolution stays
-    // lazy so we handle this input gracefully (no crash, infinite recursion, or
-    // spurious diagnostics) rather than a statement that cycles are legal -- resolving
-    // exports eagerly at the top of findForImport regresses to bogus errors here.
+    // elaborates the whole design at once. This test checks that we handle it without
+    // crashing or reporting spurious errors, not that such cycles are legal.
     //
-    // TODO: slang should detect package import/export cycles and report an error. When
-    // that lands, this test must be updated to expect that diagnostic instead of clean
-    // resolution.
+    // TODO: slang should detect package import/export cycles and report an error.
     auto tree = SyntaxTree::fromText(R"(
 package a;
     import b::y;

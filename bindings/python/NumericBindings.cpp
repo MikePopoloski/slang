@@ -21,7 +21,6 @@ static SVInt SVIntFromFloat(double value) {
 }
 
 static SVInt SVIntFromPyInt(const nb::int_& value) {
-    // Number of bits needed to represent the magnitude (matches _PyLong_NumBits).
     size_t bits = nb::cast<size_t>(value.attr("bit_length")());
     if (bits == 0)
         return SVInt::Zero;
@@ -29,9 +28,7 @@ static SVInt SVIntFromPyInt(const nb::int_& value) {
     bits++; // always make room for a sign bit
     size_t numBytes = ((bits - 1) / 32 + 1) * 4;
 
-    // Obtain a little-endian two's complement byte image via the stable-ABI
-    // int.to_bytes() method. The private _PyLong_* helpers are unavailable
-    // under the limited API that split-mode (abi3) builds compile against.
+    // Use int.to_bytes() since the _PyLong_* helpers aren't in the limited API.
     nb::object raw = value.attr("to_bytes")(numBytes, "little", nb::arg("signed") = true);
     nb::bytes mem = nb::steal<nb::bytes>(raw.release());
 
@@ -61,9 +58,7 @@ static nb::int_ PyIntFromSVInt(const SVInt& value) {
         memcpy(mem.data() + numBytes - SVInt::WORD_SIZE, &word, SVInt::WORD_SIZE);
     }
 
-    // Convert the little-endian bytes to a Python int via the stable-ABI
-    // int.from_bytes() classmethod (see SVIntFromPyInt for why the private
-    // _PyLong_* helpers are avoided).
+    // Use int.from_bytes() since the _PyLong_* helpers aren't in the limited API.
     nb::handle intType = reinterpret_cast<PyObject*>(&PyLong_Type);
     nb::bytes data(mem.data(), numBytes);
     nb::object obj = intType.attr("from_bytes")(data, "little", nb::arg("signed") = isSigned);

@@ -688,10 +688,9 @@ module top;
 endmodule
 )";
 
-    // The enum value 'S3' has an erroneous initializer, so it can't be
-    // evaluated. Analysis runs with the compilation frozen and previously
-    // tried to evaluate (and allocate) the enum value there, hitting an
-    // assertion. Manually drive the flow here since there is an error.
+    // The enum value 'S3' has an erroneous initializer, so it can't be evaluated.
+    // Make sure analysis doesn't try to evaluate it while the compilation is frozen.
+    // Drive the flow manually since there is an error.
     Compilation compilation;
     AnalysisManager analysisManager;
 

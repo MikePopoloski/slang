@@ -325,8 +325,8 @@ public:
     void visitSymbolReferences(function_ref<void(const Expression&, const Symbol&)> callback) const;
 
     /// Returns true if any subexpression of this expression is a hierarchical reference.
-    /// [23.7] says a name that starts with an interface port is a select of that port
-    /// and not a hierarchical name, so such a name does not count.
+    /// Names that start with an interface port are not considered hierarchical
+    /// references, since [23.7] treats them as selects of the port.
     bool hasHierarchicalReference() const;
 
     /// Returns true if this expression is known to be within a pair of parentheses,

@@ -558,18 +558,19 @@ std::string DiagnosticEngine::reportAll(const SourceManager& sourceManager,
     return client->getString();
 }
 
-// What is known of one diagnostic when a set of -W options is applied.
+// The state of a single diagnostic while a set of -W options is being applied.
 struct DiagnosticOptionState {
-    // The severity it had before these options, set through the API or by the baseline.
+    // The severity it had before these options were applied, from either the API or the baseline.
     std::optional<DiagnosticSeverity> initial;
     std::optional<bool> isOn;
     std::optional<bool> isErrorByName;
     std::optional<bool> isErrorByGroup;
     bool onByDefault = false;
 
-    // Whether it is on and whether it is an error are answered apart. One that
-    // starts as an error stays one, even with all warnings off, unless it is
-    // downgraded by name; it is then a warning like any other.
+    // Whether the diagnostic is enabled and whether it's an error are computed
+    // separately. A diagnostic that starts as an error stays enabled as an error,
+    // even with -Wnone, unless it's downgraded by name with -Wno-error=, in which
+    // case it's treated like any other warning.
     std::optional<DiagnosticSeverity> resolve(bool warningsAsErrors) const {
         const bool startsAsError = initial == DiagnosticSeverity::Error;
         const bool isError = isErrorByName.value_or(startsAsError ||
@@ -676,9 +677,9 @@ void DiagnosticEngine::parseWarningOptions(std::span<const std::string> options,
     for (auto& [code, set] : codeErrors)
         states[code].isErrorByName = set;
 
-    // The global options own the default set and add an entry for each of its
-    // diagnostics. Per-unit options only adjust the global ones, so they mark
-    // the diagnostics they already name and leave the rest to the global table.
+    // The global options mark everything in the default group as on by default.
+    // Per-buffer options only modify the global settings, so they only mark the
+    // diagnostics they explicitly mention and leave the rest to the global table.
     if (!results.ignoreAll) {
         auto group = findDiagGroup("default"sv);
         SLANG_ASSERT(group);
@@ -839,8 +840,9 @@ Diagnostics DiagnosticEngine::setBufferWarningOptions(
     const flat_hash_map<BufferID, std::vector<std::string>>& options) {
     Diagnostics diags;
     for (auto& [buffer, opts] : options) {
-        // Per-unit options adjust the global ones, so a diagnostic the baseline
-        // sets starts from what the global options made of it.
+        // Seed the buffer's table with the baseline diagnostics, taking the severity
+        // from the global options if they changed it, so that the per-buffer options
+        // apply on top of the global ones.
         auto& bws = perBufferSeverity[buffer];
         for (auto& [code, severity] : baselineSeverityTable) {
             if (auto it = severityTable.find(code); it != severityTable.end())

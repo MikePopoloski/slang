@@ -14,14 +14,9 @@
 #include "slang/analysis/AnalysisManager.h"
 #include "slang/analysis/AnalysisOptions.h"
 
-/// The Python representation of an analysis manager: the manager itself,
-/// alongside the listener callables registered against it. The callables are
-/// held here rather than on the manager so that the cyclic garbage collector
-/// can reach them.
-///
-/// This is the type bound as `pyslang.analysis.AnalysisManager`, and it is
-/// declared here so that other extension modules built on slang can accept an
-/// analysis manager as an argument and reach it through `manager`.
+/// The Python wrapper for an AnalysisManager, which also holds any registered
+/// listeners so that the garbage collector can see them. This is declared in a
+/// header so that other extension modules can accept one as an argument.
 struct PyAnalysisManager {
     std::unique_ptr<slang::analysis::AnalysisManager> manager;
     std::vector<nanobind::object> listeners;

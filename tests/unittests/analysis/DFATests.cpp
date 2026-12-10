@@ -1057,10 +1057,9 @@ endmodule
 }
 
 TEST_CASE("Randsequence in unrolled for loop with side-effecting index -- GH #1941") {
-    // The for loop gets unrolled while the randsequence production body modifies
-    // the iteration variable via a side-effecting index (++i). This could bake in
-    // an out-of-bounds constant select, producing an lvalue path with no static
-    // prefix. Building a driver from such a path used to hit an internal assertion.
+    // The production body modifies the loop variable via ++i, so unrolling can
+    // produce an out-of-bounds constant select, which gives an lvalue path with
+    // no static prefix.
     auto& code = R"(
 module t;
   int counts[8];

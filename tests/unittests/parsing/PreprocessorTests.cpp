@@ -3482,9 +3482,8 @@ endmodule
 }
 
 TEST_CASE("Preprocessor: Include inside macro with nested include in included file") {
-    // Regression test: when a macro body contains `include "X", and X itself
-    // contains another `include "Y", the paused macro expansion must not resume
-    // until X is fully processed - not when Y (a nested include inside X) finishes.
+    // When a macro body includes X, and X includes Y, the macro expansion should
+    // resume once X is finished, not when Y is.
     getSourceManager().assignText("macro_nested_body.svh", R"(
 `ifndef _macro_nested_body_svh
 `define _macro_nested_body_svh
@@ -4040,11 +4039,8 @@ TEST_CASE("allowMissingProtectedScopeEnd - no false fabrication when scope is in
 }
 
 TEST_CASE("Nested token paste in parameterized macro GH #1782") {
-    // Token paste forming a macro invocation should be expanded before
-    // being passed as an argument to an inner macro. Without the fix,
-    // `PARAM_NAME_``_sum_var with _sum_var=sum would form `PARAM_NAME_sum
-    // but fail to expand it, then paste _INT/_FRAC onto it in an inner macro
-    // producing `PARAM_NAME_sum_INT which is not a defined macro.
+    // A token paste that forms a macro usage should be expanded before
+    // being passed as an argument to an inner macro.
     auto& text = R"(
 `define DEF(d,v) \
   `ifndef d \

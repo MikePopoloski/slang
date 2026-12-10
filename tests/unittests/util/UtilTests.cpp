@@ -55,10 +55,8 @@ TEST_CASE("OS print helpers capture raw messages") {
 }
 
 TEST_CASE("Bag constructor doesn't accept Bag") {
-    // The variadic constructor has a requires clause that prevents passing a Bag
-    // as an argument. Without this constraint, Bag(bag) would call set(Bag&&),
-    // storing the entire Bag as an element inside itself. That would call another bag copy, which
-    // would recurse infinitely and overflow the stack.
+    // The variadic constructor shouldn't accept a Bag, which would otherwise
+    // be stored as an element of itself.
 
     slang::Bag bag1;
     bag1.set(42);

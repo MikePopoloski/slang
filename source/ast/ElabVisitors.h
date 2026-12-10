@@ -618,8 +618,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
     const size_t& numErrors;
     uint32_t errorLimit;
     bool visitInstances = true;
-    const InstanceSymbol* forceVisit = nullptr;
     bool hierarchyProblem = false;
+    const InstanceSymbol* forceVisit = nullptr;
     flat_hash_map<InstanceCacheKey, InstanceCacheEntry> instanceCache;
     flat_hash_set<const InstanceBodySymbol*> activeInstanceBodies;
     flat_hash_set<const DefinitionSymbol*> usedIfacePorts;

@@ -474,8 +474,7 @@ endmodule
     REQUIRE(arr.elements.size() == 3);
 
     // sub6[1] maps to flat bit range {3,2}, spanning d6[0][2] and d6[1][0].
-    // the port connection expression for the middle instance should be 2 bits,
-    // not 3 (which was the bug: the right-partial element was over-selected).
+    // The port connection expression for the middle instance should be 2 bits.
     auto& midInst = arr.elements[1]->as<InstanceSymbol>();
     auto connExpr = midInst.getPortConnections()[0]->getExpression();
     REQUIRE(connExpr);

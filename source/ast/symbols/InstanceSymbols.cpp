@@ -401,11 +401,11 @@ const InstanceSymbol* InstanceSymbol::createVirtual(
     const ASTContext& context, SourceLocation loc, const DefinitionSymbol& definition,
     const ParameterValueAssignmentSyntax* paramAssignments) {
 
-    // A virtual interface type written inside an instance, such as a parameter
-    // defaulting to a virtual instance of its own interface or a class property
-    // whose parameters grow by one each time, can make another instance that
-    // does the same, without end. A virtual instance is one deeper than the
-    // instance that declares it, so such a chain stops at the hierarchy's limit.
+    // A virtual interface type inside an instance can create another instance
+    // that does the same thing, recursing forever (e.g. a parameter that defaults
+    // to a virtual instance of its own interface, or a class property whose type
+    // parameter increments each time). Virtual instances count as one level deeper
+    // than the instance that declares them, so the max instance depth stops this.
     auto& comp = context.getCompilation();
     uint32_t instanceDepth = 0;
     for (const Scope* scope = context.scope; scope;

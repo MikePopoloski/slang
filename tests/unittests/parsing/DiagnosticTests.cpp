@@ -597,10 +597,7 @@ TEST_CASE("DiagnosticEngine::setWarningOptions") {
 }
 
 TEST_CASE("DiagnosticEngine::setWarningOptions disables default group") {
-    // Regression test: -Wno-<group> should disable warnings included in the
-    // default group. Previously, the default group was processed first via
-    // try_emplace, and subsequent user group disables were silently ignored
-    // because try_emplace won't overwrite existing entries.
+    // -Wno-<group> should disable warnings that are also in the default group.
     DiagnosticEngine engine(getSourceManager());
     auto diags = engine.setWarningOptions(std::vector{"no-unconnected-port"s});
     CHECK(diags.empty());
@@ -1253,7 +1250,7 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags3.empty());
     CHECK(engine3.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
 
-    // Unless that unit also turns all warnings off.
+    // A per-buffer -Wnone still turns it off.
     bufOpts[buf.id] = {"no-error=unknown-sys-name"s, "none"s};
     DiagnosticEngine engine4(sm);
     engine4.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
@@ -1262,7 +1259,7 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags4.empty());
     CHECK(engine4.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Ignored);
 
-    // Mainline -Wno-error= still applies in a unit whose options do not name the diagnostic.
+    // A global -Wno-error= still applies to a buffer whose own options don't mention it.
     bufOpts[buf.id] = {"no-unconnected-port"s};
     DiagnosticEngine engine5(sm);
     engine5.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
@@ -1273,7 +1270,7 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags5.empty());
     CHECK(engine5.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Warning);
 
-    // Unless that unit names it too.
+    // A per-buffer -Werror= takes precedence over the global -Wno-error=.
     bufOpts[buf.id] = {"error=unknown-sys-name"s};
     DiagnosticEngine engine6(sm);
     engine6.setBaselineSeverity(diag::UnknownSystemName, DiagnosticSeverity::Error);
