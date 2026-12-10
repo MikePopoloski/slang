@@ -61,7 +61,8 @@ add_executable(
   main.cpp
   Test.cpp)
 
-target_include_directories(unittests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(unittests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                             ${PROJECT_SOURCE_DIR}/source)
 target_link_libraries(unittests PRIVATE slang::slang Catch2::Catch2 fmt::fmt)
 target_compile_definitions(unittests PRIVATE UNITTESTS)
 
