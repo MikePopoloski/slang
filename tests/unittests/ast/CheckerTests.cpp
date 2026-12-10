@@ -1093,7 +1093,7 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
-TEST_CASE("Covergroups in procedural block in checker") {
+TEST_CASE("Covergroup instances can be used in checker procedures") {
     auto tree = SyntaxTree::fromText(R"(
 module m(input clk);
     checker c;
@@ -1101,8 +1101,10 @@ module m(input clk);
         endgroup
 
         cg cg1 = new;
+        cg cg2;
         always_comb begin
             cg1.sample();
+            cg2 = cg1;
         end
     endchecker
 
@@ -1114,10 +1116,7 @@ endmodule
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-
-    auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::CheckerCovergroupProc);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Checker timing control must use event control") {
