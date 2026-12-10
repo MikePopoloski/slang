@@ -152,7 +152,8 @@ void registerAST(nb::module_& m) {
         .value("TypeParameterValue", ASTFlags::TypeParameterValue)
         .value("NonProceduralInitializer", ASTFlags::NonProceduralInitializer)
         .value("MatchItem", ASTFlags::MatchItem)
-        .value("AssertActionBlockInputs", ASTFlags::AssertActionBlockInputs);
+        .value("AssertActionBlockInputs", ASTFlags::AssertActionBlockInputs)
+        .value("ImmediateAssertionCond", ASTFlags::ImmediateAssertionCond);
 
     nb::class_<EvaluatedDimension>(m, "EvaluatedDimension")
         .def_ro("kind", &EvaluatedDimension::kind)
