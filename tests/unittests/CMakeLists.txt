@@ -54,6 +54,7 @@ add_executable(
   diagnostics/WaiverTests.cpp
   DriverTests.cpp
   FileTests.cpp
+  PathTests.cpp
   main.cpp
   Test.cpp)
 
