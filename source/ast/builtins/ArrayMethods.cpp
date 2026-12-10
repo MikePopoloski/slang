@@ -926,6 +926,12 @@ public:
 
     const Expression& bindArgument(size_t argIndex, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args& args) const final {
+        // The index is an 'input integer' argument [7.10.2.2].
+        if (argIndex == 1) {
+            return Expression::bindArgument(context.getCompilation().getIntegerType(),
+                                            ArgumentDirection::In, {}, syntax, context);
+        }
+
         // Argument type comes from the element type of the queue.
         if (argIndex == 2) {
             auto elemType = args[0]->type->getArrayElementType();
@@ -945,9 +951,6 @@ public:
             !requireModifiableFirstArg(context, args)) {
             return comp.getErrorType();
         }
-
-        if (!args[1]->type->isIntegral())
-            return badArg(context, *args[1]);
 
         return comp.getVoidType();
     }
@@ -988,17 +991,23 @@ public:
         modifiesFirstArg = true;
     }
 
+    const Expression& bindArgument(size_t argIndex, const ASTContext& context,
+                                   const ExpressionSyntax& syntax, const Args& args) const final {
+        // The index is an 'input integer' argument [7.10.2.3].
+        if (argIndex == 1) {
+            return Expression::bindArgument(context.getCompilation().getIntegerType(),
+                                            ArgumentDirection::In, {}, syntax, context);
+        }
+
+        return SystemSubroutine::bindArgument(argIndex, context, syntax, args);
+    }
+
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
         auto& comp = context.getCompilation();
         if (!checkArgCount(context, true, args, range, 0, 1) ||
             !requireModifiableFirstArg(context, args)) {
             return comp.getErrorType();
-        }
-
-        if (args.size() > 1) {
-            if (!args[1]->type->isIntegral())
-                return badArg(context, *args[1]);
         }
 
         return comp.getVoidType();

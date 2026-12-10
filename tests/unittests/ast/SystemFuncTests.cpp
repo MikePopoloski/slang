@@ -2822,13 +2822,15 @@ TEST_CASE("Queue method errors") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     int q[$];
+    string s;
     initial begin
         q.pop_front(1);    // too many args
         q.push_back();     // too few args
         q.insert();        // too few args (needs 2)
-        q.insert(3.5, 1);  // non-integral index
+        q.insert(3.5, 1);  // real index is converted
         q.delete(1, 2);    // too many args
-        q.delete(3.5);     // non-integral arg
+        q.delete(3.5);     // real index is converted
+        q.delete(s);       // not convertible
     end
 endmodule
 )");
@@ -2837,13 +2839,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 6);
+    REQUIRE(diags.size() == 7);
     CHECK(diags[0].code == diag::TooManyArguments);
     CHECK(diags[1].code == diag::TooFewArguments);
     CHECK(diags[2].code == diag::TooFewArguments);
-    CHECK(diags[3].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[3].code == diag::ConstantConversion);
     CHECK(diags[4].code == diag::TooManyArguments);
-    CHECK(diags[5].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[5].code == diag::ConstantConversion);
+    CHECK(diags[6].code == diag::NoImplicitConversion);
 }
 
 TEST_CASE("Queue method out-of-bounds eval") {
@@ -2936,8 +2939,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::SysFuncNotConst);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SignConversion);
+    CHECK(diags[1].code == diag::SysFuncNotConst);
 }
 
 TEST_CASE("Iterator index method errors") {
@@ -3758,4 +3762,32 @@ endmodule
     CHECK(diags[3].code == diag::PlusArgsFormatCount);
     CHECK(diags[4].code == diag::PlusArgsFormatCount);
     CHECK(diags[5].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Queue insert and delete index argument conversion") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int q[$] = {10, 20, 30};
+        real r = 1.5;
+        longint big = 64'h1_0000_0000;
+        q.insert(r, 99);   // index 2: {10, 20, 99, 30}
+        q.insert(big, 5);  // truncated to index 0: {5, 10, 20, 99, 30}
+        q.delete(r);       // index 2: {5, 10, 99, 30}
+        return q[0] * 1000 + q[2] * 10 + q.size();
+    endfunction
+
+    localparam int p = f();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The conversions only warn, as they would for any input argument.
+    for (auto& diag : compilation.getAllDiagnostics())
+        CHECK(!diag.isError());
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 5000 + 990 + 4);
 }
