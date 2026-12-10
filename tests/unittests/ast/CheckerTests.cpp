@@ -1332,3 +1332,31 @@ endmodule
     CHECK(diags[2].code == diag::CheckerForkJoinRef);
     CHECK(diags[3].code == diag::DynamicFromChecker);
 }
+
+TEST_CASE("Procedural checker outputs can't connect to automatic variables") {
+    auto tree = SyntaxTree::fromText(R"(
+checker co(logic a, output bit o);
+    always_comb o = a;
+endchecker
+
+module top;
+    logic v, clk;
+    bit sb, sd[2];
+    always @(posedge clk) begin
+        automatic bit ab;
+        automatic int k = 1;
+        co i1(v, sb);
+        co i2(v, ab);
+        co i3(v, sd[k]);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AutoFromNonProcedural);
+    CHECK(diags[1].code == diag::AutoFromNonProcedural);
+}

@@ -583,9 +583,11 @@ std::span<const CheckerInstanceSymbol::Connection> CheckerInstanceSymbol::getPor
             }
         }
         else if (auto exprSyntax = argCtx.requireSimpleExpr(*expr)) {
+            // Output actuals behave like the target of a continuous assignment
+            // [17.3], even for checkers instantiated in procedures, so they
+            // can't refer to automatic variables.
             ASTContext context = argCtx;
-            if (!body.isProcedural)
-                context.flags |= ASTFlags::NonProcedural;
+            context.flags |= ASTFlags::NonProcedural;
 
             if (body.flags.has(InstanceFlags::FromBind))
                 context.flags |= ASTFlags::BindInstantiation;
