@@ -1175,6 +1175,7 @@ error SysFuncHierarchicalNotAllowed "hierarchical references are not allowed in 
 error TypeIsNotAClass "{} is not a class type"
 error ExpectedNetRef "expected a reference to a net"
 error ExpectedScalarNetRef "expected a scalar net or a bit-select of a vector net"
+error ExpectedMemoryElement "expected an element of a memory"
 warning nonstandard-randomize NonstandardScopeRandomize "element select or member access in std::randomize argument is non-standard"
 warning format-real FormatRealInt "real value provided for integer format specifier '%{}'"
 warning finish-num BadFinishNum "finish argument must have value of 0, 1, or 2"

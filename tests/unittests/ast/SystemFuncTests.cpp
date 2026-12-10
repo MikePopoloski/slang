@@ -3824,3 +3824,26 @@ endmodule
     CHECK(diags[2].code == diag::BadSystemSubroutineArg);
     CHECK(diags[3].code == diag::SysFuncNotConst);
 }
+
+TEST_CASE("$getpattern argument must be a memory element") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    logic [1:0] mem[0:3];
+    logic [1:0] mem2[2][4];
+    logic [1:0] notmem;
+    wire a, b, c, d, e, f, g, h;
+    assign {a, b} = $getpattern(mem[0]);
+    assign {c, d} = $getpattern(mem2[1][2]);
+    assign {e, f} = $getpattern(notmem);
+    assign {g, h} = $getpattern(mem[0] + 1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ExpectedMemoryElement);
+    CHECK(diags[1].code == diag::ExpectedMemoryElement);
+}

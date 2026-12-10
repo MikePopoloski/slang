@@ -577,10 +577,18 @@ public:
         if (!checkArgCount(context, false, args, range, 1, 1))
             return comp.getErrorType();
 
-        if (!args[0]->type->isIntegral())
-            return badArg(context, *args[0]);
+        // The argument is an element of a memory [D.3].
+        auto& arg = *args[0];
+        if (arg.kind != ExpressionKind::ElementSelect ||
+            !arg.as<ElementSelectExpression>().value().type->isUnpackedArray()) {
+            context.addDiag(diag::ExpectedMemoryElement, arg.sourceRange);
+            return comp.getErrorType();
+        }
 
-        return comp.getType(args[0]->type->getBitWidth(), {});
+        if (!arg.type->isIntegral())
+            return badArg(context, arg);
+
+        return comp.getType(arg.type->getBitWidth(), {});
     }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
