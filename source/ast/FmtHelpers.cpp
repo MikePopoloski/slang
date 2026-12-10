@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "FmtHelpers.h"
 
+#include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/ast/Expression.h"
 #include "slang/ast/SFormat.h"
@@ -394,7 +395,8 @@ bool FmtHelpers::checkValuePlusArgs(const ASTContext& context, const Expression&
     return true;
 }
 
-static bool formatSpecialArg(char spec, const Scope& scope, std::string& result) {
+bool FmtHelpers::formatSpecialArg(char spec, const Scope& scope, EvalContext& context,
+                                  std::string& result, bool& ok) {
     switch (charToLower(spec)) {
         case 'l': {
             auto& sym = scope.asSymbol();
@@ -408,9 +410,25 @@ static bool formatSpecialArg(char spec, const Scope& scope, std::string& result)
                 result += "$unit";
             return true;
         }
-        case 'm':
+        case 'm': {
+            // The result depends on the instance path, which instances sharing
+            // a cached body don't have in common. A speculative evaluation only
+            // folds values or improves diagnostics, so rather than keep the
+            // instance out of the cache it gives up, like it does for static
+            // variables. A required constant can't do that, so the enclosing
+            // instances can't be cached.
+            if (!context.flags.has(EvalFlags::RequireConstant)) {
+                ok = false;
+                return true;
+            }
+
+            auto& comp = scope.getCompilation();
+            if (!comp.isFrozen())
+                comp.noteCannotCache(scope);
+
             scope.asSymbol().appendHierarchicalPath(result);
             return true;
+        }
         default:
             return false;
     }
@@ -427,7 +445,7 @@ std::optional<std::string> FmtHelpers::formatArgs(std::string_view formatString,
     bool parseOk = SFormat::parse(
         formatString, [&](std::string_view text) { result += text; },
         [&](char spec, size_t, size_t, const SFormat::FormatOptions& options) {
-            if (formatSpecialArg(spec, scope, result))
+            if (formatSpecialArg(spec, scope, context, result, ok))
                 return;
 
             if (argIt == args.end()) {
@@ -524,7 +542,7 @@ std::optional<std::string> FmtHelpers::formatDisplay(
             bool parseOk = SFormat::parse(
                 arg->as<StringLiteral>().getValue(), [&](std::string_view text) { result += text; },
                 [&](char specifier, size_t, size_t, const SFormat::FormatOptions& options) {
-                    if (formatSpecialArg(specifier, scope, result))
+                    if (formatSpecialArg(specifier, scope, context, result, ok))
                         return;
 
                     if (argIt != args.end()) {

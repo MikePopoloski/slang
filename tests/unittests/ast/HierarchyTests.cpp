@@ -3290,6 +3290,94 @@ endmodule
     CHECK(root.lookupName<InstanceSymbol>("top.m2.l2").getCanonicalBody() != nullptr);
 }
 
+TEST_CASE("%m in constant evaluation prevents instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    localparam string s = $sformatf("%m");
+    function automatic string f; return $sformatf("%m"); endfunction
+    localparam string t = f();
+    if (s == "top.m1.a") begin : g1
+    end
+    else begin : g2
+    end
+endmodule
+
+module elab;
+    $info("%m");
+    function automatic int f; $info("fn %m"); return 1; endfunction
+    localparam int t = f();
+endmodule
+
+module mid;
+    leaf a();
+    elab e();
+endmodule
+
+module other;
+    function automatic string f; return $sformatf("%l"); endfunction
+    localparam string t = f();
+endmodule
+
+module proc;
+    int i;
+    initial if ($sformatf("%m") == "top.p1") i = 1;
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    other o1();
+    other o2();
+    proc p1();
+    proc p2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+  in instance: top.m1.e
+source:13:5: note: $info encountered: top.m1.e
+    $info("%m");
+    ^
+  in instance: top.m2.e
+source:13:5: note: $info encountered: top.m2.e
+    $info("%m");
+    ^
+  in instance: top.m1.e
+source:14:31: note: $info encountered: fn top.m1.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+  in instance: top.m2.e
+source:14:31: note: $info encountered: fn top.m2.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+)");
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.a").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.s").getValue().str() == "top.m2.a");
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.t").getValue().str() == "top.m2.a.f");
+    CHECK(root.lookupName("top.m1.a.g1"));
+    CHECK(root.lookupName("top.m2.a.g2"));
+
+    // %l depends only on the definition, so caching is still fine.
+    CHECK(root.lookupName<InstanceSymbol>("top.o2").getCanonicalBody() != nullptr);
+
+    // Speculative evaluation of %m fails instead of preventing caching.
+    CHECK(root.lookupName<InstanceSymbol>("top.p2").getCanonicalBody() != nullptr);
+}
+
 TEST_CASE("Incorrect generate loop regress -- GH #1328") {
     auto tree = SyntaxTree::fromText(R"(
 module Test;
