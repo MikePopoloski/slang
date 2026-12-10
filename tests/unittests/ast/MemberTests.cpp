@@ -2138,6 +2138,26 @@ endmodule
     CHECK(diags[18].code == diag::InvalidSpecifyDest);
 }
 
+TEST_CASE("Module parameter in state-dependent path condition") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter P = 1) (input a, output [1:0] b, output c);
+    localparam int L = 2;
+    specify
+        if (P) (a *> b) = 1;
+        if (L == 2 && a) (a => c) = 2;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SpecifyBlockParam);
+    CHECK(diags[1].code == diag::SpecifyBlockParam);
+}
+
 TEST_CASE("Ref ports cannot be specify terminals") {
     auto tree = SyntaxTree::fromText(R"(
 interface itf;

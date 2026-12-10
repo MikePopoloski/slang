@@ -307,8 +307,11 @@ struct SpecifyConditionVisitor {
             switch (expr.kind) {
                 case ExpressionKind::NamedValue:
                     if (auto sym = expr.getSymbolReference()) {
-                        // Specparams are always allowed.
-                        if (sym->kind == SymbolKind::Specparam)
+                        // Specparams are always allowed. Module parameters are
+                        // constants too; using them in a specify block already
+                        // gets the specify-param warning.
+                        if (sym->kind == SymbolKind::Specparam ||
+                            sym->kind == SymbolKind::Parameter)
                             break;
 
                         // Other references must be locally defined nets or variables.
