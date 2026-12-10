@@ -2201,7 +2201,7 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 18);
+    REQUIRE(diags.size() == 17);
     CHECK(diags[0].code == diag::UnknownConstraintLiteral);
     CHECK(diags[1].code == diag::UnknownConstraintLiteral);
     CHECK(diags[2].code == diag::InvalidConstraintExpr);
@@ -2211,15 +2211,37 @@ endclass
     CHECK(diags[6].code == diag::RandCInDist);
     CHECK(diags[7].code == diag::InvalidUniquenessExpr);
     CHECK(diags[8].code == diag::RandCInUnique);
-    CHECK(diags[9].code == diag::InvalidUniquenessExpr);
-    CHECK(diags[10].code == diag::InequivalentUniquenessTypes);
-    CHECK(diags[11].code == diag::TaskInConstraint);
-    CHECK(diags[12].code == diag::OutRefFuncConstraint);
-    CHECK(diags[13].code == diag::BadDisableSoft);
-    CHECK(diags[14].code == diag::BadSolveBefore);
-    CHECK(diags[15].code == diag::RandCInSolveBefore);
-    CHECK(diags[16].code == diag::SolveBeforeDisallowed);
-    CHECK(diags[17].code == diag::RandCInSoft);
+    CHECK(diags[9].code == diag::InequivalentUniquenessTypes);
+    CHECK(diags[10].code == diag::TaskInConstraint);
+    CHECK(diags[11].code == diag::OutRefFuncConstraint);
+    CHECK(diags[12].code == diag::BadDisableSoft);
+    CHECK(diags[13].code == diag::BadSolveBefore);
+    CHECK(diags[14].code == diag::RandCInSolveBefore);
+    CHECK(diags[15].code == diag::SolveBeforeDisallowed);
+    CHECK(diags[16].code == diag::RandCInSoft);
+}
+
+TEST_CASE("State variables in uniqueness constraints") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    localparam int P = 1;
+    rand int a;
+    int s1 = 5;
+    int arr[2];
+    byte b;
+    constraint c1 { unique {a, s1, arr}; }
+    constraint c2 { unique {a, P}; }
+    constraint c3 { unique {a, b}; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidUniquenessExpr);
+    CHECK(diags[1].code == diag::InequivalentUniquenessTypes);
 }
 
 TEST_CASE("Range items in uniqueness constraints") {

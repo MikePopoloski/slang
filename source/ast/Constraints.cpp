@@ -452,7 +452,12 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
             bad = true;
         }
         else {
+            // Items may be any variables; non-random ones act as state
+            // variables, which other tools accept.
             auto sym = expr.getSymbolReference();
+            if (sym && !VariableSymbol::isKind(sym->kind))
+                sym = nullptr;
+
             if (!sym || !isAllowedForUniqueness(sym->getDeclaredType()->getType(), lv)) {
                 if (!sym) {
                     context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
@@ -471,8 +476,6 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
                 RandMode mode = context.getRandMode(*sym);
                 if (mode == RandMode::RandC)
                     context.addDiag(diag::RandCInUnique, expr.sourceRange);
-                else if (mode == RandMode::None)
-                    context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
                 else if (!commonType)
                     commonType = symType;
                 else if (!commonType->isEquivalent(*symType)) {
