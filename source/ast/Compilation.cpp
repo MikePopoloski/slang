@@ -2005,6 +2005,44 @@ const Type& Compilation::getType(const DataTypeSyntax& node, const ASTContext& c
     return Type::fromSyntax(*this, node, context, typedefTarget);
 }
 
+static const Type& createStructUnionType(Compilation& comp, const StructUnionTypeSyntax& syntax,
+                                         const ASTContext& context) {
+    if (syntax.kind == SyntaxKind::StructType) {
+        return syntax.packed ? PackedStructType::fromSyntax(comp, syntax, context)
+                             : UnpackedStructType::fromSyntax(context, syntax);
+    }
+
+    return (syntax.packed || syntax.taggedOrSoft.kind == TokenKind::SoftKeyword)
+               ? PackedUnionType::fromSyntax(comp, syntax, context)
+               : UnpackedUnionType::fromSyntax(context, syntax);
+}
+
+const Type& Compilation::getStructUnionType(const StructUnionTypeSyntax& syntax,
+                                            const ASTContext& context) {
+    SLANG_ASSERT(!isFrozen());
+
+    // Every declarator of a declaration with an anonymous struct or union type
+    // has the same type, so they get the same system-generated name [6.22.1, 20.6.1].
+    // A typedef declares only one name, so there's no need to cache those.
+    if (syntax.parent && syntax.parent->kind == SyntaxKind::TypedefDeclaration)
+        return createStructUnionType(*this, syntax, context);
+
+    auto key = std::make_tuple(static_cast<const SyntaxNode*>(&syntax), context.scope);
+    if (auto it = structUnionTypeCache.find(key); it != structUnionTypeCache.end()) {
+        // If the type is still being created, one of its members refers to another
+        // declarator of the same declaration; create a separate type so that the
+        // resulting cycle gets reported as usual.
+        if (it->second)
+            return *it->second;
+        return createStructUnionType(*this, syntax, context);
+    }
+
+    structUnionTypeCache.emplace(key, nullptr);
+    auto& result = createStructUnionType(*this, syntax, context);
+    structUnionTypeCache[key] = &result;
+    return result;
+}
+
 const Type& Compilation::getType(const Type& elementType,
                                  const SyntaxList<VariableDimensionSyntax>& dimensions,
                                  const ASTContext& context) {

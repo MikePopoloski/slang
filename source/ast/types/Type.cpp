@@ -1384,18 +1384,9 @@ const Type& Type::fromSyntax(Compilation& compilation, const DataTypeSyntax& nod
             return compilation.getType(node.kind);
         case SyntaxKind::EnumType:
             return EnumType::fromSyntax(compilation, node.as<EnumTypeSyntax>(), context);
-        case SyntaxKind::StructType: {
-            const auto& structUnion = node.as<StructUnionTypeSyntax>();
-            return structUnion.packed
-                       ? PackedStructType::fromSyntax(compilation, structUnion, context)
-                       : UnpackedStructType::fromSyntax(context, structUnion);
-        }
-        case SyntaxKind::UnionType: {
-            const auto& structUnion = node.as<StructUnionTypeSyntax>();
-            return (structUnion.packed || structUnion.taggedOrSoft.kind == TokenKind::SoftKeyword)
-                       ? PackedUnionType::fromSyntax(compilation, structUnion, context)
-                       : UnpackedUnionType::fromSyntax(context, structUnion);
-        }
+        case SyntaxKind::StructType:
+        case SyntaxKind::UnionType:
+            return compilation.getStructUnionType(node.as<StructUnionTypeSyntax>(), context);
         case SyntaxKind::NamedType:
             return lookupNamedType(compilation, *node.as<NamedTypeSyntax>().name, context,
                                    typedefTarget != nullptr);

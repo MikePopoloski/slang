@@ -4468,3 +4468,45 @@ endmodule
     CHECK(diags[0].code == diag::BadAssignment);
     CHECK(diags[1].code == diag::NoImplicitConversion);
 }
+
+TEST_CASE("Declarators of one anonymous struct or union declaration share a type") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter int W = 1)(input struct packed { logic [W-1:0] a; } p1, p2);
+    struct { int a; } s1[2], s2;
+    union packed { int a; } u1, u2;
+    struct { struct { int x; } f1, f2; } n;
+    wire struct packed { logic b; } w1, w2;
+    struct { int a; } s3;
+endmodule
+
+module top;
+    m #(1) m1(.p1('0), .p2('0));
+    m #(4) m2(.p1('0), .p2('0));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto type = [&](std::string_view path) -> const Type& {
+        return root.lookupName<ValueSymbol>(path).getType();
+    };
+
+    CHECK(&type("top.m1.p1") == &type("top.m1.p2"));
+    CHECK(&type("top.m1.s1").getArrayElementType()->getCanonicalType() ==
+          &type("top.m1.s2").getCanonicalType());
+    CHECK(&type("top.m1.u1") == &type("top.m1.u2"));
+    CHECK(&type("top.m1.w1") == &type("top.m1.w2"));
+    CHECK(&type("top.m1.s2") != &type("top.m1.s3"));
+    CHECK(&type("top.m1.p1") != &type("top.m2.p1"));
+
+    auto& nested = type("top.m1.n").getCanonicalType().as<Scope>();
+    CHECK(&nested.find("f1")->as<FieldSymbol>().getType() ==
+          &nested.find("f2")->as<FieldSymbol>().getType());
+
+    CHECK(type("top.m1.s1").toString() == "struct{int a;}m.s$2$[0:1]");
+    CHECK(type("top.m1.s2").toString() == "struct{int a;}m.s$2");
+    CHECK(type("top.m1.u2").toString() == "union packed{int a;}m.u$1");
+}

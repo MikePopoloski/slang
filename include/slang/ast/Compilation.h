@@ -783,6 +783,11 @@ public:
     const Type& getType(const syntax::DataTypeSyntax& node, const ASTContext& context,
                         const Type* typedefTarget = nullptr);
 
+    /// Gets the struct or union type represented by the given syntax node.
+    /// All declarators of one declaration share the same type.
+    const Type& getStructUnionType(const syntax::StructUnionTypeSyntax& syntax,
+                                   const ASTContext& context);
+
     /// Gets an array type created from the given element type and dimensions.
     const Type& getType(const Type& elementType,
                         const syntax::SyntaxList<syntax::VariableDimensionSyntax>& dimensions,
@@ -1023,6 +1028,12 @@ private:
 
     // A cache of vector types, keyed on various properties such as bit width.
     flat_hash_map<uint32_t, const Type*> vectorTypeCache;
+
+    // A cache of struct and union types, keyed on their syntax and the scope
+    // that declares them, so that all declarators of one declaration share the
+    // same type. A null value means the type is being created.
+    flat_hash_map<std::tuple<const syntax::SyntaxNode*, const Scope*>, const Type*>
+        structUnionTypeCache;
 
     // Map from syntax kinds to the built-in types.
     flat_hash_map<syntax::SyntaxKind, const Type*> knownTypes;
