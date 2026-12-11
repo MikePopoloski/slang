@@ -434,14 +434,16 @@ bool FmtHelpers::formatSpecialArg(char spec, const Scope& scope, EvalContext& co
             // folds values or improves diagnostics, so rather than keep the
             // instance out of the cache it gives up, like it does for static
             // variables. A required constant can't do that, so the enclosing
-            // instances can't be cached.
+            // instances can't be cached. Nothing in an uninstantiated scope
+            // is ever observed though (e.g. an elaboration task in a generate
+            // branch that wasn't taken) so those don't need to block caching.
             if (!context.flags.has(EvalFlags::RequireConstant)) {
                 ok = false;
                 return true;
             }
 
             auto& comp = scope.getCompilation();
-            if (!comp.isFrozen())
+            if (!comp.isFrozen() && !scope.isUninstantiated())
                 comp.noteCannotCache(scope);
 
             scope.asSymbol().appendHierarchicalPath(result);

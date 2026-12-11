@@ -3408,6 +3408,35 @@ source:15:24: note: in call to 'f()'
     CHECK(root.lookupName<InstanceSymbol>("top.p2").getCanonicalBody() != nullptr);
 }
 
+TEST_CASE("%m in uninstantiated generate blocks doesn't prevent instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf #(parameter int W = 4);
+    if (W == 4) begin : g_ok
+    end
+    else begin : g_bad
+        $error("%m: invalid width");
+        localparam string s = $sformatf("%m");
+    end
+endmodule
+
+module mid;
+    leaf a();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() != nullptr);
+}
+
 TEST_CASE("Incorrect generate loop regress -- GH #1328") {
     auto tree = SyntaxTree::fromText(R"(
 module Test;
