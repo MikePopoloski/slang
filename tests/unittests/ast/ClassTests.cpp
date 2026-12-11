@@ -6820,3 +6820,26 @@ endclass
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::InequivalentUniquenessTypes);
 }
+
+TEST_CASE("this handle in the type of a class property is not a constant") {
+    auto tree = SyntaxTree::fromText(R"(
+class B0 #(int P = 3);
+endclass
+
+class C #(int Q = 1);
+endclass
+
+class B1 extends B0#(5);
+    bit [this.P-1:0] v;
+    C#(this.P) h;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ConstEvalClassType);
+    CHECK(diags[1].code == diag::ConstEvalClassType);
+}

@@ -491,8 +491,10 @@ static const ConstantValue& evalValueRef(const Expression& expr, EvalContext& co
         return storage;
     }
 
-    if (!context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange))
+    if (!expr.type->isClass() &&
+        !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange)) {
         return ConstantValue::Invalid;
+    }
 
     switch (expr.kind) {
         case ExpressionKind::NamedValue:

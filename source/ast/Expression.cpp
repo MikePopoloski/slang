@@ -28,8 +28,12 @@ struct Expression::EvalVisitor {
         if (expr.getConstant())
             return *expr.getConstant();
 
+        // Class handles don't hold their object's bits, and computing a class's
+        // size can depend on the expression being evaluated (e.g. 'this.P' in
+        // the type of a class property), so skip the size check for them.
         if (expr.bad() ||
-            !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange)) {
+            (!expr.type->isClass() &&
+             !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange))) {
             if (context.cacheResults()) {
                 SLANG_ASSERT(!context.getCompilation().isFrozen());
                 expr.constant = &ConstantValue::Invalid;
