@@ -1217,8 +1217,9 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
         symbol->as<VariableSymbol>().flags.has(VariableFlags::CompilerGenerated)) {
 
         auto scope = symbol->getParentScope();
-        if (scope && (invocation || (context.flags.has(ASTFlags::TopLevelStatement) &&
-                                     comp.hasFlag(CompilationFlags::AllowRecursiveImplicitCall)))) {
+        if (scope && (invocation ||
+                      (context.flags.has(ASTFlags::TopLevelStatement | ASTFlags::VoidCastedCall) &&
+                       comp.hasFlag(CompilationFlags::AllowRecursiveImplicitCall)))) {
             auto& sym = scope->asSymbol();
             if (sym.kind == SymbolKind::Subroutine &&
                 sym.as<SubroutineSymbol>().returnValVar == symbol) {

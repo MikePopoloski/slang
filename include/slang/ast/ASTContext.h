@@ -228,8 +228,13 @@ enum class SLANG_EXPORT ASTFlags : uint64_t {
 
     /// AST binding is for the condition of an immediate or deferred assertion.
     ImmediateAssertionCond = 1ull << 51,
+
+    /// Expression is the call inside a void-casted call statement. The call is to a
+    /// function [13.4.1], but like a top-level statement it can only be a call.
+    /// Cleared for nested subexpressions.
+    VoidCastedCall = 1ull << 52,
 };
-SLANG_BITMASK(ASTFlags, ImmediateAssertionCond)
+SLANG_BITMASK(ASTFlags, VoidCastedCall)
 
 /// Various flags that can be applied to a constant expression evaluation.
 enum class SLANG_EXPORT EvalFlags : uint8_t {

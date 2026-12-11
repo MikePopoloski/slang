@@ -2399,12 +2399,24 @@ module m;
         $stacktrace;
         s = $stacktrace;
     end
+
+    function automatic void f;
+        $stacktrace;
+        void'($stacktrace);
+    endfunction
 endmodule
 )");
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+
+    // A void cast calls a function [13.4.1], so only the bare statement is the task.
+    auto& f = compilation.getRoot().lookupName<SubroutineSymbol>("m.f");
+    auto& stmts = f.getBody().as<StatementList>().list;
+    REQUIRE(stmts.size() == 2);
+    CHECK(stmts[0]->as<ExpressionStatement>().expr.type->isVoid());
+    CHECK(stmts[1]->as<ExpressionStatement>().expr.type->isString());
 }
 
 TEST_CASE("Annex D option system tasks and functions") {
