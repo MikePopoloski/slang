@@ -4240,3 +4240,13 @@ endmodule
     CHECK(result == "\nmodule m;\nlogic a;\nlogic b;\nendmodule\n");
     CHECK(diagnostics.empty());
 }
+
+TEST_CASE("Macro arg implicit concat that joins nothing does not loop") {
+    auto& text = R"(
+`define A(n) n
+`A(7a`b)
+)";
+
+    preprocess(text);
+    CHECK(!diagnostics.empty());
+}
