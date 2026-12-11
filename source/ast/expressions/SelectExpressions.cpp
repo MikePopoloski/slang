@@ -1725,6 +1725,33 @@ static bool isWithinCovergroup(const Symbol& field, const Scope& usageScope) {
     return false;
 }
 
+// Checks whether the symbol is the option or type_option struct of a
+// covergroup, coverpoint, or cross.
+static bool isCoverOptionStruct(const Symbol& symbol) {
+    if (symbol.kind != SymbolKind::ClassProperty)
+        return false;
+
+    switch (symbol.getParentScope()->asSymbol().kind) {
+        case SymbolKind::CovergroupBody:
+        case SymbolKind::Coverpoint:
+        case SymbolKind::CoverCross:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Checks whether the given option struct has any options that can
+// only be set in the definition.
+static bool hasImmutableCoverOption(const Symbol& optionStruct) {
+    auto& type = optionStruct.as<ValueSymbol>().getType().getCanonicalType();
+    for (auto& field : type.as<Scope>().membersOfType<FieldSymbol>()) {
+        if (field.flags.has(VariableFlags::ImmutableCoverageOption))
+            return true;
+    }
+    return false;
+}
+
 bool MemberAccessExpression::requireLValueImpl(const ASTContext& context, SourceLocation location,
                                                bitmask<AssignFlags> flags) const {
     // If this is a selection of a class or covergroup member, assignability depends only
@@ -1732,6 +1759,15 @@ bool MemberAccessExpression::requireLValueImpl(const ASTContext& context, Source
     auto& valueType = value().type->getCanonicalType();
     if (valueType.isObjectHandleType() || valueType.isVoid()) {
         if (member.isValue()) {
+            // The option and type_option structs of a covergroup can't be replaced as
+            // a whole outside its definition, since that would change the options
+            // that can only be set there [19.7].
+            if (isCoverOptionStruct(member) && hasImmutableCoverOption(member) &&
+                !isWithinCovergroup(member, *context.scope)) {
+                context.addDiag(diag::CoverOptionStructImmutable, location) << member.name;
+                return false;
+            }
+
             return ValueExpressionBase::checkLValue(context, member.as<ValueSymbol>(), flags,
                                                     location, sourceRange, !value().isThisHandle());
         }
@@ -1752,10 +1788,20 @@ bool MemberAccessExpression::requireLValueImpl(const ASTContext& context, Source
         return false;
     }
 
-    if (auto sym = value().getSymbolReference(); sym && sym->kind == SymbolKind::Net) {
-        auto& net = sym->as<NetSymbol>();
-        if (net.netType.netKind == NetType::UserDefined)
-            context.addDiag(diag::UserDefPartialDriver, sourceRange) << net.name;
+    if (auto sym = value().getSymbolReference()) {
+        if (sym->kind == SymbolKind::Net) {
+            auto& net = sym->as<NetSymbol>();
+            if (net.netType.netKind == NetType::UserDefined)
+                context.addDiag(diag::UserDefPartialDriver, sourceRange) << net.name;
+        }
+        else if (isCoverOptionStruct(*sym) && value().kind == ExpressionKind::MemberAccess) {
+            // Only this field of the option struct is being modified, and it was
+            // checked above, so skip the check for replacing the whole struct.
+            auto& access = value().as<MemberAccessExpression>();
+            return ValueExpressionBase::checkLValue(context, sym->as<ValueSymbol>(), flags,
+                                                    location, access.sourceRange,
+                                                    !access.value().isThisHandle());
+        }
     }
 
     return value().requireLValue(context, location, flags);

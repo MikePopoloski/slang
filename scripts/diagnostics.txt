@@ -797,6 +797,7 @@ error LetHierarchical "hierarchical references to let declarations are not allow
 error TaggedUnionTarget "tagged union expression can only be used in an assignment to a tagged union type"
 error TaggedUnionMissingInit "missing initializer expression for non-void tagged union member '{}'"
 error CoverOptionImmutable "the '{}' option cannot be modified outside of the covergroup definition"
+error CoverOptionStructImmutable "the '{}' struct cannot be assigned as a whole outside of the covergroup definition"
 error ValueRangeUnbounded "value range cannot be unbounded on both sides"
 error CoverageSampleFormal "sample formal argument '{}' can only be referenced in a coverpoint, cross, or conditional guard expression"
 error DuplicateCrossTarget "coverpoint '{}' appears more than once in this cross"

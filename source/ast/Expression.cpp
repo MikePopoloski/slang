@@ -350,8 +350,11 @@ static bool canConnectToRefArg(const ASTContext& context, const Expression& expr
     if (!sym || !VariableSymbol::isKind(sym->kind))
         return false;
 
+    // Coverage options that can only be set in the covergroup definition [19.7]
+    // can be bound to a 'const ref' but not a 'ref', like const variables.
     auto& var = sym->as<VariableSymbol>();
-    if (!argFlags.has(VariableFlags::Const) && var.flags.has(VariableFlags::Const) &&
+    if (!argFlags.has(VariableFlags::Const) &&
+        var.flags.has(VariableFlags::Const | VariableFlags::ImmutableCoverageOption) &&
         (!allowConstClassHandle || !var.getType().isClass())) {
         return false;
     }
@@ -406,6 +409,13 @@ const Expression& Expression::bindRefArg(const Type& lhs, bitmask<VariableFlags>
 
     const bool isConstRef = argFlags.has(VariableFlags::Const);
     if (!canConnectToRefArg(context, expr, argFlags, allowPackedSelects)) {
+        auto sym = expr.getSymbolReference(allowPackedSelects);
+        if (!isConstRef && sym && VariableSymbol::isKind(sym->kind) &&
+            sym->as<VariableSymbol>().flags.has(VariableFlags::ImmutableCoverageOption)) {
+            context.addDiag(diag::CoverOptionImmutable, expr.sourceRange) << sym->name;
+            return badExpr(comp, &expr);
+        }
+
         DiagCode code = diag::InvalidRefArg;
         if (!isConstRef && canConnectToRefArg(context, expr, argFlags | VariableFlags::Const,
                                               allowPackedSelects)) {
