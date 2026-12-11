@@ -698,17 +698,19 @@ Trivia Preprocessor::handleIncludeDirective(Token directive) {
         fileName = expect(TokenKind::IncludeFileName);
     }
 
-    // path should be at least three chars: "a" or <a>
+    // path should be at least three chars: "a" or <a>, or two if the
+    // closing quote is missing (the lexer has already diagnosed that).
     std::string_view path = fileName.valueText();
+    const bool hasClosingDelim = path.length() >= 2 && path.back() == (path[0] == '<' ? '>' : '"');
     auto syntax = alloc.emplace<IncludeDirectiveSyntax>(directive, fileName);
-    if (path.length() < 3) {
+    if (path.length() < (hasClosingDelim ? 3u : 2u)) {
         if (!fileName.isMissing())
             addDiag(diag::ExpectedIncludeFileName, fileName.range());
     }
     else {
         // remove delimiters
         bool isSystem = path[0] == '<';
-        path = path.substr(1, path.length() - 2);
+        path = path.substr(1, path.length() - (hasClosingDelim ? 2 : 1));
 
         SourceBuffer sourceBuffer;
         if (includeDepth >= options.maxIncludeDepth) {

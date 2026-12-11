@@ -2377,6 +2377,18 @@ TEST_CASE("Single preproc token diag location regress") {
     CHECK(diags[0].code == diag::ExpectedMember);
 }
 
+TEST_CASE("Include file name with missing closing quote keeps its last char") {
+    auto& text = "`include \"no_such_file.svh\n";
+
+    preprocess(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ExpectedClosingQuote);
+    CHECK(diagnostics[1].code == diag::CouldNotOpenIncludeFile);
+    REQUIRE(!diagnostics[1].args.empty());
+    CHECK(std::get<std::string>(diagnostics[1].args[0]) == "no_such_file.svh");
+}
+
 TEST_CASE("Preprocessor max include depth regress GH #600") {
     auto& text = R"(
 `include "local.svh"
