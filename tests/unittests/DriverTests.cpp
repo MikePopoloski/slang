@@ -159,6 +159,25 @@ TEST_CASE("Driver command files are processed strictly in order") {
     CHECK(std::ranges::is_sorted(fileNames));
 }
 
+TEST_CASE("Driver command line overrides command files") {
+    auto guard = OS::captureOutput();
+
+    TempFile commandFile("--std 1800-2017\n--compat all\n");
+    auto path = commandFile.path.string();
+
+    for (bool fileFirst : {true, false}) {
+        Driver driver;
+        driver.addStandardArgs();
+
+        auto args = fileFirst ? fmt::format("testfoo -f \"{}\" --std 1800-2023 --compat vcs", path)
+                              : fmt::format("testfoo --std 1800-2023 --compat vcs -f \"{}\"", path);
+        CHECK(driver.parseCommandLine(args));
+        CHECK(driver.processOptions(false));
+        CHECK(driver.options.languageVersion == "1800-2023");
+        CHECK(driver.options.compat == CompatMode::Vcs);
+    }
+}
+
 TEST_CASE("Driver tracks command file metadata") {
     auto guard = OS::captureOutput();
 
