@@ -78,12 +78,18 @@ void SourceLoader::addDirPrefix(std::string_view prefix) {
     dirPrefixes.emplace_back(prefix);
 }
 
-static std::string_view getPathFromSpec(const FilePathSpecSyntax& syntax) {
+static std::string_view getPathFromSpec(const FilePathSpecSyntax& syntax,
+                                        std::vector<std::string>& errors) {
     auto path = syntax.path.valueText();
     if (path.length() < 3)
         return {};
 
-    return path.substr(1, path.length() - 2);
+    path = path.substr(1, path.length() - 2);
+    if (!isValidPathString(path)) {
+        errors.emplace_back("library map file path is not valid UTF-8");
+        return {};
+    }
+    return path;
 }
 
 void SourceLoader::addLibraryMaps(std::string_view pattern, const fs::path& basePath,
@@ -152,7 +158,7 @@ void SourceLoader::addLibraryMapsInternal(std::string_view pattern, const fs::pa
                     break;
                 case SyntaxKind::LibraryIncludeStatement: {
                     auto spec = getPathFromSpec(
-                        *member->as<LibraryIncludeStatementSyntax>().filePath);
+                        *member->as<LibraryIncludeStatementSyntax>().filePath, errors);
                     if (!spec.empty()) {
                         addLibraryMapsInternal(spec, parentPath, optionBag,
                                                /* expandEnvVars */ true, seenMaps);
@@ -581,7 +587,7 @@ void SourceLoader::createLibrary(const LibraryDeclarationSyntax& syntax, const f
 
     auto library = getOrAddLibrary(libName);
     for (auto filePath : syntax.filePaths) {
-        auto spec = getPathFromSpec(*filePath);
+        auto spec = getPathFromSpec(*filePath, errors);
         if (!spec.empty()) {
             addFilesInternal(spec, basePath, /* isLibraryFile */ true, library, nullptr,
                              /* expandEnvVars */ true);
@@ -590,7 +596,7 @@ void SourceLoader::createLibrary(const LibraryDeclarationSyntax& syntax, const f
 
     if (syntax.incDirClause) {
         for (auto filePath : syntax.incDirClause->filePaths) {
-            auto spec = getPathFromSpec(*filePath);
+            auto spec = getPathFromSpec(*filePath, errors);
             if (!spec.empty()) {
                 SmallVector<fs::path> dirs;
                 std::error_code ec;
