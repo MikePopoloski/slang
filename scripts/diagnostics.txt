@@ -120,6 +120,7 @@ warning unknown-protect-option UnknownProtectOption "unknown protect {} option '
 warning invalid-pragma-number InvalidPragmaNumber "expected a 32-bit integer value for pragma option"
 warning invalid-pragma-viewport InvalidPragmaViewport "pragma protect viewport requires options to be specified in the form (object = <string>, access = <string>)"
 warning protected-envelope ProtectedEnvelope "protected envelopes cannot be decrypted and will be skipped entirely"
+error InvalidFileNameEncoding "file name is not valid UTF-8"
 
 subsystem Parser
 error ExpectedFilePath "expected a file path"
