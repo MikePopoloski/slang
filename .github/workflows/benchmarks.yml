@@ -16,7 +16,7 @@ jobs:
         fetch-depth: 0
     - uses: bencherdev/bencher@f80847436d7157936b40525db4c2a1064124f04a # v0.6.13
     - name: ccache
-      uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+      uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
       with:
         key: benchmark-ubuntu
     - name: Configure and Build
