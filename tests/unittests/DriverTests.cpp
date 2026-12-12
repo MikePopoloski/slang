@@ -882,3 +882,26 @@ TEST_CASE("Driver dependencies distinguish explicit interface ports from data ty
     CHECK(driver.diagEngine.getNumWarnings() == 0);
     CHECK(OS::capturedStdout == "leaf.sv\nbus.sv\ntop.sv\n");
 }
+
+TEST_CASE("Library map file path that can't be a path") {
+    auto mapPath = fs::temp_directory_path() / "slang_invalid_utf8.map";
+    {
+        std::ofstream out(mapPath, std::ios::binary);
+        out << "library lib \"\xff.sv\";\n";
+    }
+
+    SourceManager sm;
+    SourceLoader loader(sm);
+    loader.addLibraryMaps(getU8Str(mapPath), {}, {});
+
+    auto errors = loader.getErrors();
+    auto isEncodingError = [](auto& e) { return e == "library map file path is not valid UTF-8"; };
+#if defined(_WIN32)
+    CHECK(std::ranges::count_if(errors, isEncodingError) == 1);
+#else
+    CHECK(std::ranges::none_of(errors, isEncodingError));
+#endif
+
+    std::error_code ec;
+    fs::remove(mapPath, ec);
+}

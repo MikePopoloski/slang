@@ -10,6 +10,7 @@
 #include <charconv>
 #include <string>
 
+#include "slang/text/CharInfo.h"
 #include "slang/util/SmallVector.h"
 
 namespace slang {
@@ -22,6 +23,23 @@ void uintToStrImpl(SmallVectorBase<char>& buffer, const char* format, T value) {
 
     snprintf(&buffer[offset], sz + 1, format, value);
     buffer.pop_back();
+}
+
+bool isValidUTF8(std::string_view str) {
+    // utf8Decode reads up to three bytes past the character it decodes.
+    std::string buf(str);
+    buf.append(3, '\0');
+    const char* ptr = buf.data();
+    const char* end = ptr + str.size();
+    while (ptr < end) {
+        uint32_t c;
+        int error;
+        int len;
+        ptr = utf8Decode(ptr, &c, &error, len);
+        if (error)
+            return false;
+    }
+    return true;
 }
 
 void uintToStr(SmallVectorBase<char>& buffer, uint32_t value) {
