@@ -15,6 +15,7 @@
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SpecifySymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/NetType.h"
@@ -2129,6 +2130,49 @@ endmodule
     CHECK(diags[10].code == diag::NegativeTimingLimit);
     CHECK(diags[11].code == diag::TimingCheckEventEdgeRequired);
     CHECK(diags[12].code == diag::NoChangeEdgeRequired);
+}
+
+TEST_CASE("System timing check invalid event terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    real p;
+    specify
+        $setup(posedge p &&& a, negedge a, 1);
+        $period(edge [01, x1] p, 1);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidSpecifyType);
+    CHECK(diags[1].code == diag::InvalidSpecifyType);
+
+    auto& block =
+        compilation.getRoot().topInstances[0]->body.membersOfType<SpecifyBlockSymbol>().front();
+    size_t numChecks = 0;
+    for (auto& check : block.membersOfType<SystemTimingCheckSymbol>()) {
+        numChecks++;
+        auto args = check.getArguments();
+        REQUIRE_FALSE(args.empty());
+        CHECK(args[0].expr == nullptr);
+        if (check.timingCheckKind == SystemTimingCheckKind::Setup) {
+            REQUIRE(args.size() == 3);
+            CHECK(args[0].condition != nullptr);
+            CHECK(args[0].edge == EdgeKind::PosEdge);
+            CHECK(args[1].expr != nullptr);
+        }
+        else {
+            REQUIRE(args.size() == 2);
+            CHECK(args[0].edge == EdgeKind::BothEdges);
+            REQUIRE(args[0].edgeDescriptors.size() == 2);
+            CHECK(args[0].edgeDescriptors[0] == SystemTimingCheckSymbol::EdgeDescriptor{'0', '1'});
+            CHECK(args[0].edgeDescriptors[1] == SystemTimingCheckSymbol::EdgeDescriptor{'x', '1'});
+        }
+    }
+    CHECK(numChecks == 2);
 }
 
 TEST_CASE("System timing check delayed signal arguments") {

@@ -968,7 +968,13 @@ void SystemTimingCheckSymbol::resolve() const {
                         }
                     }
 
-                    argBuf.emplace_back(*expr, condition, edge, edgeDescriptors.copy(comp));
+                    // Invalid terminals have no expression. Preserve the remaining event
+                    // information without binding a reference to the null result.
+                    auto& arg = argBuf.emplace_back();
+                    arg.expr = expr;
+                    arg.condition = condition;
+                    arg.edge = edge;
+                    arg.edgeDescriptors = edgeDescriptors.copy(comp);
                 }
 
                 if (formal.requireEdge && argBuf.back().expr) {
