@@ -2046,6 +2046,26 @@ endmodule
     CHECK(errorLines == std::vector<int>{10});
 }
 
+TEST_CASE("Scope arguments of system tasks in a class in $unit name top-level instances") {
+    // The class isn't inside any instance, so a top-level instance found by
+    // searching upward from it is still an upward match.
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    task t;
+        $printtimescale(top);
+        $dumpvars(0, top);
+    endtask
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Weak References") {
     auto options = optionsFor(LanguageVersion::v1800_2023);
     auto tree = SyntaxTree::fromText(R"(

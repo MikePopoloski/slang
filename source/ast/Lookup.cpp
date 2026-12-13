@@ -1402,12 +1402,15 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
 
             // Only take those kinds of symbols, and only from a parent instance;
             // anything in our own instance was already considered by the normal
-            // lookup rules.
+            // lookup rules. If we're not in an instance at all (e.g. a class
+            // declared in the compilation unit) then anything found is upward.
             auto getBody = [](const Scope* scope) -> const Symbol* {
                 while (scope && scope->asSymbol().kind != SymbolKind::InstanceBody)
                     scope = scope->asSymbol().getParentScope();
                 return scope ? &scope->asSymbol() : nullptr;
             };
+
+            auto ourBody = getBody(&scope);
 
             auto isUpwardKind = [&](SymbolKind kind) {
                 switch (kind) {
@@ -1427,7 +1430,7 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
                 }
             };
 
-            if (!result.found || getBody(result.found->getParentScope()) == getBody(&scope) ||
+            if (!result.found || (ourBody && getBody(result.found->getParentScope()) == ourBody) ||
                 !isUpwardKind(result.found->kind)) {
                 result = std::move(originalResult);
             }
