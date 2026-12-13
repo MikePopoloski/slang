@@ -496,8 +496,12 @@ public:
         if (!checkArgCount(context, false, args, range, 0, 0))
             return comp.getErrorType();
 
-        return context.flags.has(ASTFlags::TopLevelStatement) ? comp.getVoidType()
-                                                              : comp.getStringType();
+        // Only a plain expression statement calls this as a task. A void-casted call
+        // statement is also bound as a top-level statement, but it calls a function
+        // [13.4.1] and doesn't allow assignments.
+        const bool isTask = context.flags.has(ASTFlags::TopLevelStatement) &&
+                            context.flags.has(ASTFlags::AssignmentAllowed);
+        return isTask ? comp.getVoidType() : comp.getStringType();
     }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,

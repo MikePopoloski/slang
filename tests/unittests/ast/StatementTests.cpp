@@ -2570,11 +2570,18 @@ class Packet;
 
 	int incr = 0;
 
+	function integer set_status(output integer s);
+		s = status;
+		return s;
+	endfunction
+
 	function integer update_status();
 		update_status = status;
 		if (incr < 2) begin
 			incr = incr + 1;
 			update_status;
+			void'(update_status);
+			void'(set_status(update_status));
 		end
 
 		if (update_status == 0)
