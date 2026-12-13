@@ -529,7 +529,7 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
     // If this instance is not instantiated then we'll just fill in a placeholder
     // and move on. This is likely inside an untaken generate branch.
     if (flags.has(InstanceFlags::Uninstantiated) &&
-        !comp.hasFlag(CompilationFlags::CheckUninstantiated)) {
+        !comp.hasFlag(CompilationFlags::ElaborateUninstantiated)) {
         UninstantiatedDefSymbol::fromSyntax(comp, syntax, context, results, implicitNets);
         return;
     }

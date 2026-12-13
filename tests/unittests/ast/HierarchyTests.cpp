@@ -1858,7 +1858,7 @@ endmodule
     // With the flag the branch is elaborated and structural / lookup errors surface.
     {
         CompilationOptions options;
-        options.flags |= CompilationFlags::CheckUninstantiated;
+        options.flags |= CompilationFlags::ElaborateUninstantiated;
 
         Compilation compilation(options);
         compilation.addSyntaxTree(SyntaxTree::fromText(text));
@@ -1873,7 +1873,7 @@ endmodule
 TEST_CASE("Check uninstantiated still suppresses dead-code-only diagnostics") {
     // Diagnostics that would be false positives in never-taken code (e.g. an out
     // of bounds index that is only reachable in the untaken branch) stay
-    // suppressed even when CheckUninstantiated is enabled.
+    // suppressed even when ElaborateUninstantiated is enabled.
     auto text = R"(
 module top;
     logic [3:0] arr;
@@ -1889,7 +1889,7 @@ endmodule
 
     {
         CompilationOptions options;
-        options.flags |= CompilationFlags::CheckUninstantiated;
+        options.flags |= CompilationFlags::ElaborateUninstantiated;
 
         Compilation compilation(options);
         compilation.addSyntaxTree(SyntaxTree::fromText(text));
@@ -3816,22 +3816,75 @@ endmodule
     CHECK(exprOf("top.h4").kind == ExpressionKind::Streaming);
 }
 
-TEST_CASE("Ignore uninstantiated modules") {
+TEST_CASE("Ignore uninstantiated modules and generic classes") {
     auto tree = SyntaxTree::fromText(R"(
+package example_pkg;
+  typedef struct packed {
+    bit valid;
+  } message_t;
+
+  class expected_type #(type T = int);
+  endclass
+
+  class sink #(type OWNER = int);
+    function new(OWNER owner);
+    endfunction
+  endclass
+
+  class unused_class #(type T = int);
+    sink #(expected_type #(T)) port;
+    function new();
+      port = new(this);
+    endfunction
+  endclass
+endpackage
+
 module unused;
-  initial undeclared = 1; // normally an error
+  example_pkg::message_t message;
+  initial message.missing_field = 1'b0;
+  initial undeclared = 1;
 endmodule
 
 module top;
 endmodule
 )");
     CompilationOptions options;
-    options.flags |= CompilationFlags::IgnoreUninstantiatedModules;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
     options.topModules.insert("top");
 
     Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Ignore uninstantiated still checks used generic classes") {
+    auto tree = SyntaxTree::fromText(R"(
+class sink #(type OWNER = int);
+  function new(OWNER owner);
+  endfunction
+endclass
+
+class C #(type T = int);
+  sink #(int) port;
+  function new();
+    port = new(this);
+  endfunction
+endclass
+
+module top;
+  C #(int) value;
+  initial value = new();
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadAssignment);
 }
 
 TEST_CASE("Nested modules instantiated in generate blocks or other nested modules") {

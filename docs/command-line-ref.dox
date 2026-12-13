@@ -880,6 +880,14 @@ disable the limit. The default is 64.
 Don't issue an error for instantiations of unknown modules, interface, and programs.
 Alternatively, selected instantiations of unknown modules can be ignored with the `(* maybe_unknown *)` attribute.
 
+`--ignore-unused-code`
+
+Don't perform semantic checking of code that is never used by the elaborated design:
+modules, interfaces, and programs that are never instantiated, and generic classes that
+are never specialized. By default slang creates a default instance (or specialization)
+of each of these so that errors in them are reported even when they aren't used. Some
+other tools only report parse errors for such code; this option matches that behavior.
+
 `--disallow-refs-to-unknown-instances`
 
 When using `--ignore-unknown-modules`, explicitly disallow references to ignored module

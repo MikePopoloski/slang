@@ -646,7 +646,7 @@ const RootSymbol& Compilation::getRoot(bool skipDefParamsAndBinds) {
 
     // For unreferenced definitions, go through and instantiate them with all empty
     // parameter values so that we get at least some semantic checking of the contents.
-    if (!hasFlag(CompilationFlags::IgnoreUninstantiatedModules)) {
+    if (!hasFlag(CompilationFlags::IgnoreUnusedCode)) {
         for (auto def : unreferencedDefs)
             root->addMember(InstanceSymbol::createInvalid(*this, *def));
     }
@@ -1941,7 +1941,7 @@ Diagnostic& Compilation::addDiag(Diagnostic diag) {
     SLANG_ASSERT(diag.location);
 
     if (!isInstantiated(diag.symbol)) {
-        if (!hasFlag(CompilationFlags::CheckUninstantiated) ||
+        if (!hasFlag(CompilationFlags::ElaborateUninstantiated) ||
             !shouldReportUninstantiatedDiag(diag.code)) {
             return suppressDiag();
         }
@@ -2892,7 +2892,7 @@ std::pair<Compilation::DefinitionLookupResult, bool> Compilation::resolveConfigR
 Diagnostic* Compilation::errorMissingDef(std::string_view name, const Scope& scope,
                                          SourceRange sourceRange, DiagCode code) const {
     if (hasFlag(CompilationFlags::IgnoreUnknownModules) || name.empty() ||
-        (scope.isUninstantiated() && !hasFlag(CompilationFlags::CheckUninstantiated))) {
+        (scope.isUninstantiated() && !hasFlag(CompilationFlags::ElaborateUninstantiated))) {
         return nullptr;
     }
 

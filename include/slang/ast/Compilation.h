@@ -131,8 +131,11 @@ enum class SLANG_EXPORT CompilationFlags {
     /// subsequent ones, but only when the conflicting definition comes from a library file.
     AllowLibModuleRedefinition = 1 << 16,
 
-    /// Don't instantiate unreferenced modules to perform semantic checking on them.
-    IgnoreUninstantiatedModules = 1 << 17,
+    /// Skip semantic checking of code that is never used by the elaborated design:
+    /// modules, interfaces, and programs that are never instantiated, and generic
+    /// classes that are never specialized. Normally slang creates a default instance
+    /// or specialization of these so that errors in them are reported anyway.
+    IgnoreUnusedCode = 1 << 17,
 
     /// Allow the legacy `cross_auto_bin_max` coverage option to be set on covergroups
     /// and crosses. This option was part of SystemVerilog 3.1a but is not in IEEE 1800;
@@ -148,10 +151,11 @@ enum class SLANG_EXPORT CompilationFlags {
     /// Allow top-level modules to be selected even when their parameters have no defaults.
     AllowInvalidTop = 1 << 20,
 
-    /// Elaborate code that would normally be skipped because it is uninstantiated
-    /// (untaken generate branches and uninstantiated module instances) so that
-    /// additional lints, like port and parameter name checks, can run on it.
-    CheckUninstantiated = 1 << 21,
+    /// Fully elaborate code in uninstantiated contexts -- untaken generate blocks and
+    /// the bodies of modules that are only checked because nothing instantiates them --
+    /// which would otherwise only be partially checked, so that additional lints, like
+    /// port and parameter name checks, can run on it.
+    ElaborateUninstantiated = 1 << 21,
 
     /// Allow assignments between unpacked arrays whose element types are
     /// equivalent except for four-statedness, converting each element.

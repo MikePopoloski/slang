@@ -400,6 +400,9 @@ void Driver::addStandardArgs() {
     addCompFlag(CompilationFlags::IgnoreUnknownModules, "--ignore-unknown-modules",
                 "Don't issue an error for instantiations of unknown modules, "
                 "interface, and programs");
+    addCompFlag(CompilationFlags::IgnoreUnusedCode, "--ignore-unused-code",
+                "Don't check modules, interfaces, and programs that are never instantiated, "
+                "or generic classes that are never specialized");
     addCompFlag(CompilationFlags::DisallowRefsToUnknownInstances,
                 "--disallow-refs-to-unknown-instances",
                 "When using --ignore-unknown-modules, explicitly disallow references to ignored "

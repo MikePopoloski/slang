@@ -476,7 +476,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         //
         // We also go back over and find generic classes that were never instantiated
         // and force an empty one to make sure we collect all diagnostics that
-        // don't depend on parameter values. Visiting one of those can itself create
+        // don't depend on parameter values (unless the user asked us to skip
+        // uninstantiated code). Visiting one of those can itself create
         // new specializations (e.g. a nested class that extends a specialization of
         // its enclosing class) so those need to be part of the same loop.
         //
@@ -496,7 +497,7 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
                 }
             }
 
-            if (!didSomething) {
+            if (!didSomething && !compilation.hasFlag(CompilationFlags::IgnoreUnusedCode)) {
                 for (size_t i = 0; i < genericClasses.size(); i++) {
                     auto symbol = genericClasses[i];
                     if (symbol->numSpecializations() == 0 &&
