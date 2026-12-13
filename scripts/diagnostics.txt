@@ -1273,7 +1273,7 @@ error ConfigParamsIgnored "parameter overrides provided by config rule are ignor
 error MultipleTopDupName "more than one top module specified with the name '{}'"
 error NetAliasSelf "cannot alias a net to itself"
 error MultipleNetAlias "cannot specify an alias between the same bits of the same nets more than once"
-error VirtualIfaceHierRef "interface containing hierarchical reference to object outside its body cannot be used in a virtual interface"
+warning virtual-iface-hier-ref VirtualIfaceHierRef "interface containing hierarchical reference to object outside its body cannot be used in a virtual interface"
 error VirtualIfaceIfacePort "interface with ports that reference other interfaces cannot be used in a virtual interface"
 note NoteAliasedTo "which is aliased to"
 note NoteAliasDeclaration "previous alias declaration here"
@@ -1437,7 +1437,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
-                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format }
+                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format virtual-iface-hier-ref }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1504,7 +1504,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
                          nonstandard-stream-size-cast ifnone-edge-sensitive
                          edge-path-no-data-source timescale-repeat-adds udp-row-conflict
-                         udp-init-val-form }
+                         udp-init-val-form virtual-iface-hier-ref }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns

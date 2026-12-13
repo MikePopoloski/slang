@@ -2619,6 +2619,33 @@ module m(input [3:0] x, output [15:0] y);
 endmodule
 ```
 
+-Wvirtual-iface-hier-ref
+An interface used as the type of a virtual interface contains a hierarchical reference to
+an object outside its body. The LRM forbids this, because the same virtual interface type
+can refer to different instances, and the reference cannot be resolved to a single
+object. Some tools accept it anyway.
+
+Suppressing this diagnostic is not recommended. It lets designs through that break the
+type system, and tools that accept them can silently miscompile or crash. slang does not
+resolve such references inside the virtual interface type, so expressions that depend on
+them are not checked.
+```
+module dut;
+  logic active;
+endmodule
+
+interface monitor_if;
+  wire observed = u_dut.active;
+endinterface
+
+bind dut monitor_if monitor_i();
+
+module top;
+  dut u_dut();
+  virtual monitor_if vif = u_dut.monitor_i;
+endmodule
+```
+
 @category Macros
 
 -Wignored-macro-paste
