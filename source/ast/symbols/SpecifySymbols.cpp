@@ -1038,7 +1038,10 @@ void SystemTimingCheckSymbol::resolve() const {
                         }
                     }
 
-                    argBuf.emplace_back(*expr, condition, edge, edgeDescriptors.copy(comp));
+                    if (!expr)
+                        argBuf.emplace_back();
+                    else
+                        argBuf.emplace_back(*expr, condition, edge, edgeDescriptors.copy(comp));
                 }
 
                 if (formal.requireEdge && argBuf.back().expr) {
