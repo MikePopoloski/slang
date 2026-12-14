@@ -23,10 +23,10 @@ set_tests_properties(regression_cst_json_roundtrip
 # CST JSON round trip test with --cst-json-source-info enabled
 add_test(
   NAME regression_cst_json_source_info_gen
-  COMMAND slang::driver --cst-json
-          ${CMAKE_CURRENT_BINARY_DIR}/all_cst_source_info.json
-          --cst-json-source-info ${CMAKE_CURRENT_LIST_DIR}/../all.sv
-          "--std=1800-2023")
+  COMMAND
+    slang::driver --cst-json
+    ${CMAKE_CURRENT_BINARY_DIR}/all_cst_source_info.json --cst-json-source-info
+    ${CMAKE_CURRENT_LIST_DIR}/../all.sv "--std=1800-2023")
 
 add_test(
   NAME regression_cst_json_source_info_roundtrip
