@@ -265,6 +265,32 @@ endmodule
     assert "fromExpansion" in json.dumps(node)
 
 
+def test_cst_json_include_source_info():
+    tree = SyntaxTree.fromText("module m;\n  int x;\nendmodule\n", "test.sv")
+
+    without_info = json.loads(tree.to_json(CSTJsonMode.SimpleTokens))
+    assert "source_file_start" not in without_info["root"]
+
+    with_info = json.loads(
+        tree.to_json(CSTJsonMode.SimpleTokens, includeSourceInfo=True)
+    )
+    mod = with_info["root"]
+    assert mod["kind"] == "ModuleDeclaration"
+    assert mod["source_file_start"] == "test.sv"
+    assert mod["source_file_end"] == "test.sv"
+    assert mod["source_line_start"] == 1
+    assert mod["source_line_end"] == 3
+    assert mod["source_column_start"] == 1
+    assert mod["source_column_end"] == 10
+
+    node_with_info = json.loads(
+        tree.root.to_json(
+            CSTJsonMode.SimpleTokens, tree.sourceManager, includeSourceInfo=True
+        )
+    )
+    assert node_with_info == with_info["root"]
+
+
 def _collect_trivia_kinds(node: Any) -> set:
     """Recursively collect all trivia kind strings from a CST JSON tree."""
     kinds = set()

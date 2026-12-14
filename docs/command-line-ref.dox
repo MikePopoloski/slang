@@ -391,6 +391,10 @@ Controls the level of detail included in the CST JSON output. The available mode
 
 The default mode is `full` if this option is not specified.
 
+`--cst-json-source-info`
+
+When dumping CST to JSON, include source file, line, and column information on each syntax node.
+
 @section depfiles Dependency Files
 
 These options output various dependency files as filelists in addition to other actions.

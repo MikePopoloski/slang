@@ -86,8 +86,8 @@ void printASTJson(Compilation& compilation, const std::string& fileName,
     writer.flushTo(*out);
 }
 
-void printCSTJson(Driver& driver, const std::string& fileName,
-                  CSTJsonMode mode = CSTJsonMode::Full) {
+void printCSTJson(Driver& driver, const std::string& fileName, CSTJsonMode mode = CSTJsonMode::Full,
+                  bool includeSourceInfo = false) {
     // Stream output directly to the destination instead of accumulating the
     // entire JSON tree in memory first. Each syntax tree is serialized into
     // its own temporary JsonWriter buffer, written out immediately, and then
@@ -117,6 +117,7 @@ void printCSTJson(Driver& driver, const std::string& fileName,
         treeWriter.setInitialIndent(4);
 
         CSTSerializer converter(treeWriter, mode);
+        converter.setIncludeSourceInfo(includeSourceInfo);
         converter.serialize(*tree);
 
         auto sv = first ? "\n    "sv : ",\n    "sv;
@@ -226,6 +227,10 @@ int driverMain(int argc, TArgs argv) {
         std::optional<CSTJsonMode> cstJsonMode;
         driver.cmdLine.addEnum<CSTJsonMode, CSTJsonMode_traits>("--cst-json-mode", cstJsonMode,
                                                                 "CST JSON output mode", "<mode>");
+
+        std::optional<bool> cstIncludeSourceInfo;
+        driver.cmdLine.add("--cst-json-source-info", cstIncludeSourceInfo,
+                           "When dumping CST to JSON, include source line and file information");
 
         std::vector<std::string> astJsonScopes;
         driver.cmdLine.add("--ast-json-scope", astJsonScopes,
@@ -349,7 +354,8 @@ int driverMain(int argc, TArgs argv) {
 
             if (cstJsonFile) {
                 TimeTraceScope timeScope("cstSerialization"sv, ""sv);
-                printCSTJson(driver, *cstJsonFile, cstJsonMode.value_or(CSTJsonMode::Full));
+                printCSTJson(driver, *cstJsonFile, cstJsonMode.value_or(CSTJsonMode::Full),
+                             cstIncludeSourceInfo == true);
             }
 
             if (onlyParse == true) {
