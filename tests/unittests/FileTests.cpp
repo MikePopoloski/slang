@@ -1589,3 +1589,228 @@ TEST_CASE("DiagnosticClient - showAbsPaths preserves virtual paths and "
     probe.showAbsPaths(false);
     CHECK(probe.probeFileName(macroLoc) == "diag_line_macro.sv");
 }
+
+TEST_CASE("SourceManager - tryReadUncachedSource after stat-only pre-probe") {
+    std::string pathStr = getU8Str(fs::path(findTestDir()) / "library" / "pkg.sv");
+
+    SourceManager sm;
+    // Stat-only pre-probe caches FileEntry metadata without opening the buffer.
+    auto& fm = slang::detail::SourceManagerTestAccess::fileManager(sm);
+    auto metaRef = fm.getFileRef(pathStr, /* loadBuffer */ false);
+    REQUIRE(metaRef.has_value());
+    CHECK(!metaRef->isOpen());
+
+    // tryReadUncachedSource() must still load and return the SourceBuffer.
+    auto loaded = sm.tryReadUncachedSource(pathStr);
+    REQUIRE(loaded.has_value());
+    CHECK(metaRef->isOpen());
+    auto view = metaRef->getBufferView();
+    CHECK(view.starts_with("package pkg;"));
+    auto srcText = sm.getSourceText(loaded->id);
+    CHECK(srcText.size() == view.size() + 1);
+    CHECK(srcText.substr(0, view.size()) == view);
+    CHECK(srcText.back() == '\0');
+
+    // Once loaded, a second call returns std::nullopt.
+    CHECK(!sm.tryReadUncachedSource(pathStr).has_value());
+}
+
+TEST_CASE("SourceManager - public boundary guards for empty paths and inputs") {
+    SourceManager sm;
+
+    auto emptySrc = sm.readSource("");
+    REQUIRE(!emptySrc.has_value());
+    CHECK(emptySrc.error() == std::errc::no_such_file_or_directory);
+
+    CHECK(!sm.tryReadUncachedSource("").has_value());
+    CHECK(!sm.isCached(""));
+
+    auto emptyHdr = sm.resolveHeader("", SourceLocation(), nullptr, false);
+    REQUIRE(!emptyHdr.has_value());
+    CHECK(emptyHdr.error() == std::errc::no_such_file_or_directory);
+
+    auto emptyReadHdr = sm.readHeader("", SourceLocation(), nullptr, false);
+    REQUIRE(!emptyReadHdr.has_value());
+    CHECK(emptyReadHdr.error() == std::errc::no_such_file_or_directory);
+
+    const std::vector<fs::path> emptyExtraInc = {fs::path{}};
+    CHECK(!sm.resolveHeader("nonexistent.svh", SourceLocation(), nullptr, false, emptyExtraInc)
+               .has_value());
+
+    // Empty oldPrefix is ignored rather than mapping relative paths.
+    sm.setDisableProximatePaths(true);
+    sm.addMacroPrefixMapping(fs::path{}, "ignored_prefix");
+    auto buf = sm.assignText("rel/top.sv", "line1\nline2\n");
+    CHECK(sm.getPathForFileMacro(SourceLocation(buf.id, 0)) == "rel/top.sv");
+
+    // Empty `line filename maps cleanly to empty display/macro names without asserting,
+    // both when macroPrefixMappings is empty and when non-empty (exercising writtenNameID guard).
+    auto bareBuf = sm.assignText("bare.sv", "line1\nline2\n");
+    sm.addLineDirective(SourceLocation(bareBuf.id, 0), 10, "", 0);
+    CHECK(sm.getFileName(SourceLocation(bareBuf.id, 6)).empty());
+    CHECK(sm.getPathForFileMacro(SourceLocation(bareBuf.id, 6)).empty());
+
+    sm.addMacroPrefixMapping("/unused_prefix", "MAPPED");
+    CHECK(sm.getPathForFileMacro(SourceLocation(bareBuf.id, 6)).empty());
+
+    // Non-bare buffer with empty `line filename has non-empty displayNameID ("subdir/")
+    // and empty writtenNameID; getPathForFileMacro() must return displayName cleanly.
+    auto subdirBuf = sm.assignText("subdir/file.sv", "line1\nline2\n");
+    sm.addLineDirective(SourceLocation(subdirBuf.id, 0), 20, "", 0);
+    std::string_view expectedDisplay = sm.getFileName(SourceLocation(subdirBuf.id, 6));
+    CHECK(!expectedDisplay.empty());
+    CHECK(sm.getPathForFileMacro(SourceLocation(subdirBuf.id, 6)) == expectedDisplay);
+}
+
+TEST_CASE("Preprocessor - skipped include-once avoids extra BufferIDs") {
+    TempDir tempDir("slang_pp_inc_once_test");
+
+    auto hdr = tempDir.path / "guarded.svh";
+    {
+        std::ofstream out(hdr, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "`ifndef GUARDED_SVH\n"
+               "`define GUARDED_SVH\n"
+               "localparam int G = 1;\n"
+               "`endif\n";
+    }
+
+    auto onceHdr = tempDir.path / "once.svh";
+    {
+        std::ofstream out(onceHdr, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "`pragma once\n"
+               "localparam int P = 2;\n";
+    }
+
+    auto srcText = "`include \"guarded.svh\"\n"
+                   "`include \"guarded.svh\"\n"
+                   "`include \"guarded.svh\"\n";
+
+    // 1. Standard `ifndef guard skips repeat inclusions without extra BufferIDs.
+    {
+        SourceManager sm;
+        REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+        BumpAllocator alloc;
+        Diagnostics diags;
+        Preprocessor pp(sm, alloc, diags);
+        pp.pushSource(srcText, "top.sv");
+        while (pp.next().kind != TokenKind::EndOfFile) {
+        }
+        CHECK(diags.empty());
+        // 1 top buffer + 1 buffer for first inclusion of guarded.svh; skipped
+        // repeat inclusions should not allocate additional BufferIDs.
+        CHECK(sm.getAllBuffers().size() == 2);
+    }
+
+    // 2. bufferChangeCB still receives skip notifications with valid BufferIDs.
+    {
+        SourceManager sm;
+        REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+        BumpAllocator alloc;
+        Diagnostics diags;
+        int skipCallbacks = 0;
+        Bag opts;
+        auto& ppOpts = opts.insertOrGet<PreprocessorOptions>();
+        auto cb = [&](BufferID id, bool isBack, bool isSkip) {
+            if (isSkip && id && !isBack)
+                ++skipCallbacks;
+        };
+        ppOpts.bufferChangeCB = cb;
+
+        Preprocessor pp(sm, alloc, diags, opts);
+        pp.pushSource(srcText, "top.sv");
+        while (pp.next().kind != TokenKind::EndOfFile) {
+        }
+        CHECK(diags.empty());
+        CHECK(skipCallbacks == 2);
+    }
+
+    // 3. `pragma once skips repeat inclusions without allocating extra BufferIDs.
+    {
+        SourceManager sm;
+        REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+        BumpAllocator alloc;
+        Diagnostics diags;
+        Preprocessor pp(sm, alloc, diags);
+        pp.pushSource("`include \"once.svh\"\n"
+                      "`include \"once.svh\"\n"
+                      "`include \"once.svh\"\n",
+                      "top_once.sv");
+        while (pp.next().kind != TokenKind::EndOfFile) {
+        }
+        CHECK(diags.empty());
+        CHECK(sm.getAllBuffers().size() == 2);
+    }
+
+    // 4. `undef of the guard macro re-enables inclusion and allocates a new BufferID.
+    {
+        SourceManager sm;
+        REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+        BumpAllocator alloc;
+        Diagnostics diags;
+        Preprocessor pp(sm, alloc, diags);
+        pp.pushSource("`include \"guarded.svh\"\n"
+                      "`undef GUARDED_SVH\n"
+                      "`include \"guarded.svh\"\n",
+                      "top_undef.sv");
+        int gIdentCount = 0;
+        while (true) {
+            Token tok = pp.next();
+            if (tok.kind == TokenKind::EndOfFile)
+                break;
+            if (tok.kind == TokenKind::Identifier && tok.valueText() == "G")
+                ++gIdentCount;
+        }
+        CHECK(diags.empty());
+        CHECK(gIdentCount == 2);
+        CHECK(sm.getAllBuffers().size() == 3);
+    }
+
+    // 5. Distinct path aliases and symlinks targeting the same guarded file deduplicate
+    //    via fileRef->getBufferView().data() without allocating extra BufferIDs.
+    {
+        std::error_code symEc;
+        auto symHdr = tempDir.path / "sym_guarded.svh";
+        fs::create_symlink(hdr, symHdr, symEc);
+        const bool hasSymlink = !symEc;
+
+        std::string aliasSrc = "`include \"guarded.svh\"\n"
+                               "`include \"./guarded.svh\"\n";
+        if (hasSymlink)
+            aliasSrc += "`include \"sym_guarded.svh\"\n";
+
+        SourceManager sm;
+        REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+        BumpAllocator alloc;
+        Diagnostics diags;
+        Preprocessor pp(sm, alloc, diags);
+        pp.pushSource(aliasSrc, "top_alias.sv");
+        while (pp.next().kind != TokenKind::EndOfFile) {
+        }
+        CHECK(diags.empty());
+        CHECK(sm.getAllBuffers().size() == 2);
+    }
+}
+
+TEST_CASE("Lexer - NewlineEOF on named virtual buffer vs unnamed buffer") {
+    SourceManager sm;
+    BumpAllocator alloc;
+
+    auto namedBuf = sm.assignText("named_virtual.sv", "module m; endmodule");
+    REQUIRE(namedBuf);
+    Diagnostics namedDiags;
+    Lexer namedLexer(namedBuf, alloc, namedDiags, sm);
+    while (namedLexer.lex().kind != TokenKind::EndOfFile) {
+    }
+    REQUIRE(namedDiags.size() == 1);
+    CHECK(namedDiags[0].code == diag::NewlineEOF);
+
+    auto unnamedBuf = sm.assignText("module m2; endmodule");
+    REQUIRE(unnamedBuf);
+    Diagnostics unnamedDiags;
+    Lexer unnamedLexer(unnamedBuf, alloc, unnamedDiags, sm);
+    while (unnamedLexer.lex().kind != TokenKind::EndOfFile) {
+    }
+    CHECK(unnamedDiags.empty());
+}

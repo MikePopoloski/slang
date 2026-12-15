@@ -301,6 +301,18 @@ public:
         return readSource(std::string_view(getU8Str(path)), library, sortKey);
     }
 
+    /// @brief Reads @a path only if the underlying file has not already been opened.
+    ///
+    /// Deduplicates by OS file identity (symlink or relative-vs-canonical aliases pointing
+    /// to an already-loaded file return `std::nullopt`).
+    ///
+    /// @param path Path of the source file to probe and conditionally load.
+    /// @warning Not thread safe with concurrent calls to `readSource()` or
+    ///          `tryReadUncachedSource()` targeting the same underlying file.
+    /// @returns The loaded SourceBuffer, or `std::nullopt` if missing, unreadable,
+    ///          or already opened under any path alias.
+    std::optional<SourceBuffer> tryReadUncachedSource(std::string_view path);
+
     /// Read in a header file from disk.
     BufferOrError readHeader(std::string_view path, SourceLocation includedFrom,
                              const SourceLibrary* library = nullptr, bool isSystemPath = false,

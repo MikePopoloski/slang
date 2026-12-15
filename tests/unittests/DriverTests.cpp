@@ -1327,3 +1327,61 @@ TEST_CASE("Driver --map-keyword-version matches dot-segments and symlinks") {
     CHECK(driver.reportDiagnostics(/* quiet */ true));
     CHECK(driver.diagEngine.getNumErrors() == 0);
 }
+
+TEST_CASE("SourceLoader - findBuffer symlink/alias deduplication") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    TempDir tempDir("slang_srcloader_dedup_test");
+    auto realDir = tempDir.path / "real";
+    auto searchDir = tempDir.path / "search";
+    fs::create_directories(realDir, ec);
+    REQUIRE(!ec);
+    fs::create_directories(searchDir, ec);
+    REQUIRE(!ec);
+
+    auto fooFile = realDir / "foo_mod.sv";
+    auto barFile = realDir / "bar_mod.sv";
+    {
+        std::ofstream(fooFile, std::ios::binary) << "module foo_mod; endmodule\n";
+        std::ofstream(barFile, std::ios::binary) << "module bar_mod; endmodule\n";
+    }
+
+    // 1. findBuffer() skips already-loaded files reached via canonical path when originally
+    // loaded through an uncanonical alias (UniqueID deduplicates).
+    {
+        SourceManager sm;
+        SourceLoader loader(sm);
+        auto uncanonBar = searchDir / ".." / "real" / "bar_mod.sv";
+        auto loaded = sm.readSource(getU8Str(uncanonBar));
+        REQUIRE(loaded.has_value());
+        REQUIRE(!sm.isCached(getU8Str(barFile)));
+
+        loader.addSearchDirectories(getU8Str(realDir));
+        auto duplicate = loader.findBuffer("bar_mod");
+        CHECK(!duplicate);
+
+        // A genuinely unloaded module in the same search directory is still found.
+        auto fresh = loader.findBuffer("foo_mod");
+        REQUIRE(static_cast<bool>(fresh));
+        CHECK(sm.getCanonicalPath(fresh.id) == getU8Str(fooFile));
+    }
+
+    // 2. findBuffer() skips already-loaded files reached via symlink in -y search dir.
+    {
+        auto linkBar = searchDir / "bar_mod.sv";
+        std::error_code symEc;
+        fs::create_symlink(barFile, linkBar, symEc);
+        if (!symEc) {
+            SourceManager sm;
+            SourceLoader loader(sm);
+            auto loaded = sm.readSource(getU8Str(barFile));
+            REQUIRE(loaded.has_value());
+            REQUIRE(!sm.isCached(getU8Str(linkBar)));
+
+            loader.addSearchDirectories(getU8Str(searchDir));
+            auto duplicate = loader.findBuffer("bar_mod");
+            CHECK(!duplicate);
+        }
+    }
+}

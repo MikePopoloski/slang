@@ -200,14 +200,10 @@ SourceBuffer SourceLoader::findBuffer(std::string_view name) const {
 
         for (auto& ext : searchExtensions) {
             path.replace_extension(ext);
-            if (!sourceManager.isCached(path)) {
-                // This file is never part of a library because if
-                // it was we would have already loaded it earlier.
-                auto readResult = sourceManager.readSource(path);
-                if (readResult) {
-                    return *readResult;
-                }
-            }
+            // This file is never part of a library because if
+            // it was we would have already loaded it earlier.
+            if (auto buf = sourceManager.tryReadUncachedSource(getU8Str(path)))
+                return *buf;
         }
     }
     return {};

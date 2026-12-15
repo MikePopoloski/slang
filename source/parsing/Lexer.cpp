@@ -367,9 +367,12 @@ Token Lexer::lexToken(KeywordVersion keywordVersion) {
             if (bufferId != BufferID::getPlaceholder() && sourceBuffer > originalBegin) {
                 char lastChar = *(sourceBuffer - 1);
                 if (lastChar != '\n' && lastChar != '\r') {
-                    auto rawName = sourceManager.getRawFileName(bufferId);
-                    if (!rawName.empty() && rawName.front() != '<')
-                        addDiag(diag::NewlineEOF, currentOffset());
+                    if (FileEntryRef file = sourceManager.getFileEntryRefForID(bufferId)) {
+                        std::string_view path = file.getPath();
+                        SLANG_ASSERT(!path.empty());
+                        if (!path.starts_with('<'))
+                            addDiag(diag::NewlineEOF, currentOffset());
+                    }
                 }
             }
             return create(TokenKind::EndOfFile);

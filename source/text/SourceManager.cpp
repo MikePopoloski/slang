@@ -657,6 +657,23 @@ SourceManager::BufferOrError SourceManager::readSource(std::string_view path,
     return createBuffer(*refRes, SourceLocation(), library, sortKey);
 }
 
+std::optional<SourceBuffer> SourceManager::tryReadUncachedSource(std::string_view path) {
+    if (path.empty())
+        return std::nullopt;
+
+    // Stat without reading so symlink or relative-vs-canonical aliases of files
+    // already loaded into SourceManager deduplicate via UniqueID without running
+    // weakly_canonical(). Do not gate on isCached(path): a prior stat-only probe
+    // caches a non-open FileEntryRef that still needs to be loaded here.
+    auto ref = fileManager->getFileRef(path, /* loadBuffer */ false);
+    if (!ref || ref->isOpen())
+        return std::nullopt;
+
+    if (auto readResult = readSource(path))
+        return *readResult;
+    return std::nullopt;
+}
+
 std::optional<SourceManager::FileRefOrError> SourceManager::tryOpenInDirectory(
     DirectoryEntryRef directoryRef, std::string_view headerPath, std::string_view topComponent,
     bool useDirectoryIndex) {
