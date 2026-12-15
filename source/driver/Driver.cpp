@@ -28,6 +28,7 @@
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/text/Json.h"
 #include "slang/util/Random.h"
+#include "slang/util/ScopeGuard.h"
 #include "slang/util/String.h"
 #include "slang/util/ThreadPool.h"
 
@@ -39,6 +40,17 @@ using namespace ast;
 using namespace parsing;
 using namespace syntax;
 using namespace analysis;
+
+static std::string resolveCommandFilePath(std::string_view value, const fs::path& commandFileDir) {
+    if (!commandFileDir.empty() && !value.empty() && !value.starts_with("..."sv)) {
+        fs::path valuePath(value);
+        if (!valuePath.is_absolute()) {
+            return getU8Str(commandFileDir / valuePath);
+        }
+    }
+
+    return std::string(value);
+}
 
 Driver::Driver() : diagEngine(sourceManager), sourceLoader(sourceManager) {
     textDiagClient = std::make_shared<StderrDiagnosticClient>();
@@ -66,7 +78,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-v,--libfile",
         [this](std::string_view value) {
-            addLibraryFiles(value);
+            addLibraryFiles(value, currentCommandFileDir);
             return "";
         },
         "One or more library files, which are separate compilation units "
@@ -76,7 +88,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--libmap",
         [this](std::string_view value) {
-            sourceLoader.addLibraryMaps(value, {}, createParseOptionBag());
+            sourceLoader.addLibraryMaps(value, currentCommandFileDir, createParseOptionBag());
             return "";
         },
         "One or more library map files to parse "
@@ -86,7 +98,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-y,--libdir",
         [this](std::string_view value) {
-            sourceLoader.addSearchDirectories(value);
+            sourceLoader.addSearchDirectories(value, currentCommandFileDir);
             return "";
         },
         "Library search paths, which will be searched for missing modules", "<dir-pattern>[,...]",
@@ -129,7 +141,7 @@ void Driver::addStandardArgs() {
                 }
             }
 
-            sourceLoader.addFiles(value);
+            sourceLoader.addFiles(value, currentCommandFileDir);
             return "";
         },
         "files");
@@ -137,7 +149,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-f",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ false, /* separateUnit */ false);
+            processCommandFiles(value, /* makeRelative */ false, /* separateUnit */ false,
+                                currentCommandFileDir);
             return "";
         },
         "One or more command files containing additional program options. "
@@ -147,7 +160,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-F",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ false);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ false,
+                                currentCommandFileDir);
             return "";
         },
         "One or more command files containing additional program options. "
@@ -157,7 +171,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-C",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true,
+                                currentCommandFileDir);
             return "";
         },
         "One or more files containing independent compilation unit listings. "
@@ -173,7 +188,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "-I,--incdir,--include-directory,+incdir",
         [this](std::string_view value) {
-            if (auto ec = sourceManager.addUserDirectories(value)) {
+            if (auto ec = sourceManager.addUserDirectories(value, currentCommandFileDir)) {
                 printWarning(fmt::format("include directory '{}': {}", value, ec.message()));
             }
             return "";
@@ -183,7 +198,7 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--isystem",
         [this](std::string_view value) {
-            if (auto ec = sourceManager.addSystemDirectories(value)) {
+            if (auto ec = sourceManager.addSystemDirectories(value, currentCommandFileDir)) {
                 printWarning(fmt::format("system include directory '{}': {}", value, ec.message()));
             }
             return "";
@@ -447,7 +462,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--suppress-warnings",
         [this](std::string_view value) {
-            if (auto ec = diagEngine.addIgnorePaths(value))
+            std::string resolved = resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = diagEngine.addIgnorePaths(resolved))
                 printWarning(fmt::format("--suppress-warnings path '{}': {}", value, ec.message()));
             return "";
         },
@@ -457,7 +473,8 @@ void Driver::addStandardArgs() {
     cmdLine.add(
         "--suppress-macro-warnings",
         [this](std::string_view value) {
-            if (auto ec = diagEngine.addIgnoreMacroPaths(value)) {
+            std::string resolved = resolveCommandFilePath(value, currentCommandFileDir);
+            if (auto ec = diagEngine.addIgnoreMacroPaths(resolved)) {
                 printWarning(
                     fmt::format("--suppress-macro-warnings path '{}': {}", value, ec.message()));
             }
@@ -528,6 +545,7 @@ void Driver::addStandardArgs() {
 
 [[nodiscard]] bool Driver::parseCommandLine(std::string_view argList,
                                             const CommandLine::ParseOptions& parseOptions) {
+    auto baseDirGuard = setCurrentCommandFileDir(parseOptions.basePath);
     if (!cmdLine.parse(argList, parseOptions)) {
         issueCommandLineErrors(cmdLine);
         return false;
@@ -547,20 +565,21 @@ void Driver::issueCommandLineErrors(const CommandLine& cl) {
     }
 }
 
-bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit) {
+bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit,
+                                 const fs::path& basePath) {
     auto onError = [this](const auto& name, std::error_code ec) {
         printError(fmt::format("command file '{}': {}", name, ec.message()));
         anyFailedLoads = true;
         return false;
     };
 
-    SmallVector<fs::path> files;
+    SmallVector<fs::path> commandFilePaths;
     std::error_code globEc;
-    svGlob({}, pattern, GlobMode::Files, files, /* expandEnvVars */ false, globEc);
+    svGlob(basePath, pattern, GlobMode::Files, commandFilePaths, /* expandEnvVars */ false, globEc);
     if (globEc)
         return onError(pattern, globEc);
 
-    for (auto& path : files) {
+    for (auto& path : commandFilePaths) {
         auto buffer = sourceManager.readSource(path);
         if (!buffer)
             return onError(getU8Str(path), buffer.error());
@@ -572,12 +591,19 @@ bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bo
             return false;
         }
 
-        fs::path currPath;
-        std::error_code ec;
+        auto prevDir = currentCommandFileDir;
         if (makeRelative) {
-            currPath = fs::current_path(ec);
-            fs::current_path(path.parent_path(), ec);
+            currentCommandFileDir = path.parent_path();
         }
+        else if (!basePath.empty()) {
+            currentCommandFileDir = basePath;
+        }
+
+        ScopeGuard commandFileDirGuard([&]() {
+            currentCommandFileDir = std::move(prevDir);
+            activeCommandFiles.erase(path);
+        });
+
         auto commandFileGuard = setCurrentCommandFile(path);
 
         bool result;
@@ -590,14 +616,11 @@ bool Driver::processCommandFiles(std::string_view pattern, bool makeRelative, bo
             parseOpts.ignoreProgramName = true;
             parseOpts.supportComments = true;
             parseOpts.ignoreDuplicates = true;
+            if (!currentCommandFileDir.empty())
+                parseOpts.basePath = currentCommandFileDir;
             parseOpts.sourceBuffer = *buffer;
             result = parseCommandLine(buffer->data, parseOpts);
         }
-
-        if (makeRelative)
-            fs::current_path(currPath, ec);
-
-        activeCommandFiles.erase(path);
 
         if (!result) {
             anyFailedLoads = true;
@@ -1463,7 +1486,8 @@ bool Driver::parseUnitListing(const SourceBuffer& buffer) {
     unitCmdLine.add(
         "-C",
         [this](std::string_view value) {
-            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true);
+            processCommandFiles(value, /* makeRelative */ true, /* separateUnit */ true,
+                                currentCommandFileDir);
             return "";
         },
         "", "", CommandLineFlags::CommaList);
@@ -1497,7 +1521,7 @@ bool Driver::parseUnitListing(const SourceBuffer& buffer) {
 
     sourceLoader.addSeparateUnit(files, includes, std::move(defines),
                                  std::move(libraryName).value_or(std::string()),
-                                 std::move(warningOptions));
+                                 std::move(warningOptions), currentCommandFileDir);
 
     return true;
 }
@@ -1526,7 +1550,7 @@ std::string Driver::parseMapKeywordVersion(std::string_view value) {
     return "";
 }
 
-void Driver::addLibraryFiles(std::string_view pattern) {
+void Driver::addLibraryFiles(std::string_view pattern, const fs::path& basePath) {
     // Parse the pattern; there's an optional leading library name
     // followed by an equals sign. If not there, we use the default
     // library (represented by the empty string).
@@ -1536,7 +1560,7 @@ void Driver::addLibraryFiles(std::string_view pattern) {
         libraryName = pattern.substr(0, index);
         pattern = pattern.substr(index + 1);
     }
-    sourceLoader.addLibraryFiles(libraryName, pattern);
+    sourceLoader.addLibraryFiles(libraryName, pattern, basePath);
 }
 
 bool Driver::reportLoadErrors() {

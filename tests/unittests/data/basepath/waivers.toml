@@ -1,0 +1,3 @@
+[[waivers]]
+file = "**/waived.sv"
+diagnostic = "width-trunc"

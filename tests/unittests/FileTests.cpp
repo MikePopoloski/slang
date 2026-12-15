@@ -154,6 +154,8 @@ TEST_CASE("File globbing") {
 
     putenv((char*)"BAR#=cmd");
     globAndCheck(testDir, "*${BAR#}.f", GlobMode::Files, GlobRank::WildcardName, {}, {"cmd.f"});
+    globAndCheck(testDir, "", GlobMode::Files, GlobRank::Directory, {}, {});
+    globAndCheck(testDir, "${SLANG_UNSET_GLOB_VAR}", GlobMode::Files, GlobRank::Directory, {}, {});
 }
 
 TEST_CASE("Directory globbing") {
@@ -162,10 +164,13 @@ TEST_CASE("Directory globbing") {
     globAndCheck(testDir, "system", GlobMode::Directories, GlobRank::ExactPath, {}, {"system"});
     globAndCheck(testDir, "system/", GlobMode::Directories, GlobRank::ExactPath, {}, {"system"});
     globAndCheck(testDir, ".../", GlobMode::Directories, GlobRank::Directory, {},
-                 {"library", "nested", "system", "data", "libtest", "dirprefix", "dir_a",
-                  "waivers"});
+                 {"library", "nested", "system", "data", "libtest", "dirprefix", "dir_a", "waivers",
+                  "basepath", "inc", "sys", "inner", "sub_inc", "a...b", "dots_inc", "libs"});
     globAndCheck(testDir, testDir + "/library/pkg.sv", GlobMode::Directories, GlobRank::ExactPath,
                  make_error_code(std::errc::not_a_directory), {});
+    globAndCheck(testDir, "", GlobMode::Directories, GlobRank::Directory, {}, {});
+    globAndCheck(testDir, "${SLANG_UNSET_GLOB_VAR}", GlobMode::Directories, GlobRank::Directory, {},
+                 {});
 }
 
 TEST_CASE("File glob infinite recursion") {

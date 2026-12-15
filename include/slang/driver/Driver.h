@@ -409,13 +409,7 @@ public:
     /// Any errors encountered will be printed to stderr.
     template<typename TArgs>
     [[nodiscard]] bool parseCommandLine(int argc, TArgs argv,
-                                        const CommandLine::ParseOptions& parseOptions = {}) {
-        if (!cmdLine.parse(argc, argv, parseOptions)) {
-            issueCommandLineErrors(cmdLine);
-            return false;
-        }
-        return !anyFailedLoads;
-    }
+                                        const CommandLine::ParseOptions& parseOptions = {});
 
     /// @brief Parses command line arguments from the given string.
     ///
@@ -428,12 +422,15 @@ public:
     /// Any errors encountered will be printed to stderr.
     /// @param pattern a file path pattern indicating the command file(s) to process.
     /// @param makeRelative indicates whether paths in the file are relative to the file
-    ///                     itself or to the current working directory.
+    ///                     itself or, when false, to @a basePath (if non-empty) or the
+    ///                     current working directory.
     /// @param separateUnit if true, the file is a separate compilation unit listing;
     ///                     options within it apply only to that unit and not the
     ///                     broader compilation.
+    /// @param basePath optional base directory against which to resolve relative paths.
     /// @returns true on success and false if errors were encountered.
-    bool processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit);
+    bool processCommandFiles(std::string_view pattern, bool makeRelative, bool separateUnit,
+                             const std::filesystem::path& basePath = {});
 
     /// Processes and applies all configured options.
     /// @returns true on success and false if errors were encountered.
@@ -548,9 +545,21 @@ public:
     }
 
 private:
+    [[nodiscard]] auto setCurrentCommandFileDir(
+        const std::optional<std::filesystem::path>& basePath) {
+        std::optional<std::filesystem::path> savedDir;
+        if (basePath && !basePath->empty()) {
+            savedDir = std::exchange(currentCommandFileDir, *basePath);
+        }
+        return ScopeGuard([this, savedDir = std::move(savedDir)]() mutable {
+            if (savedDir)
+                currentCommandFileDir = std::move(*savedDir);
+        });
+    }
+
     bool parseUnitListing(const SourceBuffer& sourceBuffer);
     std::string parseMapKeywordVersion(std::string_view value);
-    void addLibraryFiles(std::string_view pattern);
+    void addLibraryFiles(std::string_view pattern, const std::filesystem::path& basePath = {});
     void addParseOptions(Bag& bag) const;
     void addCompilationOptions(Bag& bag) const;
     void issueCommandLineErrors(const CommandLine& cl);
@@ -559,6 +568,7 @@ private:
     bool anyFailedLoads = false;
 
     std::filesystem::path currentCommandFile;
+    std::filesystem::path currentCommandFileDir;
     flat_hash_set<std::filesystem::path> activeCommandFiles;
     flat_hash_map<std::filesystem::path, CommandFileMetadata> commandFileMetadata;
     std::vector<std::tuple<std::string_view, std::string_view, std::string_view>>
@@ -566,5 +576,15 @@ private:
     std::unique_ptr<JsonWriter> jsonWriter;
     std::vector<std::shared_ptr<UserDefinedSubroutine>> userDefinedSubroutines;
 };
+
+template<typename TArgs>
+bool Driver::parseCommandLine(int argc, TArgs argv, const CommandLine::ParseOptions& parseOptions) {
+    auto baseDirGuard = setCurrentCommandFileDir(parseOptions.basePath);
+    if (!cmdLine.parse(argc, argv, parseOptions)) {
+        issueCommandLineErrors(cmdLine);
+        return false;
+    }
+    return !anyFailedLoads;
+}
 
 } // namespace slang::driver
