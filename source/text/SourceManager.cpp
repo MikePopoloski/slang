@@ -65,34 +65,49 @@ std::string_view getNullTerminatedText(FileEntryRef file) {
     return {cache->buffer->getBufferStart(), cache->buffer->getBufferSize() + 1};
 }
 
+std::error_code addIncludeDirectories(std::string_view pattern, const fs::path& basePath,
+                                      FileManager& fileManager,
+                                      SegmentedVector<DirectoryEntryRef, 64, 4096>& dest) {
+    const fs::path effectiveBase = basePath.empty() ? fileManager.getWorkingDirectory()
+                                                    : fileManager.anchorToCwd(basePath);
+    SmallVector<fs::path> directoryPaths;
+    std::error_code ec;
+    svGlob(effectiveBase, pattern, GlobMode::Directories, directoryPaths,
+           /* expandEnvVars */ false, ec);
+    if (ec)
+        return ec;
+
+    SmallVector<DirectoryEntryRef> resolvedDirectories;
+    resolvedDirectories.reserve(directoryPaths.size());
+    for (const auto& directoryPath : directoryPaths) {
+        auto directoryRef = fileManager.getDirectoryRef(getU8Str(directoryPath));
+        if (!directoryRef)
+            return directoryRef.error();
+        resolvedDirectories.push_back(*directoryRef);
+    }
+
+    for (const auto& directoryRef : resolvedDirectories) {
+        // Best-effort pre-indexing; execute-only (0111) directories still
+        // register and fall back to direct stat/open in resolveHeader.
+        fileManager.populateDirectory(directoryRef);
+        dest.push_back(directoryRef);
+    }
+
+    return {};
+}
+
 } // namespace
 
 std::error_code SourceManager::addSystemDirectories(std::string_view pattern,
                                                     const fs::path& basePath) {
-    SmallVector<fs::path> dirs;
-    std::error_code ec;
-    svGlob(basePath, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
-
-    if (!dirs.empty()) {
-        // Note: locking the separate mutex for include dirs here.
-        std::unique_lock<std::shared_mutex> lock(includeDirMutex);
-        systemDirectories.insert(systemDirectories.end(), dirs.begin(), dirs.end());
-    }
-    return ec;
+    std::lock_guard<std::mutex> lock(includeDirectoriesMutex);
+    return addIncludeDirectories(pattern, basePath, *fileManager, systemDirectories);
 }
 
 std::error_code SourceManager::addUserDirectories(std::string_view pattern,
                                                   const fs::path& basePath) {
-    SmallVector<fs::path> dirs;
-    std::error_code ec;
-    svGlob(basePath, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
-
-    if (!dirs.empty()) {
-        // Note: locking the separate mutex for include dirs here.
-        std::unique_lock<std::shared_mutex> lock(includeDirMutex);
-        userDirectories.insert(userDirectories.end(), dirs.begin(), dirs.end());
-    }
-    return ec;
+    std::lock_guard<std::mutex> lock(includeDirectoriesMutex);
+    return addIncludeDirectories(pattern, basePath, *fileManager, userDirectories);
 }
 
 size_t SourceManager::getLineNumber(SourceLocation location) const {
@@ -624,102 +639,190 @@ SourceManager::BufferOrError SourceManager::readSource(std::string_view path,
     return createBuffer(*refRes, SourceLocation(), library, sortKey);
 }
 
-SourceManager::BufferOrError SourceManager::readHeader(
-    std::string_view path, SourceLocation includedFrom, const SourceLibrary* library,
-    bool isSystemPath, std::span<std::filesystem::path const> additionalIncludePaths) {
+std::optional<SourceManager::FileRefOrError> SourceManager::tryOpenInDirectory(
+    DirectoryEntryRef directoryRef, std::string_view headerPath, std::string_view topComponent,
+    bool useDirectoryIndex) {
+    SLANG_ASSERT(directoryRef);
 
+    // Check virtual files first so unnormalized virtual aliases (e.g. dir/./hdr.svh)
+    // resolve without running disk stat() or poisoning seenEntries with ENOENT.
+    // Gate on hasVirtualFiles() because probing baseCwd can match bare virtual
+    // filenames via their anchored alias.
+    if (fileManager->hasVirtualFiles()) {
+        if (auto cached = fileManager->lookupVirtualFile(directoryRef.getPath(), headerPath))
+            return FileRefOrError(*cached);
+    }
+
+    // When the directory index is available and does not contain topComponent,
+    // skip the disk probe.
+    if (useDirectoryIndex && fileManager->populateDirectory(directoryRef) &&
+        !directoryRef->contains(topComponent)) {
+        return std::nullopt;
+    }
+
+    auto result = openCachedRef(directoryRef.getPath(), headerPath);
+    if (result.has_value())
+        return result;
+
+    // Continue probing subsequent include directories only on path-lookup misses;
+    // propagate real I/O and permission failures (e.g. EACCES, EIO, EMFILE) immediately.
+    auto ec = result.error();
+    if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory ||
+        ec == std::errc::is_a_directory) {
+        return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<SourceManager::FileRefOrError> SourceManager::tryOpenInDirectoryPath(
+    std::string_view directoryPath, std::string_view headerPath, std::string_view topComponent,
+    bool useDirectoryIndex) {
+    if (directoryPath.empty())
+        return std::nullopt;
+
+    if (auto directoryRef = fileManager->getDirectoryRef(directoryPath)) {
+        return tryOpenInDirectory(*directoryRef, headerPath, topComponent, useDirectoryIndex);
+    }
+
+    // Include directory does not exist on disk; check whether a virtual file
+    // was explicitly registered under directoryPath (or matches via anchored alias).
+    if (fileManager->hasVirtualFiles()) {
+        if (auto cached = fileManager->lookupVirtualFile(directoryPath, headerPath))
+            return FileRefOrError(*cached);
+    }
+
+    return std::nullopt;
+}
+
+std::optional<SourceManager::FileRefOrError> SourceManager::tryOpenInDirectoryList(
+    const SegmentedVector<DirectoryEntryRef, 64, 4096>& directories, std::string_view headerPath,
+    std::string_view topComponent, bool useDirectoryIndex) {
+    // find(i) skips any tail slot reserved by a concurrent add*Directories() writer not yet
+    // published.
+    const size_t count = directories.size();
+    for (size_t i = 0; i < count; ++i) {
+        if (const auto* directoryRef = directories.find(i)) {
+            if (auto res = tryOpenInDirectory(*directoryRef, headerPath, topComponent,
+                                              useDirectoryIndex)) {
+                return res;
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<SourceManager::FileRefOrError> SourceManager::tryOpenLocalHeader(
+    SourceLocation includedFrom, std::string_view headerPath, std::string_view topComponent,
+    bool useDirectoryIndex) {
+    if (disableLocalIncludes || !includedFrom)
+        return std::nullopt;
+
+    auto fileLoc = getFullyExpandedLoc(includedFrom);
+    auto info = getFileInfo(fileLoc.buffer());
+    if (!info)
+        return std::nullopt;
+
+    DirectoryEntryRef localDirectory = info->file.getDirectory();
+    if (localDirectory)
+        return tryOpenInDirectory(localDirectory, headerPath, topComponent, useDirectoryIndex);
+
+    // Virtual files may live under a non-existent directory or have no directory
+    // component at all; check virtual headers under their lexical parent first,
+    // then fall back to baseCwd for bare virtual files.
+    if (info->file.isVirtualFile()) {
+        std::string virtualLocalDir = getU8Str(fs::path(info->file.getPath()).parent_path());
+        if (auto cached = fileManager->lookupVirtualFile(virtualLocalDir, headerPath))
+            return FileRefOrError(*cached);
+
+        if (virtualLocalDir.empty()) {
+            if (auto cwdDirectory = fileManager->getWorkingDirectoryRef()) {
+                return tryOpenInDirectory(*cwdDirectory, headerPath, topComponent,
+                                          useDirectoryIndex);
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
+SourceManager::FileRefOrError SourceManager::resolveHeader(
+    std::string_view path, SourceLocation includedFrom, const SourceLibrary* library,
+    bool isSystemPath, std::span<const std::filesystem::path> additionalIncludePaths) {
     if (path.empty())
         return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
 
-    // if the header is specified as an absolute path, just do a straight lookup
+    // 1. Absolute include paths bypass search directories.
     if (isAbsolutePath(path)) {
         if (fileManager->hasVirtualFiles()) {
             if (auto cached = fileManager->lookupVirtualFile("", path))
-                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
+                return FileRefOrError(*cached);
         }
-        auto refRes = openCachedRef(path);
-        if (!refRes)
-            return nonstd::make_unexpected(refRes.error());
-        return createBuffer(*refRes, includedFrom, library, UINT32_MAX);
+        return openCachedRef(path);
     }
 
-    auto tryOpenDir = [&](std::string_view dirPath) -> std::optional<BufferOrError> {
-        if (dirPath.empty())
-            return std::nullopt;
-        if (fileManager->hasVirtualFiles()) {
-            if (auto cached = fileManager->lookupVirtualFile(dirPath, path))
-                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
-        }
-        auto res = openCachedRef(dirPath, path);
-        if (res)
-            return createBuffer(*res, includedFrom, library, UINT32_MAX);
-        return std::nullopt;
-    };
+    // Directory containment can pre-filter whenever topComponent is safe for
+    // DirectoryEntry::contains() (canFilterName rejects empty strings, ".", "..",
+    // embedded NUL, path separators, and Windows drive/short-name forms while
+    // allowing dot-prefixed filenames such as ".defs.svh").
+    std::string_view topComponent = getFirstPathComponent(path);
+    bool useDirectoryIndex = DirectoryEntry::canFilterName(topComponent);
 
-    // system path lookups only look in system directories
+    // 2. System includes (<header.h>).
     if (isSystemPath) {
-        std::shared_lock<std::shared_mutex> includeDirLock(includeDirMutex);
-        for (auto& d : systemDirectories) {
-            if (auto res = tryOpenDir(getU8Str(d)))
-                return *res;
+        if (auto res = tryOpenInDirectoryList(systemDirectories, path, topComponent,
+                                              useDirectoryIndex)) {
+            return *res;
         }
         return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
     }
 
-    auto tryLocal = [&]() -> std::optional<BufferOrError> {
-        if (disableLocalIncludes || !includedFrom)
-            return std::nullopt;
-        auto fileLoc = getFullyExpandedLoc(includedFrom);
-        auto info = getFileInfo(fileLoc.buffer());
-        if (!info)
-            return std::nullopt;
+    // 3. Local file directory (when incDirFirst is not set).
+    if (!incDirFirst) {
+        if (auto res = tryOpenLocalHeader(includedFrom, path, topComponent, useDirectoryIndex))
+            return *res;
+    }
 
-        if (DirectoryEntryRef localDir = info->file.getDirectory())
-            return tryOpenDir(localDir.getPath());
+    // 4. Per-unit additional include directories.
+    for (const auto& directory : additionalIncludePaths) {
+        if (auto res = tryOpenInDirectoryPath(getU8Str(directory), path, topComponent,
+                                              useDirectoryIndex)) {
+            return *res;
+        }
+    }
 
-        if (info->file.isVirtualFile()) {
-            std::string virtualLocalDir = getU8Str(fs::path(info->file.getPath()).parent_path());
-            if (auto cached = fileManager->lookupVirtualFile(virtualLocalDir, path))
-                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
-            if (virtualLocalDir.empty()) {
-                if (auto cwdDir = fileManager->getWorkingDirectoryRef())
-                    return tryOpenDir(cwdDir->getPath());
+    // 5. SourceLibrary include directories.
+    if (library) {
+        for (const auto& directory : library->includeDirs) {
+            if (auto res = tryOpenInDirectoryPath(getU8Str(directory), path, topComponent,
+                                                  useDirectoryIndex)) {
+                return *res;
             }
         }
-        return std::nullopt;
-    };
-
-    if (!incDirFirst) {
-        if (auto res = tryLocal())
-            return *res;
     }
 
-    for (auto& dir : additionalIncludePaths) {
-        if (auto res = tryOpenDir(getU8Str(dir)))
-            return *res;
-    }
+    // 6. User include directories (-I / +incdir).
+    if (auto res = tryOpenInDirectoryList(userDirectories, path, topComponent, useDirectoryIndex))
+        return *res;
 
-    if (library) {
-        for (auto& dir : library->includeDirs) {
-            if (auto res = tryOpenDir(getU8Str(dir)))
-                return *res;
-        }
-    }
-
-    {
-        std::shared_lock<std::shared_mutex> includeDirLock(includeDirMutex);
-        for (auto& d : userDirectories) {
-            if (auto res = tryOpenDir(getU8Str(d)))
-                return *res;
-        }
-    }
-
+    // 7. Local file directory (when incDirFirst is set).
     if (incDirFirst) {
-        if (auto res = tryLocal())
+        if (auto res = tryOpenLocalHeader(includedFrom, path, topComponent, useDirectoryIndex))
             return *res;
     }
 
+    // 8. Not found.
     return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
+}
+
+SourceManager::BufferOrError SourceManager::readHeader(
+    std::string_view path, SourceLocation includedFrom, const SourceLibrary* library,
+    bool isSystemPath, std::span<const std::filesystem::path> additionalIncludePaths) {
+    auto refRes = resolveHeader(path, includedFrom, library, isSystemPath, additionalIncludePaths);
+    if (!refRes)
+        return nonstd::make_unexpected(refRes.error());
+
+    return createBuffer(*refRes, includedFrom, library, UINT32_MAX);
 }
 
 SourceBuffer SourceManager::createBuffer(FileEntryRef file, SourceLocation includedFrom,

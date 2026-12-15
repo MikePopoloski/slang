@@ -21,6 +21,7 @@
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/diagnostics/WaiverManager.h"
 #include "slang/parsing/Lexer.h"
+#include "slang/parsing/Preprocessor.h"
 #include "slang/text/Glob.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/BumpAllocator.h"
@@ -55,17 +56,17 @@ TEST_CASE("Read header (absolute)") {
     std::string testPath = getTestInclude();
 
     // check load failure
-    auto result = manager.readHeader("X:\\nonsense.txt", SourceLocation(), nullptr, false, {});
+    auto result = manager.readHeader("X:\\nonsense.txt", SourceLocation(), nullptr, false);
     CHECK(!result);
     CHECK(result.error() == std::errc::no_such_file_or_directory);
 
     // successful load
-    auto buffer1 = manager.readHeader(testPath, SourceLocation(), nullptr, false, {});
+    auto buffer1 = manager.readHeader(testPath, SourceLocation(), nullptr, false);
     REQUIRE(buffer1);
     CHECK(!buffer1->data.empty());
 
     // next load should be cached
-    auto buffer2 = manager.readHeader(testPath, SourceLocation(), nullptr, false, {});
+    auto buffer2 = manager.readHeader(testPath, SourceLocation(), nullptr, false);
     REQUIRE(buffer2);
     CHECK(!buffer2->data.empty());
     CHECK(buffer1->data.data() == buffer2->data.data());
@@ -75,40 +76,38 @@ TEST_CASE("Read header (relative)") {
     SourceManager manager;
 
     // relative to nothing should never return anything
-    auto result = manager.readHeader("relative", SourceLocation(), nullptr, false, {});
+    auto result = manager.readHeader("relative", SourceLocation(), nullptr, false);
     CHECK(!result);
     CHECK(result.error() == std::errc::no_such_file_or_directory);
 
     // get a file ID to load relative to
-    auto buffer1 = manager.readHeader(getTestInclude(), SourceLocation(), nullptr, false, {});
+    auto buffer1 = manager.readHeader(getTestInclude(), SourceLocation(), nullptr, false);
     REQUIRE(buffer1);
 
     // reading the same header by name should return the same data pointer
-    auto buffer2 = manager.readHeader("include.svh", SourceLocation(buffer1->id, 0), nullptr, false,
-                                      {});
+    auto buffer2 = manager.readHeader("include.svh", SourceLocation(buffer1->id, 0), nullptr,
+                                      false);
     CHECK(buffer2->data.data() == buffer1->data.data());
 
     // should be able to load relative
-    buffer2 = manager.readHeader("nested/file.svh", SourceLocation(buffer1->id, 0), nullptr, false,
-                                 {});
+    buffer2 = manager.readHeader("nested/file.svh", SourceLocation(buffer1->id, 0), nullptr, false);
     REQUIRE(buffer2);
     CHECK(!buffer2->data.empty());
 
     // load another level of relative
-    CHECK(
-        manager.readHeader("nested_local.svh", SourceLocation(buffer2->id, 0), nullptr, false, {}));
+    CHECK(manager.readHeader("nested_local.svh", SourceLocation(buffer2->id, 0), nullptr, false));
 }
 
 TEST_CASE("Read header (include dirs)") {
     SourceManager manager;
     CHECK(!manager.addSystemDirectories(findTestDir()));
 
-    auto buffer = manager.readHeader("include.svh", SourceLocation(), nullptr, true, {});
+    auto buffer = manager.readHeader("include.svh", SourceLocation(), nullptr, true);
     REQUIRE(buffer);
 
     CHECK(!manager.addUserDirectories(findTestDir() + "/nested"));
     buffer = manager.readHeader("../infinite_chain.svh", SourceLocation(buffer->id, 0), nullptr,
-                                false, {});
+                                false);
     CHECK(buffer);
 }
 
@@ -398,7 +397,7 @@ TEST_CASE("SourceManager - concurrent header, expansion, and line lookups") {
             bool ok = true;
             for (int k = 0; k < 25; ++k) {
                 auto h = sm.readHeader("include.svh", SourceLocation(rootBuf->id, 0), nullptr,
-                                       false, {});
+                                       false);
                 if (!h || h->data.empty()) {
                     ok = false;
                     continue;
@@ -825,4 +824,472 @@ TEST_CASE("SourceManager - addLineDirective proximate and replace_filename resol
         sm.addLineDirective(SourceLocation(buf2.id, 0), 20, outsideAbs, 0);
         CHECK(sm.getFileName(SourceLocation(buf2.id, 0)) == expectedOutside);
     }
+}
+
+#if !defined(_WIN32) && !defined(__wasi__)
+TEST_CASE("SourceManager - resolveHeader inside execute-only 0111 directory") {
+    if (::geteuid() != 0) {
+        TempDir tempDir("slang_sm_exec_dir_test");
+        auto incDir = tempDir.path / "exec_only_inc";
+        std::error_code ec;
+        fs::create_directories(incDir, ec);
+        REQUIRE(!ec);
+
+        auto hdr = incDir / "hdr.svh";
+        {
+            std::ofstream out(hdr, std::ios::binary);
+            out << "localparam int X = 7;\n";
+        }
+
+        std::string incDirStr = getU8Str(incDir);
+        REQUIRE(::chmod(incDirStr.c_str(), 0111) == 0);
+        ScopeGuard restore([&]() { ::chmod(incDirStr.c_str(), 0755); });
+
+        SourceManager sm;
+        CHECK(!sm.addUserDirectories(incDirStr));
+        auto res = sm.readHeader("hdr.svh", SourceLocation(), nullptr, false);
+        REQUIRE(res);
+        CHECK(res->data.starts_with("localparam int X = 7;"));
+    }
+}
+#endif
+
+TEST_CASE("SourceManager - virtual headers resolve inside populated include dirs") {
+    fs::path baseDir = fs::path(findTestDir()) / "basepath";
+
+    SourceManager sm;
+    sm.setDisableProximatePaths(true);
+    REQUIRE(!sm.addUserDirectories(getU8Str(baseDir)));
+    REQUIRE(!sm.addSystemDirectories(getU8Str(baseDir)));
+
+    std::string virtPath = getU8Str(baseDir / "virt.svh");
+    std::string nestedVirtPath = getU8Str(baseDir / "inc" / "nested_virt.svh");
+    sm.assignText(virtPath, "int virt_var;\n");
+    sm.assignText(nestedVirtPath, "int nested_var;\n");
+
+    auto h1 = sm.readHeader("virt.svh", SourceLocation(), nullptr, false);
+    REQUIRE(h1);
+    CHECK(sm.getFullPath(h1->id) == virtPath);
+
+    auto h2 = sm.readHeader("inc/nested_virt.svh", SourceLocation(), nullptr, false);
+    REQUIRE(h2);
+    CHECK(sm.getFullPath(h2->id) == nestedVirtPath);
+
+    auto hSys = sm.readHeader("virt.svh", SourceLocation(), nullptr, true);
+    REQUIRE(hSys);
+    CHECK(sm.getFullPath(hSys->id) == virtPath);
+
+    CHECK(!sm.readHeader("no_such_virt.svh", SourceLocation(), nullptr, false));
+
+    auto rootBuf = sm.assignText(getU8Str(baseDir / "root.sv"),
+                                 "module m;\n`include \"virt.svh\"\n`include "
+                                 "\"inc/nested_virt.svh\"\nendmodule\n");
+    auto tree = SyntaxTree::fromBuffer(rootBuf, sm);
+    CHECK(tree->diagnostics().empty());
+    CHECK(tree->getSourceBufferIds().size() == 3);
+}
+
+TEST_CASE("SourceManager - local includes from virtual buffers") {
+    // 1. Bare virtual buffers including each other
+    {
+        SourceManager sm;
+        auto rootBuf = sm.assignText("fake-include1.svh",
+                                     "module m;\n`include \"fake-include2.svh\"\nendmodule\n");
+        sm.assignText("fake-include2.svh", "logic x;\n");
+        auto tree = SyntaxTree::fromBuffer(rootBuf, sm);
+        CHECK(tree->diagnostics().empty());
+        REQUIRE(tree->getSourceBufferIds().size() == 2);
+        CHECK(sm.getFileEntryRefForID(tree->getSourceBufferIds()[1]).getPath() ==
+              "fake-include2.svh");
+    }
+
+    // 2. Virtual buffer under non-existent directory including sibling
+    {
+        SourceManager sm;
+        auto rootBuf = sm.assignText("nonexistent_vdir/root.sv",
+                                     "module m;\n`include \"hdr.svh\"\nendmodule\n");
+        sm.assignText("nonexistent_vdir/hdr.svh", "logic y;\n");
+        auto tree = SyntaxTree::fromBuffer(rootBuf, sm);
+        CHECK(tree->diagnostics().empty());
+        REQUIRE(tree->getSourceBufferIds().size() == 2);
+        CHECK(sm.getFileEntryRefForID(tree->getSourceBufferIds()[1]).getPath() ==
+              "nonexistent_vdir/hdr.svh");
+    }
+
+    // 3. Bare virtual buffer falling back to CWD for relative disk header
+    {
+        ScopedCwd cwdGuard(fs::path(findTestDir()) / "nested");
+
+        SourceManager sm;
+        auto rootBuf = sm.assignText("bare_root.sv",
+                                     "module m;\n`include \"macro.svh\"\nendmodule\n");
+        auto tree = SyntaxTree::fromBuffer(rootBuf, sm);
+        CHECK(tree->diagnostics().empty());
+        CHECK(tree->getSourceBufferIds().size() == 2);
+    }
+}
+
+TEST_CASE("SourceManager - addUserDirectories propagates cached directory lookup "
+          "error") {
+    TempDir tempDir("slang_sm_adddir_err_test");
+    auto lateDir = tempDir.path / "created_later";
+    std::string lateDirStr = getU8Str(lateDir);
+
+    SourceManager sm;
+    // Pre-cache a negative directory lookup before creating the directory.
+    auto pre = slang::detail::SourceManagerTestAccess::fileManager(sm).getDirectoryRef(lateDirStr);
+    CHECK(!pre.has_value());
+
+    std::error_code ec;
+    fs::create_directories(lateDir, ec);
+    REQUIRE(!ec);
+
+    std::error_code addEc = sm.addUserDirectories(lateDirStr);
+    CHECK(addEc);
+    CHECK(addEc == pre.error());
+}
+
+TEST_CASE("SourceManager - virtual additionalIncludePaths, library dirs, and "
+          "dot-relative includes") {
+    // 1. Virtual-only PreprocessorOptions::additionalIncludePaths
+    {
+        SourceManager sm;
+        sm.assignText("/virtual_inc/vhdr.svh", "`define VIRT_INC_HDR 1\n");
+        auto rootBuf = sm.assignText("inc_opt_root.sv",
+                                     "module m_opt;\n`include \"vhdr.svh\"\n`include "
+                                     "\"./vhdr.svh\"\nint x = `VIRT_INC_HDR;\nendmodule\n");
+        Bag options;
+        options.insertOrGet<parsing::PreprocessorOptions>().additionalIncludePaths.push_back(
+            "/virtual_inc");
+        auto tree = SyntaxTree::fromBuffer(rootBuf, sm, options);
+        CHECK(tree->diagnostics().empty());
+        CHECK(tree->getSourceBufferIds().size() == 3);
+    }
+
+    // 2. Virtual-only SourceLibrary::includeDirs
+    {
+        SourceManager sm;
+        SourceLibrary vlib;
+        vlib.name = "vlib";
+        vlib.includeDirs.push_back("/virtual_lib_inc");
+        sm.assignText("/virtual_lib_inc/lib_vhdr.svh", "logic lib_v;\n");
+        auto rootBuf = sm.assignText("lib_root.sv",
+                                     "module m_lib;\n`include \"lib_vhdr.svh\"\n`include "
+                                     "\"./lib_vhdr.svh\"\nendmodule\n",
+                                     SourceLocation(), &vlib);
+        auto tree = SyntaxTree::fromBuffer(rootBuf, sm);
+        CHECK(tree->diagnostics().empty());
+        CHECK(tree->getSourceBufferIds().size() == 3);
+    }
+
+    // 3. Dot-relative virtual includes (virtual dirs, bare, and inside disk -I)
+    {
+        SourceManager sm;
+        sm.assignText("nonexistent_vdir/hdr.svh", "logic v_hdr;\n");
+        sm.assignText("bare_hdr.svh", "logic v_bare;\n");
+        auto dotRoot = sm.assignText("nonexistent_vdir/dot_root.sv",
+                                     "module m_dot;\n`include \"./hdr.svh\"\nendmodule\n");
+        auto parentRoot = sm.assignText("nonexistent_vdir/sub/parent_root.sv",
+                                        "module m_parent;\n`include \"../hdr.svh\"\nendmodule\n");
+        auto bareRoot = sm.assignText("bare_dot_root.sv",
+                                      "module m_bare;\n`include \"./bare_hdr.svh\"\nendmodule\n");
+        CHECK(SyntaxTree::fromBuffer(dotRoot, sm)->diagnostics().empty());
+        CHECK(SyntaxTree::fromBuffer(parentRoot, sm)->diagnostics().empty());
+        CHECK(SyntaxTree::fromBuffer(bareRoot, sm)->diagnostics().empty());
+
+        fs::path baseDir = fs::path(findTestDir()) / "basepath";
+        REQUIRE(!sm.addUserDirectories(getU8Str(baseDir)));
+        sm.assignText(getU8Str(baseDir / "disk_virt.svh"), "logic dv;\n");
+        auto diskVirtRoot = sm.assignText("disk_virt_root.sv",
+                                          "module m_dv;\n`include \"./disk_virt.svh\"\n`include "
+                                          "\"disk_virt.svh\"\nendmodule\n");
+        auto tree = SyntaxTree::fromBuffer(diskVirtRoot, sm);
+        CHECK(tree->diagnostics().empty());
+        CHECK(tree->getSourceBufferIds().size() == 3);
+    }
+
+    // 4. Bare virtual local probe miss does not poison subsequent assignText
+    {
+        ScopedCwd cwdGuard(fs::path(findTestDir()) / "library");
+
+        SourceManager sm;
+        auto missRoot = sm.assignText("late_miss_root.sv",
+                                      "module m_miss;\n`include \"late_virtual.svh\"\nendmodule\n");
+        auto missTree = SyntaxTree::fromBuffer(missRoot, sm);
+        CHECK(!missTree->diagnostics().empty());
+        CHECK(!sm.isCached("late_virtual.svh"));
+
+        auto lateBuf = sm.assignText("late_virtual.svh", "logic assigned_later;\n");
+        CHECK(lateBuf);
+        auto hitRoot = sm.assignText("late_hit_root.sv",
+                                     "module m_hit;\n`include \"late_virtual.svh\"\nendmodule\n");
+        CHECK(SyntaxTree::fromBuffer(hitRoot, sm)->diagnostics().empty());
+    }
+}
+
+TEST_CASE("SourceManager - addUserDirectories does not retain partial glob matches "
+          "on error") {
+    TempDir tempDir("slang_sm_partial_glob_test");
+    std::error_code ec;
+    fs::path root = tempDir.path / "root";
+    fs::path good = root / "good";
+
+    SourceManager sm;
+    // Pre-cache a negative directory lookup on `root` while `good` remains
+    // uncached. With "..." globbing, `svGlob` emits subdirectory `good` before
+    // `root`, so a partial-failure bug would leave `good` in `userDirectories`.
+    auto pre = slang::detail::SourceManagerTestAccess::fileManager(sm).getDirectoryRef(
+        getU8Str(root));
+    REQUIRE(!pre.has_value());
+
+    fs::create_directories(good, ec);
+    REQUIRE(!ec);
+    {
+        std::ofstream out(good / "a.svh", std::ios::binary);
+        out << "logic from_good;\n";
+    }
+
+    std::error_code addEc = sm.addUserDirectories(getU8Str(root / "..."));
+    CHECK(addEc);
+    CHECK(addEc == pre.error());
+    CHECK(!sm.readHeader("a.svh", SourceLocation(), nullptr, false, {}).has_value());
+}
+
+TEST_CASE("SourceManager - resolveHeader finds bare virtual file via -I .") {
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "library");
+
+    SourceManager sm;
+    REQUIRE(!sm.addUserDirectories("."));
+    auto topBuf = sm.readSource("pkg.sv");
+    REQUIRE(topBuf.has_value());
+
+    auto virtHdr = sm.assignText("bare_virt_hdr.svh", "`define BARE_VIRT 1\n");
+    REQUIRE(slang::detail::SourceManagerTestAccess::fileManager(sm).hasVirtualFiles());
+
+    auto resolved = sm.readHeader("bare_virt_hdr.svh", SourceLocation(topBuf->id, 0), nullptr,
+                                  false, {});
+    REQUIRE(resolved.has_value());
+    CHECK(resolved->data.data() == virtHdr.data.data());
+    CHECK(sm.getFileEntryRefForID(resolved->id).getFileEntry() ==
+          sm.getFileEntryRefForID(virtHdr.id).getFileEntry());
+}
+
+TEST_CASE("SourceManager - resolveHeader finds virtual headers under existing disk "
+          "subdirs") {
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "basepath");
+
+    SourceManager sm;
+    auto topBuf = sm.readSource("top.sv");
+    REQUIRE(topBuf.has_value());
+
+    auto subVirt = sm.assignText("inc/virt.svh", "`define SUB_VIRT 1\n");
+    auto resolvedSub = sm.readHeader("inc/virt.svh", SourceLocation(topBuf->id, 0), nullptr, false,
+                                     {});
+    REQUIRE(resolvedSub.has_value());
+    CHECK(resolvedSub->data.data() == subVirt.data.data());
+    CHECK(sm.getFileEntryRefForID(resolvedSub->id).getFileEntry() ==
+          sm.getFileEntryRefForID(subVirt.id).getFileEntry());
+
+    std::string incDirStr = getU8Str(cwdGuard.currentPath);
+    REQUIRE(!sm.addUserDirectories(incDirStr));
+
+    auto dotVirt = sm.assignText(incDirStr + "/inc/dot_virt.svh", "`define DOT_VIRT 1\n");
+    auto resolvedDot = sm.readHeader("inc/./dot_virt.svh", SourceLocation(topBuf->id, 0), nullptr,
+                                     false, {});
+    REQUIRE(resolvedDot.has_value());
+    CHECK(resolvedDot->data.data() == dotVirt.data.data());
+    CHECK(sm.getFileEntryRefForID(resolvedDot->id).getFileEntry() ==
+          sm.getFileEntryRefForID(dotVirt.id).getFileEntry());
+
+    auto upVirt = sm.assignText(incDirStr + "/up_virt.svh", "`define UP_VIRT 1\n");
+    auto resolvedUp = sm.readHeader("inc/../up_virt.svh", SourceLocation(topBuf->id, 0), nullptr,
+                                    false, {});
+    REQUIRE(resolvedUp.has_value());
+    CHECK(resolvedUp->data.data() == upVirt.data.data());
+    CHECK(sm.getFileEntryRefForID(resolvedUp->id).getFileEntry() ==
+          sm.getFileEntryRefForID(upVirt.id).getFileEntry());
+}
+
+#if !defined(_WIN32) && !defined(__wasi__)
+TEST_CASE("SourceManager - resolveHeader finds virtual header in execute-only "
+          "directory") {
+    if (::geteuid() == 0) {
+        return;
+    }
+
+    TempDir tempDir("slang_sm_exec_only_virtual_test");
+    auto execOnlyDir = tempDir.path / "exec_only";
+    std::error_code ec;
+    fs::create_directories(execOnlyDir, ec);
+    REQUIRE(!ec);
+
+    std::string execOnlyStr = getU8Str(execOnlyDir);
+    REQUIRE(::chmod(execOnlyStr.c_str(), 0111) == 0);
+    ScopeGuard restoreMode([&]() { (void)::chmod(execOnlyStr.c_str(), 0755); });
+
+    SourceManager sm;
+    REQUIRE(!sm.addUserDirectories(execOnlyStr));
+
+    // Unnormalized virtual registration resolves via the pre-openCachedRef
+    // virtual probe without touching disk or poisoning seenEntries with ENOENT.
+    auto execVirt = sm.assignText(execOnlyStr + "/./exec_virt.svh", "`define EXEC_VIRT 1\n");
+
+    auto resolved = sm.readHeader("exec_virt.svh", SourceLocation(), nullptr, false, {});
+    REQUIRE(resolved.has_value());
+    CHECK(resolved->data.data() == execVirt.data.data());
+    CHECK(sm.getFileEntryRefForID(resolved->id).getFileEntry() ==
+          sm.getFileEntryRefForID(execVirt.id).getFileEntry());
+    CHECK(!sm.isCached(execOnlyStr + "/exec_virt.svh"));
+}
+
+TEST_CASE("SourceManager - virtual fallbacks ignore unloaded physical entries") {
+    if (::geteuid() == 0) {
+        return;
+    }
+
+    TempDir tempDir("slang_sm_unloaded_phys_test");
+    auto secretHdr = tempDir.path / "secret.svh";
+    {
+        std::ofstream out(secretHdr, std::ios::binary);
+        out << "`define SECRET 1\n";
+    }
+    std::string secretStr = getU8Str(secretHdr);
+    REQUIRE(::chmod(secretStr.c_str(), 0000) == 0);
+    ScopeGuard restoreMode([&]() { (void)::chmod(secretStr.c_str(), 0644); });
+
+    SourceManager sm;
+    REQUIRE(!sm.addUserDirectories(getU8Str(tempDir.path)));
+    // Register an unrelated virtual file so hasVirtualFiles() is true.
+    sm.assignText("/unrelated_vdir/other.svh", "`define OTHER 1\n");
+
+    // Pre-cache an unloaded physical entry (simulating metadata stat or EACCES read error).
+    auto meta = slang::detail::SourceManagerTestAccess::fileManager(sm).getFileRef(
+        secretStr, /* loadBuffer */ false);
+    REQUIRE(meta.has_value());
+    CHECK(!meta->isOpen());
+
+    // Absolute and directory-relative header lookups must fail with permission_denied
+    // rather than returning an unopened physical FileEntryRef or swallowing EACCES.
+    auto absRes = sm.readHeader(secretStr, SourceLocation(), nullptr, false, {});
+    CHECK(!absRes.has_value());
+    CHECK(absRes.error() == std::errc::permission_denied);
+
+    // Even when a later -I directory holds a readable header of the same name,
+    // permission_denied from the earlier directory propagates immediately.
+    auto fallbackDir = tempDir.path / "fallback";
+    std::error_code ec;
+    fs::create_directories(fallbackDir, ec);
+    REQUIRE(!ec);
+    std::ofstream(fallbackDir / "secret.svh", std::ios::binary) << "`define FALLBACK 1\n";
+    REQUIRE(!sm.addUserDirectories(getU8Str(fallbackDir)));
+
+    auto relRes = sm.readHeader("secret.svh", SourceLocation(), nullptr, false, {});
+    CHECK(!relRes.has_value());
+    CHECK(relRes.error() == std::errc::permission_denied);
+}
+#endif
+
+TEST_CASE("SourceManager - absolute include of bare-only virtual file") {
+    SourceManager sm;
+    // Register only a bare virtual filename.
+    auto bareHdr = sm.assignText("bare_only_virtual_test.svh", "`define BARE_ONLY_VAL 99\n");
+    REQUIRE(bareHdr);
+    REQUIRE(slang::detail::SourceManagerTestAccess::fileManager(sm).hasVirtualFiles());
+
+    std::string absBarePath = getU8Str(sm.getWorkingDirectory() / "bare_only_virtual_test.svh");
+    auto resolved = sm.resolveHeader(absBarePath, SourceLocation(), nullptr, false);
+    REQUIRE(resolved.has_value());
+    CHECK(resolved->isVirtualFile());
+    CHECK(resolved->getBufferView() == "`define BARE_ONLY_VAL 99\n");
+}
+
+TEST_CASE("SourceManager - resolveHeader continues past is_a_directory and not_a_directory") {
+    TempDir tempDir("slang_sm_non_enoent_fallthrough");
+    std::error_code ec;
+
+    auto firstDir = tempDir.path / "first";
+    auto secondDir = tempDir.path / "second";
+    fs::create_directories(firstDir / "hdr.svh", ec); // subdirectory colliding with header name
+    REQUIRE(!ec);
+    fs::create_directories(secondDir / "sub", ec);
+    REQUIRE(!ec);
+    {
+        // Regular file named "sub" in firstDir causes not_a_directory when probing
+        // "sub/nested.svh".
+        std::ofstream(firstDir / "sub", std::ios::binary) << "blocker\n";
+        std::ofstream(secondDir / "hdr.svh", std::ios::binary) << "`define FALLBACK_HDR 1\n";
+        std::ofstream(secondDir / "sub" / "nested.svh", std::ios::binary)
+            << "`define FALLBACK_NESTED 2\n";
+    }
+
+    SourceManager sm;
+    REQUIRE(!sm.addUserDirectories(getU8Str(firstDir)));
+    REQUIRE(!sm.addUserDirectories(getU8Str(secondDir)));
+
+    auto res1 = sm.resolveHeader("hdr.svh", SourceLocation(), nullptr, false);
+    REQUIRE(res1.has_value());
+    CHECK(res1->getBufferView() == "`define FALLBACK_HDR 1\n");
+
+    auto res2 = sm.resolveHeader("sub/nested.svh", SourceLocation(), nullptr, false);
+    REQUIRE(res2.has_value());
+    CHECK(res2->getBufferView() == "`define FALLBACK_NESTED 2\n");
+}
+
+TEST_CASE("SourceManager - relative directory probes match absolute virtual headers") {
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "basepath");
+
+    SourceManager sm;
+    // Register virtual headers by absolute path.
+    auto absLocalVirt = sm.getWorkingDirectory() / "inner" / "local_virt.svh";
+    auto absExtraVirt = sm.getWorkingDirectory() / "sys" / "extra_virt.svh";
+    sm.assignText(getU8Str(absLocalVirt), "`define LOCAL_VIRT 10\n");
+    sm.assignText(getU8Str(absExtraVirt), "`define EXTRA_VIRT 20\n");
+
+    // Open physical top via relative path "inner/inner_mod.sv" (directoryRef path is "inner").
+    auto topBuf = sm.readSource("inner/inner_mod.sv");
+    REQUIRE(topBuf.has_value());
+
+    // Local include from "inner/inner_mod.sv" resolves absolute-registered sibling virtual header.
+    auto localRes = sm.resolveHeader("local_virt.svh", SourceLocation(topBuf->id, 0), nullptr,
+                                     false);
+    REQUIRE(localRes.has_value());
+    CHECK(localRes->isVirtualFile());
+    CHECK(localRes->getBufferView() == "`define LOCAL_VIRT 10\n");
+
+    // Relative additionalIncludePaths entry "sys" resolves absolute-registered virtual header.
+    const std::vector<fs::path> extraInc = {"sys"};
+    auto extraRes = sm.resolveHeader("extra_virt.svh", SourceLocation(), nullptr, false, extraInc);
+    REQUIRE(extraRes.has_value());
+    CHECK(extraRes->isVirtualFile());
+    CHECK(extraRes->getBufferView() == "`define EXTRA_VIRT 20\n");
+}
+
+TEST_CASE("SourceManager - addUserDirectories anchors to baseCwd") {
+    std::error_code ec;
+    fs::path workA = fs::path(findTestDir()) / "basepath";
+    fs::path workB = fs::path(findTestDir()) / "library";
+
+    ScopedCwd cwdGuard(workA);
+
+    SourceManager sm;
+    // Move process CWD away after SourceManager captured workA as baseCwd.
+    fs::current_path(workB, ec);
+    REQUIRE(!ec);
+
+    // Empty pattern remains a no-op (must not append baseCwd).
+    REQUIRE(!sm.addUserDirectories(""));
+    CHECK(!sm.resolveHeader("base_hdr.svh", SourceLocation(), nullptr, false).has_value());
+
+    // Relative include directory resolves against baseCwd (workA/inc), not workB.
+    REQUIRE(!sm.addUserDirectories("inc"));
+    auto hdrRes = sm.resolveHeader("outer_hdr.svh", SourceLocation(), nullptr, false);
+    REQUIRE(hdrRes.has_value());
+    CHECK(hdrRes->getBufferView().starts_with("`define OUTER_VAL 22"));
+
+    // Non-empty relative basePath ("inner") also anchors to baseCwd (workA/inner/sub_inc), not
+    // workB.
+    REQUIRE(!sm.addUserDirectories("sub_inc", fs::path("inner")));
+    auto relHdrRes = sm.resolveHeader("inner_hdr.svh", SourceLocation(), nullptr, false);
+    REQUIRE(relHdrRes.has_value());
+    CHECK(relHdrRes->getBufferView().starts_with("`define INNER_VAL 11"));
 }
