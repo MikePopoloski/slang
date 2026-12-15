@@ -798,3 +798,31 @@ TEST_CASE("SourceManager - assignBuffer strips trailing null and clears source v
     CHECK(buf.data.substr(0, text.size()) == text);
     CHECK(buf.data.back() == '\0');
 }
+
+TEST_CASE("SourceManager - addLineDirective proximate and replace_filename resolution") {
+    // 1. disableProximatePaths = true preserves parent dir via replace_filename.
+    {
+        SourceManager sm;
+        sm.setDisableProximatePaths(true);
+        auto buf = sm.assignText("subdir/top.sv", "line1\nline2\n");
+        sm.addLineDirective(SourceLocation(buf.id, 6), 10, "gen.sv", 0);
+        CHECK(sm.getFileName(SourceLocation(buf.id, 6)) == "subdir/gen.sv");
+    }
+
+    // 2. disableProximatePaths = false applies lexically_proximate against CWD.
+    {
+        ScopedCwd cwdGuard(fs::path(findTestDir()) / "basepath");
+        fs::path realCwd = cwdGuard.currentPath;
+
+        SourceManager sm;
+        auto buf = sm.assignText("top.sv", "line1\nline2\n");
+        sm.addLineDirective(SourceLocation(buf.id, 0), 10, getU8Str(realCwd / "inc" / "gen.sv"), 0);
+        CHECK(sm.getFileName(SourceLocation(buf.id, 0)) == getU8Str(fs::path("inc") / "gen.sv"));
+
+        auto buf2 = sm.assignText("top2.sv", "line1\nline2\n");
+        std::string outsideAbs = getU8Str(realCwd.parent_path() / "outside" / "ext.sv");
+        std::string expectedOutside = getU8Str(fs::path(outsideAbs).lexically_proximate(realCwd));
+        sm.addLineDirective(SourceLocation(buf2.id, 0), 20, outsideAbs, 0);
+        CHECK(sm.getFileName(SourceLocation(buf2.id, 0)) == expectedOutside);
+    }
+}

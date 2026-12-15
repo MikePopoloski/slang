@@ -15,7 +15,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -344,6 +343,10 @@ public:
     void addMacroPrefixMapping(const std::filesystem::path& oldPrefix, std::string_view newPrefix);
 
     /// Adds a line directive at the given location.
+    ///
+    /// @warning Not thread safe with concurrent calls to `addLineDirective()`,
+    /// `getLineNumber()`, `getFileName()`, or `getPathForFileMacro()` on the same buffer;
+    /// concurrent calls on distinct buffers are safe.
     void addLineDirective(SourceLocation location, size_t lineNum, std::string_view name,
                           uint8_t level);
 
@@ -416,31 +419,30 @@ public:
 
 private:
     friend struct detail::SourceManagerTestAccess;
-    // The file name set by a `line directive, both as we report it in diagnostics
-    // and as it was written.
-    struct LineDirectiveName {
-        std::string name;
-        std::string writtenName;
-
-        auto operator<=>(const LineDirectiveName&) const = default;
-    };
-
     // Stores information specified in a `line directive, which alters the
     // line number and file name that we report in diagnostics.
     struct LineDirectiveInfo {
-        const LineDirectiveName* fileName; // Owned by lineDirectiveNames
-        size_t lineInFile;                 // Actual file line where directive occurred
-        size_t lineOfDirective;            // Line number set by directive
-        uint8_t level;                     // Level of directive. Either 0, 1, or 2.
+        PathID displayNameID;   // Interned name reported by getFileName() after proximate/filename
+                                // adjustment
+        PathID writtenNameID;   // Interned literal name from the `line directive, matched by
+                                // --macro-prefix-map
+        size_t lineInFile;      // Actual file line where directive occurred
+        size_t lineOfDirective; // Line number set by directive
+        uint8_t level;          // Level of directive. Either 0, 1, or 2.
 
-        LineDirectiveInfo(const LineDirectiveName* fname, size_t lif, size_t lod,
-                          uint8_t level) noexcept :
-            fileName(fname), lineInFile(lif), lineOfDirective(lod), level(level) {}
+        LineDirectiveInfo(PathID did, PathID wid, size_t lif, size_t lod, uint8_t level) noexcept :
+            displayNameID(did), writtenNameID(wid), lineInFile(lif), lineOfDirective(lod),
+            level(level) {}
     };
 
     // Stores a FileEntryRef along with per-inclusion metadata for a file buffer.
     // Many FileInfo entries can reference the same deduplicated FileEntry when a
     // file is included multiple times.
+    //
+    // FileInfo itself fits within 64 bytes on 64-bit release builds:
+    // FileEntryRef (32) + SourceLocation (8) + library (8) + sortKey (4) +
+    // bufferKind (1) + implicit alignment padding (3) + lineDirectives (8).
+    // (SLocEntry = std::variant<FileInfo, ExpansionInfo> adds discriminator/alignment padding.)
     struct FileInfo {
         // Handle to the deduplicated FileEntry and the file path spelling.
         FileEntryRef file;
@@ -457,7 +459,10 @@ private:
         // Classification of this buffer (DesignFile, IncludeFile, LibraryFile, etc.).
         std::atomic<BufferKind> bufferKind{BufferKind::DesignFile};
 
-        std::vector<LineDirectiveInfo> lineDirectives;
+        // Lazily allocated list of `line directives for this buffer (not synchronized for
+        // concurrent same-buffer reads/writes; see addLineDirective()). Kept out-of-line so
+        // the common no-`line case avoids std::vector bloat in FileInfo.
+        std::unique_ptr<std::vector<LineDirectiveInfo>> lineDirectives;
 
         FileInfo() = default;
 
@@ -486,6 +491,10 @@ private:
         // line directive of the given raw line number, or nullptr if there is none.
         const LineDirectiveInfo* getPreviousLineDirective(size_t rawLineNumber) const;
     };
+
+#if !defined(SLANG_DEBUG) && UINTPTR_MAX == UINT64_MAX
+    static_assert(sizeof(FileInfo) <= 64, "FileInfo exceeds single 64-byte cache line");
+#endif
 
     // Instead of a file, this lets a BufferID point to a macro expansion location.
     // This is actually used two different ways; if this is a normal token from a
@@ -517,9 +526,6 @@ private:
     // include directory lists.
     mutable std::shared_mutex includeDirMutex;
 
-    // Protects lineDirectiveNames until line directives switch to PathID interning.
-    mutable std::mutex lineDirectiveNamesMutex;
-
     // Owned internal FileManager handling file loading, deduplication, and path interning.
     // Declared before bufferEntries and lazyProximatePathCache so cached entry pointers
     // and interned views remain valid throughout teardown.
@@ -532,11 +538,6 @@ private:
     // directories for system and user includes
     std::vector<std::filesystem::path> systemDirectories;
     std::vector<std::filesystem::path> userDirectories;
-
-    // uniquified backing memory for file names set by `line directives; a node-based
-    // container so that views handed out by getFileName stay valid as more are added
-    // and as the FileInfo entries that refer to them are moved around.
-    std::set<LineDirectiveName> lineDirectiveNames;
 
     // Map from BufferID to sorted diagnostic directive lists (guarded by diagDirectivesMutex).
     flat_hash_map<BufferID, std::vector<DiagnosticDirectiveInfo>> diagDirectives;
@@ -572,9 +573,6 @@ private:
 
     // Returns the 1-based physical line number for location, ignoring line directives.
     size_t getRawLineNumber(SourceLocation location) const;
-
-    const LineDirectiveInfo* getLineDirectiveImpl(SourceLocation location,
-                                                  const FileInfo& info) const;
 
     // Applies the longest matching macroPrefixMappings entry to path, or returns name unchanged.
     std::string applyMacroPrefixMappings(const std::filesystem::path& path,

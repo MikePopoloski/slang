@@ -103,12 +103,14 @@ size_t SourceManager::getLineNumber(SourceLocation location) const {
 
     auto info = getFileInfo(fileLocation.buffer());
     SLANG_ASSERT(info);
+    if (!info->lineDirectives)
+        return rawLineNumber;
 
     auto lineDirective = info->getPreviousLineDirective(rawLineNumber);
     if (!lineDirective)
         return rawLineNumber;
-    else
-        return lineDirective->lineOfDirective + (rawLineNumber - lineDirective->lineInFile) - 1;
+
+    return lineDirective->lineOfDirective + (rawLineNumber - lineDirective->lineInFile) - 1;
 }
 
 size_t SourceManager::getColumnNumber(SourceLocation location) const {
@@ -183,8 +185,15 @@ std::string_view SourceManager::getFileName(SourceLocation location) const {
     if (!info)
         return "";
 
-    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info))
-        return lineDirective->fileName->name;
+    if (info->lineDirectives) {
+        size_t rawLine = getRawLineNumber(fileLocation);
+        if (auto lineDirective = info->getPreviousLineDirective(rawLine)) {
+            return lineDirective->displayNameID
+                       ? fileManager->getInternedPath(lineDirective->displayNameID)
+                       : ""sv;
+        }
+    }
+
     return disableProximatePaths ? info->file.getPath() : getProximatePath(info->file);
 }
 
@@ -242,12 +251,22 @@ std::string SourceManager::getPathForFileMacro(SourceLocation location) const {
     if (!info)
         return "";
 
-    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info)) {
-        auto fileName = lineDirective->fileName;
-        if (macroPrefixMappings.empty())
-            return fileName->name;
-        return applyMacroPrefixMappings(fs::path(fileName->writtenName).lexically_normal(),
-                                        fileName->name);
+    if (info->lineDirectives) {
+        size_t rawLine = getRawLineNumber(fileLocation);
+        if (auto lineDirective = info->getPreviousLineDirective(rawLine)) {
+            std::string_view displayName = lineDirective->displayNameID
+                                               ? fileManager->getInternedPath(
+                                                     lineDirective->displayNameID)
+                                               : ""sv;
+            if (macroPrefixMappings.empty())
+                return std::string(displayName);
+
+            std::string_view writtenName = lineDirective->writtenNameID
+                                               ? fileManager->getInternedPath(
+                                                     lineDirective->writtenNameID)
+                                               : ""sv;
+            return applyMacroPrefixMappings(fs::path(writtenName).lexically_normal(), displayName);
+        }
     }
 
     std::string_view displayName = disableProximatePaths ? info->file.getPath()
@@ -747,24 +766,36 @@ void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, st
     if (!info)
         return;
 
+    // Preserve upstream `line resolution semantics: when proximate paths are
+    // enabled and linePath is non-empty / not a bare root (has_relative_path()),
+    // make it proximate to the initial CWD; otherwise replace the enclosing
+    // buffer's filename component.
     fs::path full;
-    fs::path linePath = name;
-    std::error_code ec;
-    if (!disableProximatePaths && linePath.has_relative_path())
-        full = linePath.lexically_proximate(fs::current_path(ec));
-    else
+    fs::path linePath(name);
+    const auto& cwd = fileManager->getWorkingDirectory();
+    if (!disableProximatePaths && linePath.has_relative_path()) {
+        full = cwd.empty() ? linePath : linePath.lexically_proximate(cwd);
+    }
+    else {
         full = fs::path(getRawFileName(fileLocation.buffer())).replace_filename(linePath);
+    }
 
     size_t sourceLineNum = getRawLineNumber(fileLocation);
+    std::string fullStr = getU8Str(full);
+    PathID displayNameID = fullStr.empty() ? PathID{} : fileManager->internPath(fullStr);
+    PathID writtenNameID = name.empty() ? PathID{} : fileManager->internPath(name);
 
-    const LineDirectiveName* storedName = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(lineDirectiveNamesMutex);
-        storedName = &*lineDirectiveNames
-                           .emplace(LineDirectiveName{getU8Str(full), std::string(name)})
-                           .first;
+    if (!info->lineDirectives) {
+        // Populate before publishing so a bad_alloc in emplace_back cannot leave
+        // lineDirectives non-null and empty.
+        auto directives = std::make_unique<std::vector<LineDirectiveInfo>>();
+        directives->emplace_back(displayNameID, writtenNameID, sourceLineNum, lineNum, level);
+        info->lineDirectives = std::move(directives);
     }
-    info->lineDirectives.emplace_back(storedName, sourceLineNum, lineNum, level);
+    else {
+        info->lineDirectives->emplace_back(displayNameID, writtenNameID, sourceLineNum, lineNum,
+                                           level);
+    }
 }
 
 void SourceManager::addDiagnosticDirective(SourceLocation location, std::string_view name,
@@ -892,15 +923,6 @@ size_t SourceManager::getRawLineNumber(SourceLocation location) const {
     return line;
 }
 
-const SourceManager::LineDirectiveInfo* SourceManager::getLineDirectiveImpl(
-    SourceLocation location, const FileInfo& info) const {
-    // Avoid computing line offsets if we just need a name of `line-less file
-    if (info.lineDirectives.empty())
-        return nullptr;
-
-    return info.getPreviousLineDirective(getRawLineNumber(location));
-}
-
 std::string SourceManager::applyMacroPrefixMappings(const fs::path& path,
                                                     std::string_view name) const {
     std::optional<std::string_view> replacement;
@@ -952,25 +974,24 @@ void SourceManager::computeLineOffsets(std::string_view buffer, std::vector<size
 
 const SourceManager::LineDirectiveInfo* SourceManager::FileInfo::getPreviousLineDirective(
     size_t rawLineNumber) const {
+    // Callers check lineDirectives != nullptr, and addLineDirective() always populates it.
+    SLANG_ASSERT(lineDirectives && !lineDirectives->empty());
 
-    if (lineDirectives.empty())
-        return nullptr;
-
-    auto it = std::ranges::lower_bound(lineDirectives, rawLineNumber, {},
+    // lower_bound will give us an iterator to the first directive after the
+    // given line.
+    auto it = std::ranges::lower_bound(*lineDirectives, rawLineNumber, {},
                                        &LineDirectiveInfo::lineInFile);
 
-    // lower_bound will give us an iterator to the first directive after the command
-    // let's instead get a pointer to the one right before it
-    if (it == lineDirectives.begin()) {
+    if (it == lineDirectives->begin()) {
         if (it->lineInFile == rawLineNumber)
             return &(*it);
         return nullptr;
     }
     else {
-        if (it == lineDirectives.end()) {
+        if (it == lineDirectives->end()) {
             // Check to see whether the actual last directive is before the
             // given line number
-            if (lineDirectives.back().lineInFile >= rawLineNumber)
+            if (lineDirectives->back().lineInFile >= rawLineNumber)
                 return nullptr;
         }
         return &*(it - 1);
