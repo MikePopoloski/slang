@@ -40,9 +40,79 @@ struct CSTJsonVisitor {
     JsonWriter& writer;
     CSTJsonMode mode;
     const SourceManager* sourceManager;
+    bool includeSourceInfo;
 
-    CSTJsonVisitor(JsonWriter& w, CSTJsonMode m, const SourceManager* sm) :
-        writer(w), mode(m), sourceManager(sm) {}
+    CSTJsonVisitor(JsonWriter& w, CSTJsonMode m, const SourceManager* sm, bool includeSource) :
+        writer(w), mode(m), sourceManager(sm), includeSourceInfo(includeSource) {}
+
+    static bool isValidLoc(SourceLocation loc) {
+        return loc && loc.buffer() != SourceLocation::NoLocation.buffer();
+    }
+
+    SourceLocation clampToBuffer(SourceLocation loc) const {
+        if (!isValidLoc(loc))
+            return SourceLocation::NoLocation;
+
+        auto text = sourceManager->getSourceText(loc.buffer());
+        if (text.empty())
+            return SourceLocation::NoLocation;
+
+        // SourceManager buffers always carry a trailing '\0' sentinel; clamp offsets for
+        // synthetic macro tokens (such as `__FILE__`, stringification, or token pasting)
+        // whose rawText() can extend past the end of the original macro buffer.
+        size_t maxOffset = text.size() - 1;
+        if (loc.offset() > maxOffset)
+            return SourceLocation(loc.buffer(), maxOffset);
+
+        return loc;
+    }
+
+    void writeSourceInfo(const SyntaxNode& node) {
+        if (!includeSourceInfo || !sourceManager)
+            return;
+
+        SourceRange range = node.sourceRange();
+        if (!isValidLoc(range.start()) || !isValidLoc(range.end()))
+            return;
+
+        auto expanded = sourceManager->getFullyExpandedRange(range);
+        auto expandedStart = clampToBuffer(expanded.start());
+        auto expandedEnd = clampToBuffer(expanded.end());
+        if (isValidLoc(expandedStart) && isValidLoc(expandedEnd)) {
+            writer.writeProperty("source_file_start");
+            writer.writeValue(sourceManager->getFileName(expandedStart));
+            writer.writeProperty("source_file_end");
+            writer.writeValue(sourceManager->getFileName(expandedEnd));
+            writer.writeProperty("source_line_start");
+            writer.writeValue(uint64_t(sourceManager->getLineNumber(expandedStart)));
+            writer.writeProperty("source_line_end");
+            writer.writeValue(uint64_t(sourceManager->getLineNumber(expandedEnd)));
+            writer.writeProperty("source_column_start");
+            writer.writeValue(uint64_t(sourceManager->getColumnNumber(expandedStart)));
+            writer.writeProperty("source_column_end");
+            writer.writeValue(uint64_t(sourceManager->getColumnNumber(expandedEnd)));
+        }
+
+        if (sourceManager->isMacroLoc(range.start()) || sourceManager->isMacroLoc(range.end())) {
+            auto original = sourceManager->getFullyOriginalRange(range);
+            auto originalStart = clampToBuffer(original.start());
+            auto originalEnd = clampToBuffer(original.end());
+            if (isValidLoc(originalStart) && isValidLoc(originalEnd)) {
+                writer.writeProperty("source_original_file_start");
+                writer.writeValue(sourceManager->getFileName(originalStart));
+                writer.writeProperty("source_original_file_end");
+                writer.writeValue(sourceManager->getFileName(originalEnd));
+                writer.writeProperty("source_original_line_start");
+                writer.writeValue(uint64_t(sourceManager->getLineNumber(originalStart)));
+                writer.writeProperty("source_original_line_end");
+                writer.writeValue(uint64_t(sourceManager->getLineNumber(originalEnd)));
+                writer.writeProperty("source_original_column_start");
+                writer.writeValue(uint64_t(sourceManager->getColumnNumber(originalStart)));
+                writer.writeProperty("source_original_column_end");
+                writer.writeValue(uint64_t(sourceManager->getColumnNumber(originalEnd)));
+            }
+        }
+    }
 
     template<std::derived_from<SyntaxNode> T>
     void visit(const T& node) {
@@ -50,6 +120,8 @@ struct CSTJsonVisitor {
             writer.startObject();
             writer.writeProperty("kind");
             writer.writeValue(toString(node.kind));
+
+            writeSourceInfo(node);
 
             handle(node);
 
@@ -282,7 +354,7 @@ struct CSTJsonVisitor {
 };
 
 void CSTSerializer::serialize(const SyntaxNode& node, const SourceManager* sourceManager) {
-    CSTJsonVisitor visitor(writer, mode, sourceManager);
+    CSTJsonVisitor visitor(writer, mode, sourceManager, includeSourceInfo);
     node.visit(visitor);
 }
 

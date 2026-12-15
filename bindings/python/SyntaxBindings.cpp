@@ -406,16 +406,19 @@ void registerSyntax(nb::module_& syntax, nb::module_& parsing) {
         .def("__str__", &SyntaxNode::toString)
         .def(
             "to_json",
-            [](const SyntaxNode& self, CSTJsonMode mode, const SourceManager* sourceManager) {
+            [](const SyntaxNode& self, CSTJsonMode mode, const SourceManager* sourceManager,
+               bool includeSourceInfo) {
                 JsonWriter writer;
                 writer.setPrettyPrint(true);
                 CSTSerializer serializer(writer, mode);
+                serializer.setIncludeSourceInfo(includeSourceInfo);
                 serializer.serialize(self, sourceManager);
                 return std::string(writer.view());
             },
             "mode"_a = CSTJsonMode::Full, "sourceManager"_a = nullptr,
-            "Convert this syntax node to JSON string with optional formatting mode and source "
-            "manager");
+            "includeSourceInfo"_a = false,
+            "Convert this syntax node to JSON string with optional formatting mode, source "
+            "manager, and source info");
 
     nb::class_<IncludeMetadata>(m, "IncludeMetadata")
         .def(nb::init<>())
@@ -499,16 +502,17 @@ void registerSyntax(nb::module_& syntax, nb::module_& parsing) {
         .def("validate", &SyntaxTree::validate)
         .def(
             "to_json",
-            [](const SyntaxTree& self, CSTJsonMode mode = CSTJsonMode::Full) {
+            [](const SyntaxTree& self, CSTJsonMode mode, bool includeSourceInfo) {
                 JsonWriter writer;
                 writer.setPrettyPrint(true);
                 CSTSerializer serializer(writer, mode);
+                serializer.setIncludeSourceInfo(includeSourceInfo);
                 serializer.serialize(self);
                 return std::string(writer.view());
             },
-            "mode"_a = CSTJsonMode::Full,
-            "Convert this syntax tree to JSON string with optional formatting "
-            "mode");
+            "mode"_a = CSTJsonMode::Full, "includeSourceInfo"_a = false,
+            "Convert this syntax tree to JSON string with optional formatting mode and source "
+            "info");
 
     nb::class_<CommentHandler> commentHandler(m, "CommentHandler");
     commentHandler.def(nb::init<>())

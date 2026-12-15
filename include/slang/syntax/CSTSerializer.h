@@ -27,6 +27,10 @@ class SLANG_EXPORT CSTSerializer {
 public:
     explicit CSTSerializer(JsonWriter& writer, CSTJsonMode mode = CSTJsonMode::Full);
 
+    /// Sets whether source file, line, and column information should be included
+    /// on syntax nodes in the JSON output (requires a SourceManager).
+    void setIncludeSourceInfo(bool set) { includeSourceInfo = set; }
+
     /// Serialize a syntax tree to JSON
     void serialize(const SyntaxTree& tree);
 
@@ -40,6 +44,7 @@ public:
 private:
     JsonWriter& writer;
     CSTJsonMode mode;
+    bool includeSourceInfo = false;
 };
 
 } // namespace slang::syntax

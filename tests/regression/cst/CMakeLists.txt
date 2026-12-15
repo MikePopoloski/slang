@@ -20,6 +20,24 @@ add_test(
 set_tests_properties(regression_cst_json_roundtrip
                      PROPERTIES DEPENDS regression_cst_json_gen)
 
+# CST JSON round trip test with --cst-json-source-info enabled
+add_test(
+  NAME regression_cst_json_source_info_gen
+  COMMAND
+    slang::driver --cst-json
+    ${CMAKE_CURRENT_BINARY_DIR}/all_cst_source_info.json --cst-json-source-info
+    ${CMAKE_CURRENT_LIST_DIR}/../all.sv "--std=1800-2023")
+
+add_test(
+  NAME regression_cst_json_source_info_roundtrip
+  COMMAND
+    ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/reconstruct_from_json.py
+    ${CMAKE_CURRENT_BINARY_DIR}/all_cst_source_info.json --compare
+    ${CMAKE_CURRENT_LIST_DIR}/../all.sv)
+
+set_tests_properties(regression_cst_json_source_info_roundtrip
+                     PROPERTIES DEPENDS regression_cst_json_source_info_gen)
+
 # CST JSON round trip test focused on preprocessor conditional directives.
 add_test(
   NAME regression_cst_json_conditionals_gen
