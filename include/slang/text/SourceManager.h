@@ -53,6 +53,8 @@ struct SourceManagerTestAccess;
 ///
 /// Path terminology:
 /// - **File path:** Path as opened or registered for a buffer.
+/// - **Canonical path:** Lazily resolved and cached OS canonical path.
+///   Incurs OS filesystem syscalls on first call and ignores `` `line `` directives.
 /// - **Display name:** User-facing name for diagnostics and formatting.
 ///   - Made CWD-relative via std::filesystem::lexically_proximate unless
 ///     setDisableProximatePaths(true) is set.
@@ -102,6 +104,26 @@ public:
     /// Gets the display name for @a buffer, ignoring any line directives ("raw").
     /// Returns a lazily cached proximate path unless `setDisableProximatePaths(true)` is active.
     std::string_view getRawFileName(BufferID buffer) const;
+
+    /// Gets the lazily cached canonical path for @a buffer.
+    ///
+    /// For physical files, resolves the OS canonical path on first call.
+    /// For virtual buffers created via `assignText()` or `assignBuffer()`,
+    /// returns the path supplied at construction (or `<unnamed_bufferN>` if none).
+    ///
+    /// @note The first call for a physical file incurs OS filesystem syscalls.
+    /// @returns The canonical path, or an empty view for macro expansion or invalid buffers.
+    std::string_view getCanonicalPath(BufferID buffer) const;
+
+    /// Gets the lazily cached canonical path for the file containing @a location,
+    /// expanding macro locations.
+    ///
+    /// For physical files, resolves the OS canonical path on first call.
+    /// For virtual buffers, returns the path supplied at construction.
+    ///
+    /// @note The first call for a physical file incurs OS filesystem syscalls.
+    /// @returns The canonical path, or an empty view for invalid locations.
+    std::string_view getCanonicalPath(SourceLocation location) const;
 
     /// Gets the full path of @a buffer, ignoring line directives.
     ///

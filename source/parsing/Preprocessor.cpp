@@ -108,9 +108,9 @@ void Preprocessor::pushSource(SourceBuffer buffer) {
 
     if (!options.keywordMapping.empty()) {
         std::optional<KeywordVersion> bufVersion;
-        auto bufferPath = getU8Str(sourceManager.getFullPath(buffer.id));
+        auto canonicalPath = sourceManager.getCanonicalPath(buffer.id);
         for (auto& [pattern, version] : options.keywordMapping) {
-            if (svGlobMatches(bufferPath, pattern)) {
+            if (svGlobMatches(canonicalPath, pattern)) {
                 bufVersion = version;
                 break;
             }

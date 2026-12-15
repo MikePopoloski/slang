@@ -29,8 +29,14 @@ public:
     /// This is called by the engine when the client is added to it.
     void setEngine(const DiagnosticEngine& engine);
 
-    /// Sets whether displayed filenames for diagnostics should be
-    /// made absolute, or whether to use the relative path.
+    /// @brief Sets whether displayed filenames for diagnostics should use canonical paths.
+    ///
+    /// When enabled, physical file names resolve via `SourceManager::getCanonicalPath()`
+    /// regardless of `SourceManager::setDisableProximatePaths()`. Virtual buffers retain
+    /// their assigned or synthetic names (which may be relative), and `` `line `` directive
+    /// filename remapping is bypassed while `` `line `` line numbers still apply.
+    ///
+    /// @param set If true, display canonical paths; otherwise display proximate/source names.
     void showAbsPaths(bool set) { absPaths = set; }
 
     /// Sets the unit used for displaying column numbers.
@@ -42,7 +48,11 @@ protected:
     ColumnUnit columnUnit = ColumnUnit::Byte;
     bool absPaths = false;
 
-    std::string getFileName(SourceLocation location) const;
+    /// @brief Returns the display file name for @a location.
+    ///
+    /// @param location Source location whose file name to retrieve.
+    /// @returns A non-owning view valid for the lifetime of the associated `SourceManager`.
+    std::string_view getFileName(SourceLocation location) const;
     void getIncludeStack(BufferID buffer, SmallVectorBase<SourceLocation>& stack) const;
     size_t getColumnNumber(SourceLocation location) const;
     static std::string_view getSeverityString(DiagnosticSeverity severity);

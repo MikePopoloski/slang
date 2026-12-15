@@ -250,6 +250,24 @@ std::string_view SourceManager::getProximatePath(FileEntryRef file) const {
     return lazyProximatePathCache.emplace(cacheIdx, interned);
 }
 
+std::string_view SourceManager::getCanonicalPath(BufferID buffer) const {
+    auto info = getFileInfo(buffer);
+    if (!info)
+        return "";
+
+    return fileManager->getCanonicalPath(info->file);
+}
+
+std::string_view SourceManager::getCanonicalPath(SourceLocation location) const {
+    // Guard before getFullyExpandedLoc() so invalid or foreign BufferIDs return ""
+    // cleanly without triggering isMacroLoc()'s debug assertion, matching
+    // getCanonicalPath(BufferID).
+    if (!location || !bufferEntries.find(location.buffer().getId()))
+        return "";
+
+    return getCanonicalPath(getFullyExpandedLoc(location).buffer());
+}
+
 fs::path SourceManager::getFullPath(BufferID buffer) const {
     auto info = getFileInfo(buffer);
     if (!info)

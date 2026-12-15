@@ -17,6 +17,7 @@
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/Diagnostics.h"
 #include "slang/text/Glob.h"
+#include "slang/text/Path.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/OS.h"
 #include "slang/util/String.h"
@@ -257,13 +258,24 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
         return *diagnosticName;
     };
 
+    std::optional<std::string_view> cachedCanonicalPath;
+    std::string normalizedCanonicalPathBuf;
+    auto getCanonicalPath = [&]() {
+        if (!cachedCanonicalPath) {
+            std::string_view raw = sourceManager.getCanonicalPath(location);
+            normalizedCanonicalPathBuf = getU8Str(fs::path(raw).lexically_normal());
+            normalizedCanonicalPathBuf.resize(
+                stripTrailingPathSeparators(normalizedCanonicalPathBuf).size());
+            cachedCanonicalPath = normalizedCanonicalPathBuf;
+        }
+        return *cachedCanonicalPath;
+    };
+
     // Gather hierarchy information if available. Many diagnostics have no
     // associated symbol (parse errors, preprocessor warnings, top-level
     // semantic checks) and therefore cannot be matched by hier-scoped rules
     // at all - only file scope works for those. The unused-waivers report
     // tries to detect this case below and steer users to file scope.
-    auto filePath = sourceManager.getFullPath(buffer);
-    std::optional<std::string> normalizedFilePath;
     std::string hierPath;
     if (diagnostic.symbol) {
         // A symbol detached from the AST (no parent scope) has no meaningful
@@ -278,7 +290,7 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
         if (ruleHasHierScope) {
             OS::printE(fmt::format("[waiver] diag '{}' has no symbol/hier; hier-scoped rules "
                                    "cannot match (file={} line={})\n",
-                                   getDiagnosticName(), getU8Str(filePath),
+                                   getDiagnosticName(), getCanonicalPath(),
                                    sourceManager.getLineNumber(location)));
         }
     }
@@ -315,15 +327,12 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
             rule.scopeMatched = true;
         }
         else {
-            // File-scoped rule: match file path (normalized lazily once per call)
-            if (!normalizedFilePath) {
-                normalizedFilePath = getU8Str(filePath.lexically_normal());
-            }
-
-            bool fileMatch = svGlobMatches(*normalizedFilePath, rule.normalizedPattern);
+            // File-scoped rule: lazily fetch and lexically normalize canonical path once
+            auto canonicalPath = getCanonicalPath();
+            bool fileMatch = svGlobMatches(canonicalPath, rule.normalizedPattern);
             if (waiverDebug) {
                 OS::printE(fmt::format("[waiver] rule {} scope=file glob={} file={} fileMatch={}\n",
-                                       idx, rule.scopeGlob.generic_string(), getU8Str(filePath),
+                                       idx, rule.scopeGlob.generic_string(), canonicalPath,
                                        fileMatch));
             }
             if (!fileMatch)

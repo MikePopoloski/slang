@@ -135,6 +135,11 @@ void registerText(nb::module_& m) {
         .def("getLineNumber", &SourceManager::getLineNumber, "location"_a)
         .def("getFileName", &SourceManager::getFileName, "location"_a)
         .def("getRawFileName", &SourceManager::getRawFileName, "buffer"_a)
+        .def("getCanonicalPath",
+             nb::overload_cast<BufferID>(&SourceManager::getCanonicalPath, nb::const_), "buffer"_a)
+        .def("getCanonicalPath",
+             nb::overload_cast<SourceLocation>(&SourceManager::getCanonicalPath, nb::const_),
+             "location"_a)
         .def("getFullPath", &SourceManager::getFullPath, "buffer"_a)
         .def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
         .def("addMacroPrefixMapping", &SourceManager::addMacroPrefixMapping, "oldPrefix"_a,

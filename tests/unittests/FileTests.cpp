@@ -18,11 +18,13 @@
 
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/Diagnostics.h"
+#include "slang/diagnostics/JsonDiagnosticClient.h"
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/diagnostics/WaiverManager.h"
 #include "slang/parsing/Lexer.h"
 #include "slang/parsing/Preprocessor.h"
 #include "slang/text/Glob.h"
+#include "slang/text/Json.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/BumpAllocator.h"
 #include "slang/util/OS.h"
@@ -503,6 +505,8 @@ TEST_CASE("SourceManager Symlink Deduplication") {
     REQUIRE(!ec);
     CHECK(manager.getFullPath(buffer1->id) == expectedCanon);
     CHECK(manager.getFullPath(buffer2->id) == expectedCanon);
+    CHECK(manager.getCanonicalPath(buffer1->id) == getU8Str(expectedCanon));
+    CHECK(manager.getCanonicalPath(SourceLocation(buffer2->id, 0)) == getU8Str(expectedCanon));
     CHECK(manager.getRawFileName(buffer1->id) != manager.getRawFileName(buffer2->id));
 
     manager.setDisableProximatePaths(true);
@@ -1264,7 +1268,8 @@ TEST_CASE("SourceManager - relative directory probes match absolute virtual head
     CHECK(extraRes->getBufferView() == "`define EXTRA_VIRT 20\n");
 }
 
-TEST_CASE("SourceManager - addUserDirectories anchors to baseCwd") {
+TEST_CASE(
+    "SourceManager - addUserDirectories anchors to baseCwd and getCanonicalPath invalid loc") {
     std::error_code ec;
     fs::path workA = fs::path(findTestDir()) / "basepath";
     fs::path workB = fs::path(findTestDir()) / "library";
@@ -1292,4 +1297,295 @@ TEST_CASE("SourceManager - addUserDirectories anchors to baseCwd") {
     auto relHdrRes = sm.resolveHeader("inner_hdr.svh", SourceLocation(), nullptr, false);
     REQUIRE(relHdrRes.has_value());
     CHECK(relHdrRes->getBufferView().starts_with("`define INNER_VAL 11"));
+
+    // Non-zero invalid BufferID returns empty view from getCanonicalPath(SourceLocation)
+    // without triggering debug assertions.
+    CHECK(sm.getCanonicalPath(SourceLocation(BufferID(999, "invalid"), 0)).empty());
+}
+
+TEST_CASE("SourceManager - getCanonicalPath overloads and lazy __FILE__ fast path") {
+    fs::path physFile = fs::path(findTestDir()) / "library" / "pkg.sv";
+
+    SourceManager sm;
+    CHECK(sm.getCanonicalPath(BufferID()).empty());
+    CHECK(sm.getCanonicalPath(SourceLocation::NoLocation).empty());
+
+    auto buf = sm.readSource(getU8Str(physFile));
+    REQUIRE(buf);
+    auto entryRef = sm.getFileEntryRefForID(buf->id);
+    REQUIRE(entryRef);
+
+    // Without macro prefix mappings, getPathForFileMacro() returns the raw/proximate
+    // name without triggering OS canonicalization on the underlying FileEntry.
+    CHECK(sm.getPathForFileMacro(SourceLocation(buf->id, 0)) == sm.getRawFileName(buf->id));
+
+#if !defined(_WIN32) && !defined(__wasi__)
+    {
+        TempDir tempDir("slang_sm_canon_overloads_test");
+        auto target1 = tempDir.path / "target1.sv";
+        auto target2 = tempDir.path / "target2.sv";
+        auto linkPath = tempDir.path / "lazy_link.sv";
+        std::ofstream(target1, std::ios::binary) << "module t1; endmodule\n";
+        std::ofstream(target2, std::ios::binary) << "module t2; endmodule\n";
+        std::error_code symEc;
+        fs::create_symlink(target1, linkPath, symEc);
+        REQUIRE(!symEc);
+
+        auto linkBuf = sm.readSource(getU8Str(linkPath));
+        REQUIRE(linkBuf);
+        CHECK(sm.getPathForFileMacro(SourceLocation(linkBuf->id, 0)) ==
+              sm.getRawFileName(linkBuf->id));
+
+        // Repoint the symlink after getPathForFileMacro(): because canonicalPath
+        // was not eagerly populated, the first getCanonicalPath() resolves target2.
+        fs::remove(linkPath, symEc);
+        REQUIRE(!symEc);
+        fs::create_symlink(target2, linkPath, symEc);
+        REQUIRE(!symEc);
+        CHECK(sm.getCanonicalPath(linkBuf->id) == getU8Str(fs::weakly_canonical(target2, symEc)));
+    }
+#endif
+
+    // Macro expansion locations resolve to the expansion-site file's canonical path.
+    auto defBuf = sm.assignText("macro_defs.svh", "`define X 1\n");
+    auto expLoc = sm.createExpansionLoc(
+        SourceLocation(defBuf.id, 0),
+        SourceRange(SourceLocation(buf->id, 0), SourceLocation(buf->id, 6)), "X"sv);
+    std::error_code ec;
+    std::string expectedCanon = getU8Str(fs::weakly_canonical(physFile, ec));
+    REQUIRE(!ec);
+    CHECK(sm.getCanonicalPath(expLoc.buffer()).empty());
+    CHECK(sm.getCanonicalPath(expLoc) == expectedCanon);
+    CHECK(sm.getCanonicalPath(buf->id) == expectedCanon);
+}
+
+#if defined(SLANG_USE_THREADS)
+TEST_CASE("SourceManager - concurrent include dirs, getCanonicalPath, and diagnostic directives") {
+    std::error_code ec;
+    fs::path dataDir = findTestDir();
+    fs::path baseDir = dataDir / "basepath";
+
+    const std::vector<fs::path> userDirs = {
+        baseDir / "inc",
+        baseDir / "inner",
+        baseDir / "inner" / "sub_inc",
+        baseDir / "a...b",
+        baseDir / "a...b" / "dots_inc",
+        baseDir / "libs",
+    };
+    const std::vector<fs::path> sysDirs = {
+        baseDir / "sys",    dataDir / "library", dataDir / "nested",
+        dataDir / "system", dataDir / "libtest", dataDir / "waivers",
+    };
+
+    auto mainFile = baseDir / "top.sv";
+    const std::string expectedMainCanon = getU8Str(fs::weakly_canonical(mainFile, ec));
+    REQUIRE(!ec);
+
+    SourceManager sm;
+    auto mainBuf = sm.readSource(getU8Str(mainFile));
+    REQUIRE(mainBuf.has_value());
+
+    constexpr int NumThreads = 12;
+    std::atomic<int> startBarrier{0};
+    std::vector<uint8_t> threadOk(NumThreads, 1);
+    std::vector<std::thread> threads;
+
+    // Seed initial directory so resolveHeader always has work immediately.
+    REQUIRE(!sm.addUserDirectories(getU8Str(userDirs[0])));
+    REQUIRE(!sm.addSystemDirectories(getU8Str(sysDirs[0])));
+
+    for (int t = 0; t < NumThreads; ++t) {
+        threads.emplace_back([&, t]() {
+            startBarrier.fetch_add(1, std::memory_order_acq_rel);
+            while (startBarrier.load(std::memory_order_acquire) < NumThreads)
+                std::this_thread::yield();
+
+            if (t < 2) {
+                for (size_t i = 1; i < userDirs.size(); ++i) {
+                    if (t == 0) {
+                        if (sm.addUserDirectories(getU8Str(userDirs[i])))
+                            threadOk[t] = 0;
+                    }
+                    else {
+                        if (sm.addSystemDirectories(getU8Str(sysDirs[i])))
+                            threadOk[t] = 0;
+                    }
+                }
+            }
+            else if (t < 6) {
+                for (int iter = 0; iter < 40; ++iter) {
+                    auto uRes = sm.resolveHeader("outer_hdr.svh", SourceLocation(), nullptr, false);
+                    auto sRes = sm.resolveHeader("sys_inc.svh", SourceLocation(), nullptr, true);
+                    if (!uRes.has_value() || !sRes.has_value())
+                        threadOk[t] = 0;
+                    if (sm.getCanonicalPath(mainBuf->id) != expectedMainCanon)
+                        threadOk[t] = 0;
+                }
+            }
+            else if (t < 9) {
+                for (int iter = 0; iter < 30; ++iter) {
+                    sm.addDiagnosticDirective(SourceLocation(mainBuf->id,
+                                                             static_cast<size_t>(t * 100 + iter)),
+                                              "unused", DiagnosticSeverity::Ignored);
+                }
+            }
+            else {
+                for (int iter = 0; iter < 30; ++iter) {
+                    size_t seen = 0;
+                    sm.visitDiagnosticDirectives([&](BufferID buf, const auto& infos) {
+                        if (buf == mainBuf->id)
+                            seen += infos.size();
+                    });
+                    (void)seen;
+                }
+            }
+        });
+    }
+
+    for (auto& th : threads)
+        th.join();
+
+    for (int t = 0; t < NumThreads; ++t) {
+        CHECK(threadOk[t] != 0);
+    }
+
+    size_t totalDirectives = 0;
+    sm.visitDiagnosticDirectives([&](BufferID buf, const auto& infos) {
+        if (buf == mainBuf->id)
+            totalDirectives += infos.size();
+    });
+    CHECK(totalDirectives == 90);
+}
+#endif
+
+TEST_CASE("DiagnosticClient - showAbsPaths preserves virtual paths and "
+          "canonicalizes relative files") {
+    fs::path baseDir = fs::path(findTestDir()) / "basepath";
+    auto relFile = baseDir / "supp.sv";
+    auto lineMacroFile = baseDir / "diag_line_macro.sv";
+    auto incWarnFile = baseDir / "diag_inc_warn.svh";
+    auto incTopFile = baseDir / "diag_inc_top.sv";
+
+    std::error_code ec;
+    fs::path canonFile = fs::canonical(relFile, ec);
+    REQUIRE(!ec);
+    fs::path canonLineMacroFile = fs::canonical(lineMacroFile, ec);
+    REQUIRE(!ec);
+    fs::path canonIncWarnFile = fs::canonical(incWarnFile, ec);
+    REQUIRE(!ec);
+    fs::path canonIncTopFile = fs::canonical(incTopFile, ec);
+    REQUIRE(!ec);
+
+    ScopedCwd cwdGuard(baseDir);
+
+    SourceManager sm;
+    // Verify showAbsPaths(true) overrides setDisableProximatePaths(true) on both
+    // TextDiagnosticClient and JsonDiagnosticClient.
+    sm.setDisableProximatePaths(true);
+    auto virtBuf = sm.assignText("virt_diag.sv",
+                                 "module m_virt; logic [3:0] a; logic [1:0] w = a; endmodule\n");
+    auto virtTree = SyntaxTree::fromBuffer(virtBuf, sm);
+    auto relTreeRes = SyntaxTree::fromFile("supp.sv", sm);
+    REQUIRE(relTreeRes.has_value());
+    auto lineMacroTreeRes = SyntaxTree::fromFile("diag_line_macro.sv", sm);
+    REQUIRE(lineMacroTreeRes.has_value());
+    auto incTreeRes = SyntaxTree::fromFile("diag_inc_top.sv", sm);
+    REQUIRE(incTreeRes.has_value());
+
+    Compilation comp;
+    comp.addSyntaxTree(virtTree);
+    comp.addSyntaxTree(*relTreeRes);
+    comp.addSyntaxTree(*lineMacroTreeRes);
+    comp.addSyntaxTree(*incTreeRes);
+
+    DiagnosticEngine engine(sm);
+    const std::vector<std::string> warnOpts = {"width-trunc"};
+    CHECK(engine.setWarningOptions(warnOpts).empty());
+
+    auto textClient = std::make_shared<TextDiagnosticClient>();
+    textClient->showAbsPaths(true);
+    textClient->showColors(false);
+    engine.addClient(textClient);
+
+    auto relTextClient = std::make_shared<TextDiagnosticClient>();
+    relTextClient->showAbsPaths(false);
+    relTextClient->showColors(false);
+    engine.addClient(relTextClient);
+
+    JsonWriter jsonWriter;
+    jsonWriter.startArray();
+    auto jsonClient = std::make_shared<JsonDiagnosticClient>(jsonWriter);
+    jsonClient->showAbsPaths(true);
+    engine.addClient(jsonClient);
+
+    engine.issue(comp.getAllDiagnostics());
+    jsonWriter.endArray();
+    CHECK(engine.getNumWarnings() == 5);
+
+    std::string canonStr = getU8Str(canonFile);
+    std::string canonLmStr = getU8Str(canonLineMacroFile);
+    std::string canonIncWarnStr = getU8Str(canonIncWarnFile);
+    std::string canonIncTopStr = getU8Str(canonIncTopFile);
+    std::string rendered = textClient->getString();
+    CHECK(rendered.find("virt_diag.sv:") != std::string::npos);
+    CHECK(rendered.find(canonStr + ":") != std::string::npos);
+    // Macro expansion warning resolves to canonical file path (line 3), and `line directive is
+    // ignored under showAbsPaths(true) (reports canonical file path instead of remapped_name.sv).
+    CHECK(rendered.find(canonLmStr + ":3:") != std::string::npos);
+    CHECK(rendered.find(canonLmStr + ":101:") != std::string::npos);
+    CHECK(rendered.find("remapped_name.sv:") == std::string::npos);
+    // Include stack renders canonical absolute paths under showAbsPaths(true).
+    CHECK(rendered.find("in file included from " + canonIncTopStr + ":2:") != std::string::npos);
+    CHECK(rendered.find(canonIncWarnStr + ":1:") != std::string::npos);
+
+    // Confirm `line directive is active when showAbsPaths(false).
+    CHECK(relTextClient->getString().find("remapped_name.sv:101:") != std::string::npos);
+
+    auto escapeJson = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size());
+        for (char c : s) {
+            if (c == '\\')
+                out += "\\\\";
+            else
+                out += c;
+        }
+        return out;
+    };
+    std::string_view jsonOut = jsonWriter.view();
+    CHECK(jsonOut.find("\"location\":\"virt_diag.sv:1:") != std::string_view::npos);
+    CHECK(jsonOut.find("\"location\":\"" + escapeJson(canonStr) + ":1:") != std::string_view::npos);
+    CHECK(jsonOut.find("\"location\":\"" + escapeJson(canonLmStr) + ":3:") !=
+          std::string_view::npos);
+    CHECK(jsonOut.find("\"location\":\"" + escapeJson(canonLmStr) + ":101:") !=
+          std::string_view::npos);
+    CHECK(jsonOut.find("\"includeStack\":[\"" + escapeJson(canonIncTopStr) + ":2\"]") !=
+          std::string_view::npos);
+    CHECK(jsonOut.find("\"macroStack\":[{\"name\":\"EMIT_TRUNC\",\"location\":\"" +
+                       escapeJson(canonLmStr) + ":1:") != std::string_view::npos);
+    CHECK(jsonOut.find("\"remapped_name.sv\"") == std::string_view::npos);
+
+    // Direct DiagnosticClient::getFileName(macroLoc) with an unexpanded macro SourceLocation
+    // expands via getCanonicalPath(location) / getFileName(location) cleanly.
+    struct DirectProbeClient : DiagnosticClient {
+        void report(const ReportedDiagnostic&) override {}
+        std::string_view probeFileName(SourceLocation loc) const { return getFileName(loc); }
+    };
+
+    SourceLocation macroLoc;
+    for (BufferID bid : sm.getAllBuffers()) {
+        SourceLocation candidate(bid, 0);
+        if (sm.isMacroLoc(candidate)) {
+            macroLoc = candidate;
+            break;
+        }
+    }
+    REQUIRE(macroLoc);
+    DirectProbeClient probe;
+    probe.setEngine(engine);
+    probe.showAbsPaths(true);
+    CHECK(probe.probeFileName(macroLoc) == canonLmStr);
+    probe.showAbsPaths(false);
+    CHECK(probe.probeFileName(macroLoc) == "diag_line_macro.sv");
 }

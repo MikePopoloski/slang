@@ -1269,3 +1269,61 @@ TEST_CASE("Driver nested -F/-f/-C and parseCommandLine basePath preserve process
         CHECK(fs::current_path(ec) == cwdGuard.currentPath);
     }
 }
+
+TEST_CASE("Driver --map-keyword-version matches dot-segments and symlinks") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    TempDir tempDir("slang_driver_kw_test");
+    fs::path legacyDir = tempDir.path / "legacy";
+    fs::path subDir = tempDir.path / "sub";
+    fs::create_directories(legacyDir, ec);
+    REQUIRE(!ec);
+    fs::create_directories(subDir, ec);
+    REQUIRE(!ec);
+
+    // In 1364-2001 `logic` is an identifier, whereas in 1800-2017 it is a
+    // keyword.
+    fs::path legacyFile = legacyDir / "old.vh";
+    {
+        std::ofstream out(legacyFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "wire logic = 1'b0;\n";
+    }
+
+    fs::path linkFile = subDir / "linked_old.vh";
+    fs::create_symlink(legacyFile, linkFile, ec);
+    const bool hasSymlink = !ec;
+
+    fs::path topFile = subDir / "top.sv";
+    {
+        std::ofstream out(topFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "module m1;\n";
+        out << "`include \"../legacy/old.vh\"\n";
+        out << "endmodule\n";
+        if (hasSymlink) {
+            out << "module m2;\n";
+            out << "`include \"./linked_old.vh\"\n";
+            out << "endmodule\n";
+        }
+    }
+
+    std::string canonPattern = getU8Str(fs::weakly_canonical(legacyDir, ec)) + "/*";
+    REQUIRE(!ec);
+    std::string kwArg = "1364-2001+" + canonPattern;
+    std::string topStr = getU8Str(topFile);
+
+    Driver driver;
+    driver.addStandardArgs();
+    const char* argv[] = {"testfoo",     "--std",       "1800-2017", "--map-keyword-version",
+                          kwArg.c_str(), topStr.c_str()};
+    REQUIRE(driver.parseCommandLine(6, argv));
+    REQUIRE(driver.processOptions());
+    REQUIRE(driver.parseAllSources());
+
+    auto compilation = driver.createCompilation();
+    driver.reportCompilation(*compilation, /* quiet */ true);
+    CHECK(driver.reportDiagnostics(/* quiet */ true));
+    CHECK(driver.diagEngine.getNumErrors() == 0);
+}

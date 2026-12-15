@@ -324,9 +324,9 @@ std::optional<ReportedDiagnosticInfo> DiagnosticEngine::getReportedDiag(
             if (patterns.empty())
                 return false;
 
-            auto path = getU8Str(sourceManager.getFullPath(location.buffer()));
+            auto canonicalPath = sourceManager.getCanonicalPath(location);
             for (auto& pattern : patterns) {
-                if (svGlobMatches(path, pattern))
+                if (svGlobMatches(canonicalPath, pattern))
                     return true;
             }
             return false;
