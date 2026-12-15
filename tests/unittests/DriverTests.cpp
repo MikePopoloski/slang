@@ -12,6 +12,7 @@
 #include "slang/diagnostics/WaiverManager.h"
 #include "slang/driver/Driver.h"
 #include "slang/driver/SourceLoader.h"
+#include "slang/text/ContentCache.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/ScopeGuard.h"
 #include "slang/util/ThreadPool.h"
@@ -1385,3 +1386,439 @@ TEST_CASE("SourceLoader - findBuffer symlink/alias deduplication") {
         }
     }
 }
+
+TEST_CASE("Driver --show-parsed-files prints opened file paths") {
+    auto guard = OS::captureOutput();
+
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "basepath");
+
+    std::string expectedTop = getU8Str(cwdGuard.currentPath / "inner" / "show_parsed_top.sv");
+    std::string expectedInc = getU8Str((cwdGuard.currentPath / "inner") / "../show_parsed_hdr.svh");
+    std::string expectedGuarded = getU8Str((cwdGuard.currentPath / "inner") /
+                                           "../show_parsed_guarded.svh");
+
+    Driver driver;
+    driver.addStandardArgs();
+    const char* argv[] = {"testfoo", "--show-parsed-files", "inner/show_parsed_top.sv"};
+    REQUIRE(driver.parseCommandLine(3, argv));
+    REQUIRE(driver.processOptions());
+    OS::capturedStdout.clear();
+    REQUIRE(driver.parseAllSources());
+
+    CHECK(OS::capturedStdout.find("Parsing design file '" + expectedTop + "'.") !=
+          std::string::npos);
+    CHECK(OS::capturedStdout.find("Parsing include file '" + expectedInc + "'.") !=
+          std::string::npos);
+    CHECK(OS::capturedStdout.find("Parsing include file '" + expectedGuarded + "'.") !=
+          std::string::npos);
+    CHECK(OS::capturedStdout.find("Skipping include file '" + expectedGuarded + "'.") !=
+          std::string::npos);
+    CHECK(OS::capturedStdout.find("Back to file '" + expectedTop + "'.") != std::string::npos);
+}
+
+TEST_CASE("Driver depfiles deduplicate physical headers across path aliases") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    TempDir tempDir("slang_driver_dep_dedup_test");
+    fs::path baseTemp = tempDir.path;
+    fs::path incDir = baseTemp / "inc";
+    fs::create_directories(incDir / "sub", ec);
+    REQUIRE(!ec);
+
+    fs::path hdrFile = incDir / "common.svh";
+    {
+        std::ofstream out(hdrFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "// common header\n";
+    }
+    fs::path symFile = incDir / "sym_common.svh";
+    fs::create_symlink(hdrFile, symFile, ec);
+    const bool hasSymlink = !ec;
+
+    fs::path topFile = baseTemp / "top.sv";
+    {
+        std::ofstream out(topFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        // Include the unnormalized spelling first so depfile emission must
+        // collapse `sub/..` rather than relying on the clean spelling winning.
+        out << "`include \"inc/sub/../common.svh\"\n";
+        out << "`include \"inc/common.svh\"\n";
+        if (hasSymlink) {
+            out << "`include \"inc/sym_common.svh\"\n";
+        }
+        out << "module top; endmodule\n";
+    }
+
+    fs::path incDep = baseTemp / "inc.d";
+    fs::path allDep = baseTemp / "all.d";
+    std::string incDepStr = getU8Str(incDep);
+    std::string allDepStr = getU8Str(allDep);
+    std::string incDirStr = getU8Str(baseTemp);
+    std::string topStr = getU8Str(topFile);
+
+    Driver driver;
+    driver.addStandardArgs();
+    DepFileOptions depOptions;
+    depOptions.includeDepfile = incDepStr;
+    depOptions.allDepfile = allDepStr;
+    const char* argv[] = {"testfoo", "-I", incDirStr.c_str(), topStr.c_str()};
+    REQUIRE(driver.parseCommandLine(4, argv));
+    REQUIRE(driver.processOptions());
+    REQUIRE(driver.parseAllSources());
+
+    auto compilation = driver.createCompilation();
+    driver.reportCompilation(*compilation, /* quiet */ true);
+    driver.writeDepFiles(depOptions);
+    CHECK(driver.reportDiagnostics(/* quiet */ true));
+    CHECK(driver.diagEngine.getNumErrors() == 0);
+
+    auto readLines = [](const fs::path& p) {
+        std::ifstream in(p);
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty())
+                lines.push_back(line);
+        }
+        return lines;
+    };
+    auto readRawLines = [](const fs::path& p) {
+        std::ifstream in(p);
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(in, line))
+            lines.push_back(line);
+        return lines;
+    };
+
+    fs::path canonCwd = fs::weakly_canonical(fs::current_path(ec), ec);
+    REQUIRE(!ec);
+    auto expectedHdr = getU8Str(hdrFile.lexically_proximate(canonCwd));
+    auto incLines = readLines(incDep);
+    auto allLines = readLines(allDep);
+    REQUIRE(incLines.size() == 1);
+    CHECK(incLines[0].find("sub") == std::string::npos);
+    CHECK(fs::path(incLines[0]) == fs::path(incLines[0]).lexically_normal());
+    CHECK(incLines[0] == expectedHdr);
+    CHECK(allLines.size() == 2);
+
+    // writeDepFiles() continues emitting normalized proximate paths even when
+    // setDisableProximatePaths(true) is set on SourceManager.
+    driver.sourceManager.setDisableProximatePaths(true);
+    driver.writeDepFiles(depOptions);
+    auto incLinesDisabled = readLines(incDep);
+    REQUIRE(incLinesDisabled.size() == 1);
+    CHECK(incLinesDisabled[0] == expectedHdr);
+
+    // <symlink_dir>/../common/defs.svh must resolve via canonical path rather than
+    // lexically collapsing link_dir/.. into a nonexistent workspace path, and
+    // symlink-first include order must emit the canonical target path deterministically.
+    {
+        fs::path wsDir = baseTemp / "sym_ws";
+        fs::path realCommon = baseTemp / "real_ip" / "common";
+        fs::path realRtl = baseTemp / "real_ip" / "rtl";
+        fs::create_directories(wsDir, ec);
+        REQUIRE(!ec);
+        fs::create_directories(realCommon, ec);
+        REQUIRE(!ec);
+        fs::create_directories(realRtl, ec);
+        REQUIRE(!ec);
+
+        fs::path defsFile = realCommon / "defs.svh";
+        {
+            std::ofstream out(defsFile, std::ios::binary);
+            REQUIRE(out.is_open());
+            out << "`define SYM_DEP_VAL 7\n";
+        }
+
+        fs::path linkRtl = wsDir / "link_rtl";
+        std::error_code symEc;
+        fs::create_directory_symlink(realRtl, linkRtl, symEc);
+        if (!symEc) {
+            fs::path topSym = wsDir / "top_sym.sv";
+            {
+                std::ofstream out(topSym, std::ios::binary);
+                REQUIRE(out.is_open());
+                out << "`include \"link_rtl/../common/defs.svh\"\n";
+                out << "`include \"" << getU8Str(defsFile) << "\"\n";
+                out << "module top_sym; localparam int X = `SYM_DEP_VAL; endmodule\n";
+            }
+
+            ScopedCwd cwdGuard(wsDir);
+
+            Driver symDriver;
+            symDriver.addStandardArgs();
+            std::string topSymStr = getU8Str(topSym);
+            const char* symArgv[] = {"testfoo", topSymStr.c_str()};
+            REQUIRE(symDriver.parseCommandLine(2, symArgv));
+            REQUIRE(symDriver.processOptions());
+            REQUIRE(symDriver.parseAllSources());
+
+            fs::path symIncDep = wsDir / "sym_inc.d";
+            DepFileOptions symDepOpts;
+            symDepOpts.includeDepfile = getU8Str(symIncDep);
+            symDriver.writeDepFiles(symDepOpts);
+
+            auto symLines = readLines(symIncDep);
+            REQUIRE(symLines.size() == 1);
+            fs::path expectedDefsCanon = fs::weakly_canonical(defsFile, ec);
+            REQUIRE(!ec);
+            std::string expectedDefsProx = getU8Str(
+                expectedDefsCanon.lexically_proximate(cwdGuard.currentPath));
+            CHECK(symLines[0] == expectedDefsProx);
+            CHECK(symLines[0] != "common/defs.svh");
+            CHECK(fs::exists(wsDir / fs::path(symLines[0]), ec));
+        }
+    }
+
+    // Virtual files with dot segments emit normalized paths, and foreign-SourceManager
+    // SyntaxTrees are skipped cleanly without asserting or emitting blank depfile lines.
+    {
+        Driver virtDriver;
+        virtDriver.addStandardArgs();
+        virtDriver.sourceManager.assignText("inc/sub/../virt_hdr.svh", "`define VHDR 1\n");
+        auto vBuf = virtDriver.sourceManager.assignText(
+            "sub/../virt_mod.sv",
+            "`include \"inc/sub/../virt_hdr.svh\"\nmodule virt_mod; endmodule\n");
+        virtDriver.syntaxTrees.push_back(SyntaxTree::fromBuffer(vBuf, virtDriver.sourceManager));
+
+        // Append a tree built with a foreign SourceManager whose BufferIDs are out of range
+        // of virtDriver.sourceManager.
+        SourceManager foreignSm;
+        for (int i = 0; i < 8; ++i)
+            foreignSm.assignText("pad_" + std::to_string(i) + ".sv", "module pad; endmodule\n");
+        foreignSm.assignText("foreign_hdr.svh", "`define FHDR 1\n");
+        auto fBuf = foreignSm.assignText(
+            "foreign_mod.sv", "`include \"foreign_hdr.svh\"\nmodule foreign_mod; endmodule\n");
+        virtDriver.syntaxTrees.push_back(SyntaxTree::fromBuffer(fBuf, foreignSm));
+
+        fs::path vIncDep = baseTemp / "virt_inc.d";
+        fs::path vModDep = baseTemp / "virt_mod.d";
+        DepFileOptions vDepOpts;
+        vDepOpts.includeDepfile = getU8Str(vIncDep);
+        vDepOpts.moduleDepfile = getU8Str(vModDep);
+        virtDriver.writeDepFiles(vDepOpts);
+
+        auto vIncLines = readRawLines(vIncDep);
+        auto vModLines = readRawLines(vModDep);
+        REQUIRE(vIncLines.size() == 1);
+        CHECK(vIncLines[0] == getU8Str(fs::path("inc") / "virt_hdr.svh"));
+        REQUIRE(vModLines.size() == 1);
+        CHECK(vModLines[0] == "virt_mod.sv");
+    }
+
+    // Symlinked CWD still emits clean relative paths (not ../real_ws/... escapes).
+    {
+        fs::path realCwdDir = baseTemp / "real_cwd_ws";
+        fs::path linkCwdDir = baseTemp / "link_cwd_ws";
+        fs::create_directories(realCwdDir, ec);
+        REQUIRE(!ec);
+        {
+            std::ofstream outHdr(realCwdDir / "hdr_cwd.svh", std::ios::binary);
+            REQUIRE(outHdr.is_open());
+            outHdr << "`define CWD_HDR_VAL 1\n";
+            std::ofstream outTop(realCwdDir / "top_cwd.sv", std::ios::binary);
+            REQUIRE(outTop.is_open());
+            outTop << "`include \"hdr_cwd.svh\"\nmodule top_cwd; endmodule\n";
+        }
+
+        std::error_code symEc;
+        fs::create_directory_symlink(realCwdDir, linkCwdDir, symEc);
+        if (!symEc) {
+            // Keep uncanonicalized linkCwdDir as process CWD to test symlinked CWD handling.
+            fs::path origCwd = fs::current_path(ec);
+            REQUIRE(!ec);
+            fs::current_path(linkCwdDir, ec);
+            REQUIRE(!ec);
+            ScopeGuard restoreCwd([&]() {
+                std::error_code restoreEc;
+                fs::current_path(origCwd, restoreEc);
+            });
+
+            Driver linkCwdDriver;
+            linkCwdDriver.addStandardArgs();
+            const char* linkArgv[] = {"testfoo", "top_cwd.sv"};
+            REQUIRE(linkCwdDriver.parseCommandLine(2, linkArgv));
+            REQUIRE(linkCwdDriver.processOptions());
+            REQUIRE(linkCwdDriver.parseAllSources());
+
+            fs::path linkModDep = realCwdDir / "link_mod.d";
+            fs::path linkIncDep = realCwdDir / "link_inc.d";
+            DepFileOptions linkDepOpts;
+            linkDepOpts.moduleDepfile = getU8Str(linkModDep);
+            linkDepOpts.includeDepfile = getU8Str(linkIncDep);
+            linkCwdDriver.writeDepFiles(linkDepOpts);
+
+            auto modLines = readLines(linkModDep);
+            auto incLinesLink = readLines(linkIncDep);
+            REQUIRE(modLines.size() == 1);
+            CHECK(modLines[0] == "top_cwd.sv");
+            REQUIRE(incLinesLink.size() == 1);
+            CHECK(incLinesLink[0] == "hdr_cwd.svh");
+        }
+    }
+}
+
+TEST_CASE("Driver depfiles preserve hard-linked headers while deduplicating aliases") {
+    // Hard links share an OS inode (FileEntry*) but have distinct canonical paths.
+    // Both must be emitted in --Minclude / --Mall (matching prior slang and clang -MM)
+    // so incremental builds remain sound if one link is replaced via unlink+rename,
+    // while symlinks and './' aliases still collapse to a single canonical entry.
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    TempDir tempDir("slang_driver_dep_hardlink_test");
+    fs::path incDir = tempDir.path / "inc";
+    REQUIRE(fs::create_directories(incDir, ec));
+
+    fs::path hdrFile = incDir / "common.svh";
+    {
+        std::ofstream out(hdrFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "// shared header\n";
+    }
+
+    fs::path hardFile = incDir / "hard_common.svh";
+    std::error_code hardEc;
+    fs::create_hard_link(hdrFile, hardFile, hardEc);
+    if (hardEc)
+        return;
+
+    fs::path symFile = incDir / "sym_common.svh";
+    std::error_code symEc;
+    fs::create_symlink(hdrFile, symFile, symEc);
+    const bool hasSymlink = !symEc;
+
+    fs::path topFile = tempDir.path / "top.sv";
+    {
+        std::ofstream out(topFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "`include \"inc/common.svh\"\n";
+        out << "`include \"inc/./common.svh\"\n";
+        if (hasSymlink)
+            out << "`include \"inc/sym_common.svh\"\n";
+        out << "`include \"inc/hard_common.svh\"\n";
+        out << "`include \"inc/./hard_common.svh\"\n";
+        out << "module top; endmodule\n";
+    }
+
+    ScopedCwd cwdGuard(tempDir.path);
+    fs::path incDep = tempDir.path / "inc.d";
+    fs::path allDep = tempDir.path / "all.d";
+    std::string incDirStr = getU8Str(tempDir.path);
+    std::string topStr = getU8Str(topFile);
+
+    Driver driver;
+    driver.addStandardArgs();
+    DepFileOptions depOptions;
+    depOptions.includeDepfile = getU8Str(incDep);
+    depOptions.allDepfile = getU8Str(allDep);
+    const char* argv[] = {"testfoo", "-I", incDirStr.c_str(), topStr.c_str()};
+    REQUIRE(driver.parseCommandLine(4, argv));
+    REQUIRE(driver.processOptions());
+    REQUIRE(driver.parseAllSources());
+
+    auto compilation = driver.createCompilation();
+    driver.reportCompilation(*compilation, /* quiet */ true);
+    driver.writeDepFiles(depOptions);
+    CHECK(driver.reportDiagnostics(/* quiet */ true));
+    CHECK(driver.diagEngine.getNumErrors() == 0);
+
+    auto readLines = [](const fs::path& p) {
+        std::ifstream in(p);
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty())
+                lines.push_back(line);
+        }
+        return lines;
+    };
+
+    const std::string expectedCommon = getU8Str(fs::path("inc") / "common.svh");
+    const std::string expectedHard = getU8Str(fs::path("inc") / "hard_common.svh");
+
+    auto incLines = readLines(incDep);
+    REQUIRE(incLines.size() == 2);
+    CHECK(incLines[0] == expectedCommon);
+    CHECK(incLines[1] == expectedHard);
+
+    auto allLines = readLines(allDep);
+    REQUIRE(allLines.size() == 3);
+    CHECK(allLines[0] == expectedCommon);
+    CHECK(allLines[1] == expectedHard);
+    CHECK(allLines[2] == "top.sv");
+}
+
+#if !defined(_WIN32) && !defined(__wasi__)
+TEST_CASE("Driver pre-parseCommandLine filesVolatile avoids mmap on command files") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    TempDir tempDir("slang_driver_vol_cmd_test");
+    fs::path baseTemp = tempDir.path;
+    fs::create_directories(baseTemp / "sub", ec);
+    REQUIRE(!ec);
+
+    auto srcPath = baseTemp / "top.sv";
+    {
+        std::ofstream out(srcPath, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "module top; endmodule\n";
+    }
+
+    // Exceed max(16 KB, pageSize) with non-page-multiple size so non-volatile
+    // command/libmap reads would otherwise mmap.
+    const std::string pad(65536 + 123, ' ');
+
+    auto nestedCmdPath = baseTemp / "sub" / "nested.f";
+    {
+        std::ofstream out(nestedCmdPath, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.is_open());
+        out << getU8Str(srcPath) << "\n";
+        out << "// " << pad << "\n";
+    }
+
+    auto cmdPath = baseTemp / "large.f";
+    {
+        std::ofstream out(cmdPath, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.is_open());
+        out << "-F sub/nested.f\n";
+        out << "// " << pad << "\n";
+    }
+
+    auto libmapPath = baseTemp / "large.map";
+    {
+        std::ofstream out(libmapPath, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.is_open());
+        out << "library mylib top.sv;\n";
+        out << "// " << pad << "\n";
+    }
+
+    std::string cmdStr = getU8Str(cmdPath);
+    std::string libmapStr = getU8Str(libmapPath);
+    Driver driver;
+    driver.addStandardArgs();
+    driver.sourceManager.setFilesVolatile(true);
+    const char* argv[] = {"testfoo", "-F", cmdStr.c_str(), "--libmap", libmapStr.c_str()};
+    REQUIRE(driver.parseCommandLine(5, argv));
+    CHECK(driver.sourceManager.getFilesVolatile());
+
+    flat_hash_set<std::string> verifiedPaths;
+    for (BufferID buf : driver.sourceManager.getAllBuffers()) {
+        FileEntryRef entry = driver.sourceManager.getFileEntryRefForID(buf);
+        if (!entry)
+            continue;
+        const ContentCache* cache = entry->getContentCache();
+        REQUIRE(cache != nullptr);
+        CHECK(!cache->buffer->isMemoryMapped());
+        verifiedPaths.emplace(driver.sourceManager.getCanonicalPath(buf));
+    }
+    for (const auto& filePath : {cmdPath, nestedCmdPath, libmapPath}) {
+        fs::path canonPath = fs::weakly_canonical(filePath, ec);
+        REQUIRE(!ec);
+        CHECK(verifiedPaths.contains(getU8Str(canonPath)));
+    }
+}
+#endif

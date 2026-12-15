@@ -127,9 +127,14 @@ public:
 
     /// Gets the full path of @a buffer, ignoring line directives.
     ///
+    /// @deprecated Use `getCanonicalPath()` when OS canonicalization is needed, or
+    /// `getRawFileName()` / `getFileEntryRefForID(buffer)` (checking that the handle is
+    /// non-null for file buffers before calling `.getPath()`) to avoid syscalls and
+    /// `std::filesystem::path` allocation.
     /// @returns The canonical path for physical files (or file path when
     /// `setDisableProximatePaths(true)` is active), the assigned or synthetic name for virtual
     /// buffers, or an empty path for macro expansion or invalid buffers.
+    [[deprecated("Use getCanonicalPath(), getRawFileName(), or getFileEntryRefForID() instead")]]
     std::filesystem::path getFullPath(BufferID buffer) const;
 
     /// Gets the file name that the `__FILE__` macro expands to at a given source location.
@@ -380,6 +385,13 @@ public:
     /// Gets whether user-specified include directories (+incdir/-I) are searched before
     /// the local directory of the file containing the include directive.
     bool getIncDirFirst() const { return incDirFirst; }
+
+    /// Sets whether physical files on disk are treated as volatile (bypassing memory mapping
+    /// in favor of copying file contents into memory to avoid SIGBUS on external truncation).
+    void setFilesVolatile(bool set);
+
+    /// Returns true if physical files on disk are treated as volatile.
+    bool getFilesVolatile() const;
 
     /// Adds a mapping that replaces the path prefix @a oldPrefix with @a newPrefix in the
     /// file names that the `__FILE__` macro expands to. If several mappings match, the one

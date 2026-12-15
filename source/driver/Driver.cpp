@@ -27,6 +27,7 @@
 #include "slang/syntax/SyntaxPrinter.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/text/Json.h"
+#include "slang/text/Path.h"
 #include "slang/util/Random.h"
 #include "slang/util/ScopeGuard.h"
 #include "slang/util/String.h"
@@ -936,17 +937,25 @@ void Driver::reportMacros(bool groupByFile) {
     }
 }
 
-static std::string getProximatePathStr(const fs::path& path) {
-    std::error_code ec;
-    auto file = fs::proximate(path, ec);
-    if (ec)
-        file = path;
+static std::string formatDepPath(std::string_view canon, const fs::path& depCwd) {
+    if (canon.empty())
+        return {};
 
-    return getU8Str(file);
+    fs::path normalized = fs::path(canon).lexically_normal();
+    if (isAbsolutePath(canon) && !depCwd.empty()) {
+        return getU8Str(normalized.lexically_proximate(depCwd));
+    }
+    return getU8Str(normalized);
+}
+
+static std::string getDepPath(const SourceManager& sourceManager, const fs::path& depCwd,
+                              BufferID id) {
+    return formatDepPath(sourceManager.getCanonicalPath(id), depCwd);
 }
 
 static std::vector<const SyntaxTree*> getSortedDependencies(
-    Driver& driver, std::span<std::shared_ptr<SyntaxTree>> trees, bool trim) {
+    Driver& driver, std::span<std::shared_ptr<SyntaxTree>> trees, const fs::path& depCwd,
+    bool trim) {
 
     // Map top-level declarations to their containing syntax trees. Keep nested
     // names separately to avoid reporting local or imported references as missing files.
@@ -1008,11 +1017,12 @@ static std::vector<const SyntaxTree*> getSortedDependencies(
                 if (auto missingIt = missingToTree.find(name); missingIt != missingToTree.end()) {
                     auto buffers = missingIt->second->getSourceBufferIds();
                     if (!buffers.empty()) {
-                        Diagnostic note(diag::NoteCommandLine, SourceLocation::NoLocation);
-                        note << fmt::format("referenced in file '{}'",
-                                            getProximatePathStr(
-                                                driver.sourceManager.getFullPath(buffers[0])));
-                        d.addNote(note);
+                        if (auto depPath = getDepPath(driver.sourceManager, depCwd, buffers[0]);
+                            !depPath.empty()) {
+                            Diagnostic note(diag::NoteCommandLine, SourceLocation::NoLocation);
+                            note << fmt::format("referenced in file '{}'", depPath);
+                            d.addNote(note);
+                        }
                     }
                 }
 
@@ -1058,9 +1068,12 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
         return;
     }
 
+    const fs::path& depCwd = sourceManager.getWorkingDirectory();
+
     std::vector<const SyntaxTree*> depTrees;
     if (depOptions.depfileTrim == true || depOptions.depfileSort == true) {
-        depTrees = getSortedDependencies(*this, syntaxTrees, depOptions.depfileTrim == true);
+        depTrees = getSortedDependencies(*this, syntaxTrees, depCwd,
+                                         depOptions.depfileTrim == true);
     }
     else {
         depTrees.reserve(syntaxTrees.size());
@@ -1092,16 +1105,19 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
     };
 
     std::vector<std::string> includePaths;
-    flat_hash_set<fs::path> seenPaths;
+    flat_hash_set<std::string_view> seenCanonPaths;
     if (depOptions.includeDepfile || depOptions.allDepfile) {
         for (auto& tree : depTrees) {
             // The first id is the top-level source file; the rest were pushed
             // via `include directives.
             auto bufferIds = tree->getSourceBufferIds();
             for (size_t i = 1; i < bufferIds.size(); ++i) {
-                auto p = sourceManager.getFullPath(bufferIds[i]);
-                if (!p.empty() && seenPaths.insert(p).second)
-                    includePaths.emplace_back(getProximatePathStr(p));
+                std::string_view canon = sourceManager.getCanonicalPath(bufferIds[i]);
+                if (canon.empty() || !seenCanonPaths.insert(canon).second)
+                    continue;
+
+                if (auto path = formatDepPath(canon, depCwd); !path.empty())
+                    includePaths.push_back(std::move(path));
             }
         }
 
@@ -1114,9 +1130,10 @@ void Driver::writeDepFiles(const DepFileOptions& depOptions) {
         for (auto& tree : depTrees) {
             auto bufferIds = tree->getSourceBufferIds();
             if (!bufferIds.empty()) {
-                auto path = sourceManager.getFullPath(bufferIds.front());
-                if (!path.empty())
-                    modulePaths.emplace_back(getProximatePathStr(path));
+                if (auto path = getDepPath(sourceManager, depCwd, bufferIds.front());
+                    !path.empty()) {
+                    modulePaths.push_back(std::move(path));
+                }
             }
         }
 
@@ -1157,15 +1174,18 @@ bool Driver::parseAllSources(function_ref<void(BufferID, bool, bool)> bufferChan
     if (options.showParsedFiles == true) {
         concurrent_map<size_t, std::vector<std::string>> parsedFiles;
         auto showParsedFilesCB = [&](BufferID buf, bool isBack, bool isSkip) {
-            auto path = getU8Str(sourceManager.getFullPath(buf));
+            FileEntryRef entryRef = sourceManager.getFileEntryRefForID(buf);
+            SLANG_ASSERT(entryRef);
+            auto filePath = entryRef.getPath();
+            SLANG_ASSERT(!filePath.empty());
             std::string msg;
             if (isBack) {
-                msg = fmt::format("Back to file '{}'.\n", path);
+                msg = fmt::format("Back to file '{}'.\n", filePath);
             }
             else {
                 auto kind = bufferKindToStr(sourceManager.getBufferKind(buf));
                 msg = fmt::format("{} {} file '{}'.\n", isSkip ? "Skipping" : "Parsing", kind,
-                                  path);
+                                  filePath);
             }
 
 #if defined(SLANG_USE_THREADS)

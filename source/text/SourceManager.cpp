@@ -54,6 +54,14 @@ const std::filesystem::path& SourceManager::getWorkingDirectory() const {
     return fileManager->getWorkingDirectory();
 }
 
+void SourceManager::setFilesVolatile(bool set) {
+    fileManager->setFilesVolatile(set);
+}
+
+bool SourceManager::getFilesVolatile() const {
+    return fileManager->getFilesVolatile();
+}
+
 namespace {
 
 // Returns a view including the trailing null terminator that Lexer requires

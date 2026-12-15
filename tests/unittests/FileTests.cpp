@@ -503,14 +503,38 @@ TEST_CASE("SourceManager Symlink Deduplication") {
 
     fs::path expectedCanon = fs::weakly_canonical(realFile, ec);
     REQUIRE(!ec);
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     CHECK(manager.getFullPath(buffer1->id) == expectedCanon);
     CHECK(manager.getFullPath(buffer2->id) == expectedCanon);
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
     CHECK(manager.getCanonicalPath(buffer1->id) == getU8Str(expectedCanon));
     CHECK(manager.getCanonicalPath(SourceLocation(buffer2->id, 0)) == getU8Str(expectedCanon));
     CHECK(manager.getRawFileName(buffer1->id) != manager.getRawFileName(buffer2->id));
 
     manager.setDisableProximatePaths(true);
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     CHECK(manager.getFullPath(buffer2->id) == fs::path(getU8Str(symlinkFile)));
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
 }
 
 TEST_CASE("Out-of-directory compilation CWD") {
@@ -873,6 +897,13 @@ TEST_CASE("SourceManager - virtual headers resolve inside populated include dirs
 
     auto h1 = sm.readHeader("virt.svh", SourceLocation(), nullptr, false);
     REQUIRE(h1);
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
     CHECK(sm.getFullPath(h1->id) == virtPath);
 
     auto h2 = sm.readHeader("inc/nested_virt.svh", SourceLocation(), nullptr, false);
@@ -882,6 +913,11 @@ TEST_CASE("SourceManager - virtual headers resolve inside populated include dirs
     auto hSys = sm.readHeader("virt.svh", SourceLocation(), nullptr, true);
     REQUIRE(hSys);
     CHECK(sm.getFullPath(hSys->id) == virtPath);
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
 
     CHECK(!sm.readHeader("no_such_virt.svh", SourceLocation(), nullptr, false));
 
@@ -1813,4 +1849,55 @@ TEST_CASE("Lexer - NewlineEOF on named virtual buffer vs unnamed buffer") {
     while (unnamedLexer.lex().kind != TokenKind::EndOfFile) {
     }
     CHECK(unnamedDiags.empty());
+}
+
+TEST_CASE("SourceManager - path overloads and setFilesVolatile forwarding") {
+    TempDir tempDir("slang_sm_path_volatile_test");
+    fs::path srcPath = tempDir.path / "sample.sv";
+    const std::string payload(65536 + 123, 'x');
+    {
+        std::ofstream out(srcPath, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.is_open());
+        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        out.close();
+    }
+
+    SourceManager sm;
+    CHECK(!sm.getFilesVolatile());
+    sm.setFilesVolatile(true);
+    CHECK(sm.getFilesVolatile());
+
+    std::string strPath = getU8Str(srcPath);
+    std::string_view svPath = strPath;
+    CHECK(!sm.isCached(srcPath));
+    CHECK(!sm.isCached(strPath));
+    CHECK(!sm.isCached(svPath));
+    CHECK(!sm.isCached("not_cached_literal.sv"));
+
+    auto bufRes = sm.readSource(srcPath);
+    REQUIRE(bufRes.has_value());
+    CHECK(sm.isCached(srcPath));
+    CHECK(sm.isCached(strPath));
+    CHECK(sm.isCached(svPath));
+
+    // Verify truncated file on disk does not corrupt or SIGBUS volatile buffer.
+    {
+        std::ofstream out(srcPath, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.is_open());
+        out << "short";
+        out.close();
+    }
+    slang::detail::SourceManagerTestAccess::fileManager(sm).evictAllPhysicalPages();
+    auto text = sm.getSourceText(bufRes->id);
+    REQUIRE(text.size() == payload.size() + 1);
+    CHECK(text.substr(0, payload.size()) == payload);
+    CHECK(text.back() == '\0');
+
+    // Also ensure string literal and std::string readSource overloads compile
+    // cleanly without ambiguity.
+    auto missLiteral = sm.readSource("missing_literal_path.sv");
+    CHECK(!missLiteral.has_value());
+    auto hitString = sm.readSource(strPath);
+    REQUIRE(hitString.has_value());
+    CHECK(hitString->data.data() == bufRes->data.data());
 }

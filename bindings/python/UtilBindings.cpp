@@ -114,8 +114,8 @@ void registerText(nb::module_& m) {
         .def_ro("data", &SourceBuffer::data)
         .def("__bool__", &SourceBuffer::operator bool);
 
-    nb::class_<SourceManager>(m, "SourceManager")
-        .def(nb::init<>())
+    nb::class_<SourceManager> sm(m, "SourceManager");
+    sm.def(nb::init<>())
         .def(
             "addSystemDirectories",
             [](SourceManager& self, std::string_view path, const fs::path& basePath) {
@@ -139,9 +139,21 @@ void registerText(nb::module_& m) {
              nb::overload_cast<BufferID>(&SourceManager::getCanonicalPath, nb::const_), "buffer"_a)
         .def("getCanonicalPath",
              nb::overload_cast<SourceLocation>(&SourceManager::getCanonicalPath, nb::const_),
-             "location"_a)
-        .def("getFullPath", &SourceManager::getFullPath, "buffer"_a)
-        .def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
+             "location"_a);
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    sm.def("getFullPath", &SourceManager::getFullPath, "buffer"_a);
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
+    sm.def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
         .def("addMacroPrefixMapping", &SourceManager::addMacroPrefixMapping, "oldPrefix"_a,
              "newPrefix"_a)
         .def("getColumnNumber", &SourceManager::getColumnNumber, "location"_a)
@@ -203,6 +215,8 @@ void registerText(nb::module_& m) {
         .def("getDisableLocalIncludes", &SourceManager::getDisableLocalIncludes)
         .def("setIncDirFirst", &SourceManager::setIncDirFirst, "set"_a)
         .def("getIncDirFirst", &SourceManager::getIncDirFirst)
+        .def("setFilesVolatile", &SourceManager::setFilesVolatile, "set"_a)
+        .def("getFilesVolatile", &SourceManager::getFilesVolatile)
         .def("addLineDirective", &SourceManager::addLineDirective, "location"_a, "lineNum"_a,
              "name"_a, "level"_a)
         .def("addDiagnosticDirective", &SourceManager::addDiagnosticDirective, "location"_a,

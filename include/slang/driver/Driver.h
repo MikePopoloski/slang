@@ -452,7 +452,11 @@ public:
 
     /// @brief Writes any dependency files that have been requested in @a depOptions.
     ///
+    /// Emits normalized CWD-proximate paths for each parsed module and deduplicated
+    /// include file (independent of `SourceManager::setDisableProximatePaths()`).
     /// If no dependency file outputs are requested this method does nothing.
+    ///
+    /// @param depOptions Configuration specifying output depfile paths and formatting.
     void writeDepFiles(const DepFileOptions& depOptions);
 
     /// @brief Parses all loaded buffers into syntax trees and appends the resulting trees

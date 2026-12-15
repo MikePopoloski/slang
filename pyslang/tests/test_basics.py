@@ -73,6 +73,12 @@ def test_bag():
 
 def test_source_manager(tmp_path):
     sm = SourceManager()
+    assert not sm.getFilesVolatile()
+    sm.setFilesVolatile(True)
+    assert sm.getFilesVolatile()
+    sm.setFilesVolatile(False)
+    assert not sm.getFilesVolatile()
+
     buf = sm.assignText("coolfile.sv", testFile)
 
     filename = sm.getFileName(SourceLocation(buf.id, 0))
