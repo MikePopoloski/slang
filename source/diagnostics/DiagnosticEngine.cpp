@@ -209,6 +209,12 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
     if (severity == DiagnosticSeverity::Ignored)
         return;
 
+    // A diagnostic suppressed by path or waived is never shown,
+    // so it must not count toward the error limit.
+    auto info = getReportedDiag(diagnostic);
+    if (!info)
+        return;
+
     const bool isError = severity == DiagnosticSeverity::Error ||
                          severity == DiagnosticSeverity::Fatal;
     if (isError && errorLimit && numErrors >= errorLimit) {
@@ -221,10 +227,6 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
         issuedOverLimitErr = true;
         return;
     }
-
-    auto info = getReportedDiag(diagnostic);
-    if (!info)
-        return;
 
     ReportedDiagnostic report(std::move(*info), severity);
 
