@@ -577,6 +577,44 @@ TEST_CASE("Test CommandLine -- ignore duplicates") {
     CHECK(foo == 123);
 }
 
+TEST_CASE("Test CommandLine -- command line overrides command files") {
+    // The -f option stands for a command file, parsed the way the driver parses one.
+    struct Parsed {
+        std::optional<int32_t> num;
+        std::optional<TestMode> mode;
+        CommandLine cmdLine;
+        bool ok;
+
+        explicit Parsed(std::string_view args) {
+            cmdLine.add("--num", num, "");
+            cmdLine.addEnum<TestMode, TestMode_traits>("--mode", mode, "");
+            cmdLine.add(
+                "-f",
+                [this](std::string_view) {
+                    CommandLine::ParseOptions options;
+                    options.ignoreProgramName = true;
+                    options.ignoreDuplicates = true;
+                    cmdLine.parse("--num 1 --mode fast"sv, options);
+                    return ""s;
+                },
+                "");
+            ok = cmdLine.parse(args);
+        }
+    };
+
+    for (auto args : {"prog -f x --num 2 --mode slow"sv, "prog --num 2 --mode slow -f x"sv}) {
+        Parsed parsed(args);
+        CHECK(parsed.ok);
+        CHECK(parsed.num == 2);
+        CHECK(parsed.mode == TestMode::Slow);
+    }
+
+    Parsed fileOnly("prog -f x"sv);
+    CHECK(fileOnly.ok);
+    CHECK(fileOnly.num == 1);
+    CHECK(fileOnly.mode == TestMode::Fast);
+}
+
 TEST_CASE("Test CommandLine -- check setIgnoreCommand()") {
     std::optional<int32_t> foo;
 

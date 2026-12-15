@@ -362,7 +362,9 @@ public:
         bool expandEnvVars = false;
 
         /// If set to true, don't issue an error if a duplicate
-        /// argument setter is found.
+        /// argument setter is found. A value set by such a parse is
+        /// replaced by one from a later parse that does not set this,
+        /// which is how the command line overrides a command file.
         bool ignoreDuplicates = false;
 
         /// If set, the command line string is associated with this source buffer,
@@ -427,6 +429,13 @@ private:
         std::string allArgNames;
         std::string group;
         bitmask<CommandLineFlags> flags;
+
+        // Set for a string callback registered by addEnum, which stores a single value.
+        bool isEnum = false;
+
+        // Whether a parse that does not ignore duplicates (the command line, as
+        // opposed to a command file) has given this option a value.
+        bool setOnCommandLine = false;
 
         explicit Option(CommandLine& parent) : parent(parent) {}
 
@@ -521,8 +530,8 @@ private:
         std::optional<SourceLocation> overrideLoc;
     };
 
-    void addInternal(std::string_view name, OptionStorage storage, std::string_view desc,
-                     std::string_view valueName, bitmask<CommandLineFlags> flags);
+    Option& addInternal(std::string_view name, OptionStorage storage, std::string_view desc,
+                        std::string_view valueName, bitmask<CommandLineFlags> flags);
 
     void tokenize(std::string_view argList, const ParseOptions& options, TokenBuilder& builder);
 
@@ -608,7 +617,7 @@ void CommandLine::addEnum(std::string_view name, std::optional<T>& value, std::s
         fullDesc += "Valid options: " + validOptions;
     }
 
-    add(name, parseValue, fullDesc, valueName, flags);
+    addInternal(name, OptionStrCallback(parseValue), fullDesc, valueName, flags).isEnum = true;
 }
 
 } // namespace slang

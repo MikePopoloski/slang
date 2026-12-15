@@ -230,7 +230,7 @@ like any other form of whitespace. Some important features are as follows:
    three styles: $VAR, \$\(VAR), and ${VAR}.
 -  Command files can further include other command files by using -f or -F.
 -  Arguments set in a command file are overridden by anything set on the command line if they would
-   otherwise conflict.
+   otherwise conflict, whether the command file comes before or after them.
 
 @section compilation-units Compilation Units
 
