@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -30,7 +31,8 @@ enum class CommandLineFlags {
     None = 0,
 
     /// The option is for a file path, which should be translated
-    /// relative to the current working directory.
+    /// relative to @a ParseOptions::basePath when set, or the
+    /// current working directory otherwise.
     FilePath = 1,
 
     /// For list options, allow specifying multiple values in
@@ -371,6 +373,10 @@ public:
         /// allowing errors to carry SourceLocation information.
         SourceBuffer sourceBuffer;
 
+        /// Optional base directory used to resolve relative paths passed to
+        /// options marked with @a CommandLineFlags::FilePath.
+        std::optional<std::filesystem::path> basePath;
+
         ParseOptions() {}
     };
 
@@ -441,7 +447,8 @@ private:
 
         bool expectsValue() const;
 
-        void set(std::string_view name, std::string_view value, bool ignoreDup, SourceLocation loc);
+        void set(std::string_view name, std::string_view value, const ParseOptions& options,
+                 SourceLocation loc);
 
     private:
         void set(std::optional<bool>& target, std::string_view name, std::string_view value,

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "Test.h"
+#include <array>
 
 #include "slang/text/SourceManager.h"
 #include "slang/util/CommandLine.h"
+#include "slang/util/String.h"
 
 // Test enum for enum command line option testing using SLANG_ENUM
 #define TM(x) x(Fast) x(Normal) x(Slow) x(VeryDetailedMode)
@@ -768,5 +770,102 @@ TEST_CASE("Test CommandLine -- enum options invalid value with valid prefix") {
         CHECK(errors[0].message ==
               "invalid value 'fast-invalid', valid options are: 'fast', 'normal', "
               "'slow', 'very-detailed-mode'");
+    }
+}
+
+TEST_CASE("Test CommandLine -- ParseOptions::basePath") {
+    std::error_code ec;
+    fs::path testRoot = fs::path(findTestDir());
+    fs::path nestedDir = testRoot / "nested";
+    fs::path relFile = nestedDir / "file.svh";
+    fs::path absFile = testRoot / "test.sv";
+
+    fs::path origCwd = fs::current_path(ec);
+    REQUIRE(!ec);
+
+    std::optional<std::string> relOpt;
+    std::optional<std::string> absOpt;
+    std::optional<std::string> dashOpt;
+    std::optional<std::string> globOpt;
+    std::optional<std::string> rawOpt;
+
+    CommandLine cmdLine;
+    cmdLine.add("--rel-file", relOpt, "Rel file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--abs-file", absOpt, "Abs file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--dash-file", dashOpt, "Dash file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--glob-file", globOpt, "Glob file", "<file>", CommandLineFlags::FilePath);
+    cmdLine.add("--raw-str", rawOpt, "Raw string");
+
+    CommandLine::ParseOptions parseOpts;
+    parseOpts.ignoreProgramName = true;
+    parseOpts.basePath = nestedDir;
+
+    std::string absFileStr = getU8Str(absFile);
+    std::array<std::string_view, 10> args = {"--rel-file",  "file.svh", "--abs-file",  absFileStr,
+                                             "--dash-file", "-",        "--glob-file", ".../foo.sv",
+                                             "--raw-str",   "file.svh"};
+    REQUIRE(cmdLine.parse(args, parseOpts));
+
+    // Process CWD must remain untouched.
+    fs::path postCwd = fs::current_path(ec);
+    REQUIRE(!ec);
+    CHECK(postCwd == origCwd);
+
+    fs::path canonRel = fs::weakly_canonical(relFile, ec);
+    REQUIRE(!ec);
+    fs::path canonAbs = fs::weakly_canonical(absFile, ec);
+    REQUIRE(!ec);
+
+    REQUIRE(relOpt.has_value());
+    CHECK(*relOpt == getU8Str(canonRel));
+    REQUIRE(absOpt.has_value());
+    CHECK(*absOpt == getU8Str(canonAbs));
+    REQUIRE(dashOpt.has_value());
+    CHECK(*dashOpt == "-");
+    REQUIRE(globOpt.has_value());
+    CHECK(*globOpt == ".../foo.sv");
+    REQUIRE(rawOpt.has_value());
+    CHECK(*rawOpt == "file.svh");
+
+    // An engaged empty basePath behaves like std::nullopt and resolves relative to process CWD.
+    {
+        CommandLine::ParseOptions emptyOpts;
+        emptyOpts.ignoreProgramName = true;
+        emptyOpts.basePath = fs::path{};
+
+        std::optional<std::string> cwdRelOpt;
+        CommandLine emptyCmd;
+        emptyCmd.add("--rel-file", cwdRelOpt, "Rel file", "<file>", CommandLineFlags::FilePath);
+        REQUIRE(emptyCmd.parse("--rel-file file.svh", emptyOpts));
+
+        fs::path expectedCwdRel = fs::weakly_canonical(fs::path("file.svh"), ec);
+        REQUIRE(!ec);
+        REQUIRE(cwdRelOpt.has_value());
+        CHECK(*cwdRelOpt == getU8Str(expectedCwdRel));
+    }
+
+    // When weakly_canonical fails (e.g. ELOOP on a cyclic symlink), FilePath falls back to
+    // the basePath-joined path instead of discarding basePath.
+    TempDir tempDir("slang_cl_basepath_test");
+    fs::path loopLink = tempDir.path / "loop";
+    std::error_code symEc;
+    fs::create_symlink("loop", loopLink, symEc);
+    if (!symEc) {
+        std::error_code fallbackEc;
+        fs::path canonLoop = fs::weakly_canonical(loopLink, fallbackEc);
+#if !defined(_WIN32) && !defined(__wasi__)
+        REQUIRE(fallbackEc);
+#endif
+        CommandLine::ParseOptions loopOpts;
+        loopOpts.ignoreProgramName = true;
+        loopOpts.basePath = tempDir.path;
+
+        std::optional<std::string> fallbackOpt;
+        CommandLine fallbackCmd;
+        fallbackCmd.add("--fallback-file", fallbackOpt, "Fallback file", "<file>",
+                        CommandLineFlags::FilePath);
+        REQUIRE(fallbackCmd.parse("--fallback-file loop", loopOpts));
+        REQUIRE(fallbackOpt.has_value());
+        CHECK(*fallbackOpt == getU8Str(fallbackEc ? loopLink : canonLoop));
     }
 }

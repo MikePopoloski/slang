@@ -114,6 +114,35 @@ public:
     fs::path path;
 };
 
+// RAII helper for tests that need a temporary directory cleaned up on exit.
+class TempDir {
+public:
+    explicit TempDir(std::string_view prefix = "slang-test-dir");
+    ~TempDir();
+
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+
+    fs::path path;
+};
+
+// RAII helper that switches process CWD for a test scope and restores it on exit.
+class ScopedCwd {
+public:
+    explicit ScopedCwd(const fs::path& newDir);
+    ~ScopedCwd();
+
+    ScopedCwd(const ScopedCwd&) = delete;
+    ScopedCwd& operator=(const ScopedCwd&) = delete;
+    ScopedCwd(ScopedCwd&&) = delete;
+    ScopedCwd& operator=(ScopedCwd&&) = delete;
+
+    fs::path origPath;
+    fs::path currentPath;
+};
+
 const ModuleDeclarationSyntax& parseModule(const std::string& text);
 const ClassDeclarationSyntax& parseClass(const std::string& text);
 const MemberSyntax& parseMember(const std::string& text);

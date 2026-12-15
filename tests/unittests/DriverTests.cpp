@@ -9,6 +9,7 @@
 
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/diagnostics/WaiverManager.h"
 #include "slang/driver/Driver.h"
 #include "slang/driver/SourceLoader.h"
 #include "slang/text/SourceManager.h"
@@ -918,4 +919,353 @@ TEST_CASE("Driver --diag-json flushes parse diagnostics") {
     CHECK(contains(OS::capturedStdout, "\"severity\": \"error\""));
     CHECK(contains(OS::capturedStdout, "\"code\": \"ExpectedToken\""));
     CHECK(contains(OS::capturedStdout, "broken.sv:1:18"));
+}
+
+TEST_CASE("Driver -F resolves relative include, suppress, and waiver paths") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    fs::path cmdDir = fs::path(findTestDir()) / "basepath";
+    fs::path canonCmdDir = fs::weakly_canonical(cmdDir, ec);
+    REQUIRE(!ec);
+
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "library");
+
+    Driver driver;
+    driver.addStandardArgs();
+
+    DepFileOptions depOptions;
+    driver.cmdLine.add("--Mall,--all-deps", depOptions.allDepfile, "", "<file>",
+                       CommandLineFlags::FilePath);
+    driver.cmdLine.add("--Minclude,--include-deps", depOptions.includeDepfile, "", "<file>",
+                       CommandLineFlags::FilePath);
+    driver.cmdLine.add("--Mmodule,--module-deps", depOptions.moduleDepfile, "", "<file>",
+                       CommandLineFlags::FilePath);
+
+    std::string cmdFileStr = getU8Str(cmdDir / "files.f");
+    const char* argv[] = {"testfoo", "-F", cmdFileStr.c_str()};
+    REQUIRE(driver.parseCommandLine(3, argv));
+
+    CHECK(driver.options.diagJson == getU8Str(canonCmdDir / "diag.json"));
+    CHECK(depOptions.allDepfile == getU8Str(canonCmdDir / "all.d"));
+    CHECK(depOptions.includeDepfile == getU8Str(canonCmdDir / "inc.d"));
+    CHECK(depOptions.moduleDepfile == getU8Str(canonCmdDir / "mod.d"));
+
+    // Clear output file option before processing so the read-only fixture directory is not written.
+    driver.options.diagJson.reset();
+
+    REQUIRE(driver.processOptions());
+    REQUIRE(driver.parseAllSources());
+
+    auto compilation = driver.createCompilation();
+    driver.reportCompilation(*compilation, false);
+    CHECK(driver.reportDiagnostics(false));
+    CHECK(driver.diagEngine.getNumErrors() == 0);
+    CHECK(driver.diagEngine.getNumWarnings() == 0);
+    REQUIRE(driver.diagEngine.getWaiverManager() != nullptr);
+    CHECK(driver.diagEngine.getWaiverManager()->getAppliedCount() == 1);
+    CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+}
+
+TEST_CASE("Driver -C resolves relative unit sources and includes without changing CWD") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    fs::path baseDir = fs::path(findTestDir()) / "basepath";
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "library");
+
+    Driver driver;
+    driver.addStandardArgs();
+
+    std::string unitFileStr = getU8Str(baseDir / "unit.f");
+    const char* argv[] = {"testfoo", "-C", unitFileStr.c_str()};
+    REQUIRE(driver.parseCommandLine(3, argv));
+    CHECK(driver.sourceLoader.getErrors().empty());
+    REQUIRE(driver.processOptions());
+    REQUIRE(driver.parseAllSources());
+
+    auto compilation = driver.createCompilation();
+    driver.reportCompilation(*compilation, false);
+    CHECK(driver.reportDiagnostics(false));
+    CHECK(driver.diagEngine.getNumErrors() == 0);
+    CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+}
+
+TEST_CASE("Driver nested -F/-f/-C and parseCommandLine basePath preserve process CWD") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    fs::path baseDir = fs::path(findTestDir()) / "basepath";
+    fs::path innerDir = baseDir / "inner";
+    fs::path dotsBaseDir = baseDir / "a...b";
+
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "library");
+
+    // 1. Nested -F -> -F, -F -> -f, and relative -y/--libmap without CWD mutation.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        std::string outerStr = getU8Str(baseDir / "outer.f");
+        const char* argv[] = {"testfoo", "-F", outerStr.c_str()};
+        REQUIRE(driver.parseCommandLine(3, argv));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 2. Failing nested -F enters and unwinds commandFileDirGuard so outer entries still resolve.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        std::string outerErrStr = getU8Str(baseDir / "outer_err.f");
+        const char* argv[] = {"testfoo", "-F", outerErrStr.c_str()};
+        CHECK(!driver.parseCommandLine(3, argv));
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+
+        const auto cmdLineErrors = driver.diagEngine.getNumErrors();
+        REQUIRE(cmdLineErrors > 0);
+        CHECK(driver.sourceLoader.getErrors().empty());
+
+        auto filePaths = driver.sourceLoader.getFilePaths();
+        fs::path canonOuterMod = fs::weakly_canonical(baseDir / "outer_mod.sv", ec);
+        REQUIRE(!ec);
+        CHECK(std::ranges::find(filePaths, canonOuterMod) != filePaths.end());
+
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.diagEngine.getNumErrors() == cmdLineErrors);
+    }
+
+    // 3. Nested -C -> -C resolves relative to inner unit file.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        std::string outerUStr = getU8Str(baseDir / "outer_u.f");
+        const char* argv[] = {"testfoo", "-C", outerUStr.c_str()};
+        REQUIRE(driver.parseCommandLine(3, argv));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 4. Direct parseCommandLine(..., parseOptions) honors parseOptions.basePath.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        CommandLine::ParseOptions parseOpts;
+        parseOpts.ignoreProgramName = true;
+        parseOpts.basePath = baseDir;
+        REQUIRE(driver.parseCommandLine("-I inc outer_mod.sv"sv, parseOpts));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 5. C-style parseCommandLine(argc, argv, parseOptions) honors parseOptions.basePath.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        CommandLine::ParseOptions parseOpts;
+        parseOpts.basePath = baseDir;
+        const char* argv[] = {"testfoo", "-I", "inc", "outer_mod.sv"};
+        REQUIRE(driver.parseCommandLine(4, argv, parseOpts));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 6. Direct processCommandFiles(..., makeRelative=false, ..., basePath) honors basePath.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        REQUIRE(driver.processCommandFiles("inner/plain.f", /* makeRelative */ false,
+                                           /* separateUnit */ false, baseDir));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 7. -F inside a directory whose name contains glob metacharacters ("...") does not treat
+    // basePath as a wildcard pattern in addUserDirectories/addSystemDirectories.
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        std::string dotsStr = getU8Str(dotsBaseDir / "dots.f");
+        const char* argv[] = {"testfoo", "-F", dotsStr.c_str()};
+        REQUIRE(driver.parseCommandLine(3, argv));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(driver.sourceManager.addUserDirectories("nonexistent_dir", dotsBaseDir));
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
+
+    // 8. -I ../inc inside a symlinked -F basePath (both canonicalized via -F and
+    // uncanonicalized via ParseOptions::basePath / addUserDirectories) resolves on disk
+    // rather than lexically collapsing <symlink>/.. before filesystem resolution.
+    {
+        TempDir linkRoot("slang_driver_symlink_basepath_test");
+        fs::path linkDir = linkRoot.path / "link_to_inner";
+        std::error_code symEc;
+        fs::create_directory_symlink(innerDir, linkDir, symEc);
+        if (!symEc) {
+            {
+                Driver driver;
+                driver.addStandardArgs();
+                std::string linkF = getU8Str(linkDir / "rel_parent_inc.f");
+                const char* argv[] = {"testfoo", "-F", linkF.c_str()};
+                REQUIRE(driver.parseCommandLine(3, argv));
+                REQUIRE(driver.processOptions());
+                REQUIRE(driver.parseAllSources());
+
+                auto compilation = driver.createCompilation();
+                driver.reportCompilation(*compilation, true);
+                CHECK(driver.reportDiagnostics(true));
+                CHECK(driver.diagEngine.getNumErrors() == 0);
+                CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+            }
+
+#if !defined(_WIN32)
+            // On POSIX, an uncanonicalized symlinked basePath resolves `<symlink>/..`
+            // relative to the symlink target on disk. On Windows, Win32 path parsing
+            // lexically collapses `<symlink>\..` before NTFS evaluates the reparse point.
+            {
+                Driver driver;
+                driver.addStandardArgs();
+                CommandLine::ParseOptions parseOpts;
+                parseOpts.ignoreProgramName = true;
+                parseOpts.basePath = linkDir;
+                REQUIRE(driver.parseCommandLine("-I ../inc ../outer_mod.sv"sv, parseOpts));
+                CHECK(!driver.sourceManager.addUserDirectories("../inc", linkDir));
+                REQUIRE(driver.processOptions());
+                REQUIRE(driver.parseAllSources());
+
+                auto compilation = driver.createCompilation();
+                driver.reportCompilation(*compilation, true);
+                CHECK(driver.reportDiagnostics(true));
+                CHECK(driver.diagEngine.getNumErrors() == 0);
+                CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+            }
+#endif
+        }
+    }
+
+    // 9. Empty patterns with a non-empty basePath are no-ops (must not append basePath
+    // as an include/search directory or enumerate files inside basePath).
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        std::string cmdF = getU8Str(baseDir / "trailing_comma.f");
+        const char* argv[] = {"testfoo", "-F", cmdF.c_str()};
+        REQUIRE(driver.parseCommandLine(3, argv));
+        REQUIRE(driver.processOptions());
+        CHECK(!driver.sourceManager.readHeader("base_hdr.svh", SourceLocation(), nullptr, false, {})
+                   .has_value());
+        CHECK(driver.sourceManager.readHeader("real_hdr.svh", SourceLocation(), nullptr, false, {})
+                  .has_value());
+        CHECK(driver.processCommandFiles("", false, false, baseDir));
+        CHECK(!driver.sourceManager.addUserDirectories("", baseDir));
+        CHECK(!driver.sourceManager.addSystemDirectories("", baseDir));
+        CHECK(!driver.sourceManager.readHeader("base_hdr.svh", SourceLocation(), nullptr, false, {})
+                   .has_value());
+        CHECK(!driver.sourceManager.readHeader("base_hdr.svh", SourceLocation(), nullptr, true, {})
+                   .has_value());
+
+        SourceManager loaderSm;
+        SourceLoader loader(loaderSm);
+        loader.addFiles("", baseDir);
+        loader.addLibraryFiles("mylib", "", baseDir);
+        loader.addSearchDirectories("", baseDir);
+        const std::vector<std::string> emptyPatterns = {""};
+        loader.addSeparateUnit(emptyPatterns, emptyPatterns, {}, "", {}, baseDir);
+        CHECK(!loader.hasFiles());
+        CHECK(loader.loadAndParseSources(Bag()).empty());
+        CHECK(loader.getErrors().empty());
+    }
+
+    // 10. Named -v <lib>=<relpath> resolves relative to -F / ParseOptions::basePath.
+    {
+        {
+            Driver driver;
+            driver.addStandardArgs();
+            std::string cmdF = getU8Str(baseDir / "named_lib.f");
+            const char* argv[] = {"testfoo", "-F", cmdF.c_str()};
+            REQUIRE(driver.parseCommandLine(3, argv));
+            REQUIRE(driver.processOptions());
+            REQUIRE(driver.parseAllSources());
+
+            auto compilation = driver.createCompilation();
+            driver.reportCompilation(*compilation, true);
+            CHECK(driver.reportDiagnostics(true));
+            CHECK(driver.diagEngine.getNumErrors() == 0);
+            CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+        }
+
+        {
+            Driver driver;
+            driver.addStandardArgs();
+            CommandLine::ParseOptions parseOpts;
+            parseOpts.ignoreProgramName = true;
+            parseOpts.basePath = baseDir;
+            REQUIRE(
+                driver.parseCommandLine("-v mylib=libs/lib_mod_file.sv use_named.sv"sv, parseOpts));
+            REQUIRE(driver.processOptions());
+            REQUIRE(driver.parseAllSources());
+
+            auto compilation = driver.createCompilation();
+            driver.reportCompilation(*compilation, true);
+            CHECK(driver.reportDiagnostics(true));
+            CHECK(driver.diagEngine.getNumErrors() == 0);
+            CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+        }
+    }
+
+    // 11. Engaged empty ParseOptions::basePath falls back to process CWD (like std::nullopt).
+    {
+        Driver driver;
+        driver.addStandardArgs();
+        CommandLine::ParseOptions parseOpts;
+        parseOpts.ignoreProgramName = true;
+        parseOpts.basePath = fs::path{};
+        REQUIRE(driver.parseCommandLine("pkg.sv"sv, parseOpts));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, true);
+        CHECK(driver.reportDiagnostics(true));
+        CHECK(driver.diagEngine.getNumErrors() == 0);
+        CHECK(fs::current_path(ec) == cwdGuard.currentPath);
+    }
 }

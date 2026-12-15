@@ -28,6 +28,60 @@ TempFile::~TempFile() {
     fs::remove(path, ec);
 }
 
+TempDir::TempDir(std::string_view prefix) {
+    static std::atomic<unsigned> counter{0};
+    std::error_code ec;
+    fs::path tempRoot = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+
+    fs::path dir = tempRoot / (std::string(prefix) + "-" + std::to_string(OS::getpid()) + "-" +
+                               std::to_string(counter.fetch_add(1, std::memory_order_relaxed)));
+    fs::remove_all(dir, ec);
+    ec.clear();
+    fs::create_directories(dir, ec);
+    REQUIRE(!ec);
+
+    path = std::move(dir);
+    if (auto canon = fs::weakly_canonical(path, ec); !ec)
+        path = std::move(canon);
+}
+
+TempDir::~TempDir() {
+    if (!path.empty()) {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+}
+
+ScopedCwd::ScopedCwd(const fs::path& newDir) {
+    std::error_code ec;
+    origPath = fs::current_path(ec);
+    REQUIRE(!ec);
+
+    fs::path target = fs::weakly_canonical(newDir, ec);
+    if (ec) {
+        ec.clear();
+        target = newDir;
+    }
+
+    fs::current_path(target, ec);
+    REQUIRE(!ec);
+
+    currentPath = fs::current_path(ec);
+    if (ec) {
+        std::error_code restoreEc;
+        fs::current_path(origPath, restoreEc);
+    }
+    REQUIRE(!ec);
+}
+
+ScopedCwd::~ScopedCwd() {
+    if (!origPath.empty()) {
+        std::error_code ec;
+        fs::current_path(origPath, ec);
+    }
+}
+
 #ifndef TEST_DATA_DIR
 #    error "TEST_DATA_DIR is not defined. Please configure with CMake."
 #endif

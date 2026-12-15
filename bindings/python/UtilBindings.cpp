@@ -118,20 +118,20 @@ void registerText(nb::module_& m) {
         .def(nb::init<>())
         .def(
             "addSystemDirectories",
-            [](SourceManager& self, std::string_view path) {
-                auto ec = self.addSystemDirectories(path);
+            [](SourceManager& self, std::string_view path, const fs::path& basePath) {
+                auto ec = self.addSystemDirectories(path, basePath);
                 if (ec)
                     throw fs::filesystem_error("", path, ec);
             },
-            "path"_a)
+            "path"_a, "basePath"_a = "")
         .def(
             "addUserDirectories",
-            [](SourceManager& self, std::string_view path) {
-                auto ec = self.addUserDirectories(path);
+            [](SourceManager& self, std::string_view path, const fs::path& basePath) {
+                auto ec = self.addUserDirectories(path, basePath);
                 if (ec)
                     throw fs::filesystem_error("", path, ec);
             },
-            "path"_a)
+            "path"_a, "basePath"_a = "")
         .def("getLineNumber", &SourceManager::getLineNumber, "location"_a)
         .def("getFileName", &SourceManager::getFileName, "location"_a)
         .def("getRawFileName", &SourceManager::getRawFileName, "buffer"_a)
@@ -188,7 +188,7 @@ void registerText(nb::module_& m) {
                     throw fs::filesystem_error("", path, result.error());
                 return *result;
             },
-            "path"_a, "includedFrom"_a, "library"_a, "isSystemPath"_a)
+            "path"_a, "includedFrom"_a, "library"_a.none(), "isSystemPath"_a)
         .def("isCached", &SourceManager::isCached, "path"_a)
         .def("setDisableProximatePaths", &SourceManager::setDisableProximatePaths, "set"_a)
         .def("setDisableLocalIncludes", &SourceManager::setDisableLocalIncludes, "set"_a)

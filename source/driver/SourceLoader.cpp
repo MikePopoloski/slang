@@ -37,8 +37,8 @@ void SourceLoader::addBuffer(SourceBuffer buffer) {
     fileEntries.emplace_back(buffer);
 }
 
-void SourceLoader::addFiles(std::string_view pattern) {
-    addFilesInternal(pattern, {}, /* isLibraryFile */ false, /* library */ nullptr,
+void SourceLoader::addFiles(std::string_view pattern, const fs::path& basePath) {
+    addFilesInternal(pattern, basePath, /* isLibraryFile */ false, /* library */ nullptr,
                      /* unit */ nullptr,
                      /* expandEnvVars */ false);
 }
@@ -51,16 +51,17 @@ std::vector<std::filesystem::path> SourceLoader::getFilePaths() const {
     return paths;
 }
 
-void SourceLoader::addLibraryFiles(std::string_view libName, std::string_view pattern) {
-    addFilesInternal(pattern, {}, /* isLibraryFile */ true, getOrAddLibrary(libName),
+void SourceLoader::addLibraryFiles(std::string_view libraryName, std::string_view pattern,
+                                   const fs::path& basePath) {
+    addFilesInternal(pattern, basePath, /* isLibraryFile */ true, getOrAddLibrary(libraryName),
                      /* unit */ nullptr,
                      /* expandEnvVars */ false);
 }
 
-void SourceLoader::addSearchDirectories(std::string_view pattern) {
+void SourceLoader::addSearchDirectories(std::string_view pattern, const fs::path& basePath) {
     SmallVector<fs::path> directories;
     std::error_code ec;
-    svGlob({}, pattern, GlobMode::Directories, directories, /* expandEnvVars */ false, ec);
+    svGlob(basePath, pattern, GlobMode::Directories, directories, /* expandEnvVars */ false, ec);
     if (ec) {
         addError(pattern, ec);
         return;
@@ -95,11 +96,12 @@ void SourceLoader::addLibraryMaps(std::string_view pattern, const fs::path& base
 void SourceLoader::addSeparateUnit(std::span<const std::string> filePatterns,
                                    const std::vector<std::string>& includePaths,
                                    std::vector<std::string> defines, const std::string& libraryName,
-                                   std::vector<std::string> warningOptions) {
+                                   std::vector<std::string> warningOptions,
+                                   const fs::path& basePath) {
     std::error_code ec;
     SmallVector<fs::path> includeDirs;
     for (auto& str : includePaths)
-        svGlob({}, str, GlobMode::Directories, includeDirs, /* expandEnvVars */ false, ec);
+        svGlob(basePath, str, GlobMode::Directories, includeDirs, /* expandEnvVars */ false, ec);
 
     auto& unit = unitEntries.emplace_back();
     unit.defines = std::move(defines);
@@ -111,7 +113,7 @@ void SourceLoader::addSeparateUnit(std::span<const std::string> filePatterns,
 
     const bool isLibraryFile = unit.library != nullptr;
     for (auto& pattern : filePatterns) {
-        addFilesInternal(pattern, {}, isLibraryFile, unit.library, &unit,
+        addFilesInternal(pattern, basePath, isLibraryFile, unit.library, &unit,
                          /* expandEnvVars */ false);
     }
 }

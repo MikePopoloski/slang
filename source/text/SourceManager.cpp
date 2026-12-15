@@ -28,25 +28,31 @@ SourceManager::SourceManager() {
     bufferEntries.emplace_back(file);
 }
 
-std::error_code SourceManager::addSystemDirectories(std::string_view pattern) {
+std::error_code SourceManager::addSystemDirectories(std::string_view pattern,
+                                                    const fs::path& basePath) {
     SmallVector<fs::path> dirs;
     std::error_code ec;
-    svGlob({}, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
+    svGlob(basePath, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
 
-    // Note: locking the separate mutex for include dirs here.
-    std::unique_lock<std::shared_mutex> lock(includeDirMutex);
-    systemDirectories.insert(systemDirectories.end(), dirs.begin(), dirs.end());
+    if (!dirs.empty()) {
+        // Note: locking the separate mutex for include dirs here.
+        std::unique_lock<std::shared_mutex> lock(includeDirMutex);
+        systemDirectories.insert(systemDirectories.end(), dirs.begin(), dirs.end());
+    }
     return ec;
 }
 
-std::error_code SourceManager::addUserDirectories(std::string_view pattern) {
+std::error_code SourceManager::addUserDirectories(std::string_view pattern,
+                                                  const fs::path& basePath) {
     SmallVector<fs::path> dirs;
     std::error_code ec;
-    svGlob({}, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
+    svGlob(basePath, pattern, GlobMode::Directories, dirs, /* expandEnvVars */ false, ec);
 
-    // Note: locking the separate mutex for include dirs here.
-    std::unique_lock<std::shared_mutex> lock(includeDirMutex);
-    userDirectories.insert(userDirectories.end(), dirs.begin(), dirs.end());
+    if (!dirs.empty()) {
+        // Note: locking the separate mutex for include dirs here.
+        std::unique_lock<std::shared_mutex> lock(includeDirMutex);
+        userDirectories.insert(userDirectories.end(), dirs.begin(), dirs.end());
+    }
     return ec;
 }
 

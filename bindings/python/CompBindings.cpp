@@ -337,7 +337,13 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
         .def_rw("supportsComments", &CommandLine::ParseOptions::supportComments)
         .def_rw("ignoreProgramName", &CommandLine::ParseOptions::ignoreProgramName)
         .def_rw("expandEnvVars", &CommandLine::ParseOptions::expandEnvVars)
-        .def_rw("ignoreDuplicates", &CommandLine::ParseOptions::ignoreDuplicates);
+        .def_rw("ignoreDuplicates", &CommandLine::ParseOptions::ignoreDuplicates)
+        // Use None (not "") to clear basePath from Python: assigning "" stores an
+        // engaged empty std::filesystem::path, which pathlib.Path("") renders back as Path(".").
+        .def_rw("basePath", &CommandLine::ParseOptions::basePath,
+                "Optional base directory for resolving relative FilePath options. "
+                "Set to None to clear; assigning \"\" stores an empty path that "
+                "pathlib renders as Path(\".\") rather than None.");
 
     nb::enum_<LanguageVersion>(m, "LanguageVersion")
         .value("v1364_2005", LanguageVersion::v1364_2005)
@@ -378,7 +384,7 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
             },
             "arg"_a, "parseOptions"_a = CommandLine::ParseOptions{})
         .def("processCommandFiles", &Driver::processCommandFiles, "fileName"_a, "makeRelative"_a,
-             "separateUnit"_a)
+             "separateUnit"_a, "basePath"_a = "")
         .def("processOptions", &Driver::processOptions, "checkFiles"_a = true)
         .def("runPreprocessor", &Driver::runPreprocessor, "flags"_a)
         .def("reportMacros", &Driver::reportMacros, "groupByFile"_a = false)
@@ -425,14 +431,16 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
 
     nb::class_<SourceLoader> sourceLoader(driver, "SourceLoader");
     sourceLoader.def(nb::init<SourceManager&>(), "sourceManager"_a)
-        .def("addFiles", &SourceLoader::addFiles, "pattern"_a)
-        .def("addLibraryFiles", &SourceLoader::addLibraryFiles, "libraryName"_a, "pattern"_a)
-        .def("addSearchDirectories", &SourceLoader::addSearchDirectories, "pattern"_a)
+        .def("addFiles", &SourceLoader::addFiles, "pattern"_a, "basePath"_a = "")
+        .def("addLibraryFiles", &SourceLoader::addLibraryFiles, "libraryName"_a, "pattern"_a,
+             "basePath"_a = "")
+        .def("addSearchDirectories", &SourceLoader::addSearchDirectories, "pattern"_a,
+             "basePath"_a = "")
         .def("addSearchExtension", &SourceLoader::addSearchExtension, "extension"_a)
         .def("addLibraryMaps", &SourceLoader::addLibraryMaps, "pattern"_a, "basePath"_a,
              "optionBag"_a)
         .def("addSeparateUnit", &SourceLoader::addSeparateUnit, "filePatterns"_a, "includePaths"_a,
-             "defines"_a, "libraryName"_a, "warningOptions"_a)
+             "defines"_a, "libraryName"_a, "warningOptions"_a, "basePath"_a = "")
         .def("loadSources", &SourceLoader::loadSources)
         .def(
             "loadAndParseSources",

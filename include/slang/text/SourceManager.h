@@ -50,16 +50,22 @@ public:
     /// @brief Adds one or more system include directories that match
     /// the given pattern.
     ///
+    /// @param pattern The directory path or glob pattern to add.
+    /// @param basePath Optional base directory against which relative patterns are resolved.
     /// @returns An error code if the given pattern is for an exact path
     /// and that path does not exist or is not a directory.
-    std::error_code addSystemDirectories(std::string_view pattern);
+    std::error_code addSystemDirectories(std::string_view pattern,
+                                         const std::filesystem::path& basePath = {});
 
     /// @brief Adds one or more user include directories that match
     /// the given pattern.
     ///
+    /// @param pattern The directory path or glob pattern to add.
+    /// @param basePath Optional base directory against which relative patterns are resolved.
     /// @returns An error code if the given pattern is for an exact path
     /// and that path does not exist or is not a directory.
-    std::error_code addUserDirectories(std::string_view pattern);
+    std::error_code addUserDirectories(std::string_view pattern,
+                                       const std::filesystem::path& basePath = {});
 
     /// Gets the source line number for a given source location.
     size_t getLineNumber(SourceLocation location) const;

@@ -50,7 +50,8 @@ enum class GlobMode {
 /// '...' to mean recursive directory search.
 ///
 /// @param basePath The path in which to search. If empty, uses the current working directory.
-/// @param pattern The pattern to match against paths
+/// @param pattern The pattern to match against paths. An empty pattern (or one that expands
+///                to empty when @a expandEnvVars is true) is a no-op with @a ec cleared.
 /// @param mode The type of search to perform (either for files or for directories)
 /// @param results The list of paths that matched the given pattern
 /// @param expandEnvVars If true, environment variables references in the pattern will
@@ -65,8 +66,14 @@ SLANG_EXPORT GlobRank svGlob(const std::filesystem::path& basePath, std::string_
                              GlobMode mode, SmallVector<std::filesystem::path>& results,
                              bool expandEnvVars, std::error_code& ec);
 
-/// Checks whether the given path matches the supplied pattern.
-SLANG_EXPORT bool svGlobMatches(const std::filesystem::path& path,
-                                const std::filesystem::path& pattern);
+/// @brief Tests whether a path matches a pattern using SystemVerilog globbing rules.
+///
+/// Inputs should be UTF-8 strings with host-compatible separators (`/` on POSIX,
+/// `/` or `\` on Windows); dot segments and duplicate separators are not normalized.
+///
+/// @param path The normalized path string to test.
+/// @param pattern The glob pattern to match against.
+/// @returns True if @a path matches @a pattern, false otherwise.
+SLANG_EXPORT bool svGlobMatches(std::string_view path, std::string_view pattern);
 
 } // namespace slang

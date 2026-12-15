@@ -199,6 +199,9 @@ SLANG_EXPORT GlobRank svGlob(const fs::path& basePath, std::string_view pattern,
                              SmallVector<fs::path>& results, bool expandEnvVars,
                              std::error_code& ec) {
     ec.clear();
+    if (pattern.empty())
+        return GlobRank::Directory;
+
     if (pattern == "-"sv && mode == GlobMode::Files) {
         // This is interpretted as trying to read stdin.
         results.emplace_back("-");
@@ -225,6 +228,9 @@ SLANG_EXPORT GlobRank svGlob(const fs::path& basePath, std::string_view pattern,
     else {
         patternPath = fs::path(pattern);
     }
+
+    if (patternPath.empty())
+        return GlobRank::Directory;
 
     // Normalize the path to remove duplicate separators, figure out
     // whether we have an absolute path, etc.
@@ -336,8 +342,8 @@ static bool svGlobMatchesInternal(std::string_view path, std::string_view patter
     return pattern.empty() && path.empty();
 }
 
-bool svGlobMatches(const fs::path& path, const fs::path& pattern) {
-    return svGlobMatchesInternal(getU8Str(path), getU8Str(pattern));
+bool svGlobMatches(std::string_view path, std::string_view pattern) {
+    return svGlobMatchesInternal(path, pattern);
 }
 
 } // namespace slang
