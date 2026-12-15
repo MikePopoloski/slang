@@ -189,7 +189,10 @@ void registerText(nb::module_& m) {
                 return *result;
             },
             "path"_a, "includedFrom"_a, "library"_a.none(), "isSystemPath"_a)
-        .def("isCached", &SourceManager::isCached, "path"_a)
+        .def(
+            "isCached",
+            [](const SourceManager& self, const fs::path& path) { return self.isCached(path); },
+            "path"_a)
         .def("setDisableProximatePaths", &SourceManager::setDisableProximatePaths, "set"_a)
         .def("setDisableLocalIncludes", &SourceManager::setDisableLocalIncludes, "set"_a)
         .def("getDisableLocalIncludes", &SourceManager::getDisableLocalIncludes)

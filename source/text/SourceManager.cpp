@@ -7,26 +7,65 @@
 //------------------------------------------------------------------------------
 #include "slang/text/SourceManager.h"
 
+#include "FileManager.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <expected.hpp>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "slang/diagnostics/Diagnostics.h"
 #include "slang/text/CharInfo.h"
+#include "slang/text/ContentCache.h"
+#include "slang/text/FileEntry.h"
 #include "slang/text/Glob.h"
-#include "slang/util/OS.h"
+#include "slang/text/Path.h"
+#include "slang/text/SourceLocation.h"
 #include "slang/util/SmallMap.h"
+#include "slang/util/SmallVector.h"
 #include "slang/util/String.h"
+#include "slang/util/Util.h"
 
 namespace fs = std::filesystem;
 
 namespace slang {
 
-static const fs::path emptyPath;
-
-SourceManager::SourceManager() {
+SourceManager::SourceManager() : fileManager(std::make_unique<FileManager>()) {
     // add a dummy entry to the start of the directory list so that our file IDs line up
     FileInfo file;
     bufferEntries.emplace_back(std::move(file));
 }
+
+SourceManager::~SourceManager() = default;
+
+const std::filesystem::path& SourceManager::getWorkingDirectory() const {
+    return fileManager->getWorkingDirectory();
+}
+
+namespace {
+
+// Returns a view including the trailing null terminator that Lexer requires
+// inside SourceBuffer::data. Safe because MemoryBuffer guarantees a '\0' byte
+// immediately past getBufferSize().
+std::string_view getNullTerminatedText(FileEntryRef file) {
+    SLANG_ASSERT(file && file.isOpen());
+    const ContentCache* cache = file->getContentCache();
+    return {cache->buffer->getBufferStart(), cache->buffer->getBufferSize() + 1};
+}
+
+} // namespace
 
 std::error_code SourceManager::addSystemDirectories(std::string_view pattern,
                                                     const fs::path& basePath) {
@@ -74,14 +113,14 @@ size_t SourceManager::getLineNumber(SourceLocation location) const {
 
 size_t SourceManager::getColumnNumber(SourceLocation location) const {
     auto info = getFileInfo(location.buffer());
-    if (!info || !info->data)
+    if (!info)
         return 0;
 
     // walk backward to find start of line
-    auto fd = info->data;
+    auto buffer = info->file.getBufferView();
     size_t lineStart = location.offset();
-    SLANG_ASSERT(lineStart < fd->mem.size());
-    while (lineStart > 0 && fd->mem[lineStart - 1] != '\n' && fd->mem[lineStart - 1] != '\r')
+    SLANG_ASSERT(lineStart <= buffer.size());
+    while (lineStart > 0 && buffer[lineStart - 1] != '\n' && buffer[lineStart - 1] != '\r')
         lineStart--;
 
     return location.offset() - lineStart + 1;
@@ -89,39 +128,39 @@ size_t SourceManager::getColumnNumber(SourceLocation location) const {
 
 size_t SourceManager::getDisplayColumnNumber(SourceLocation location) const {
     auto info = getFileInfo(location.buffer());
-    if (!info || !info->data)
+    if (!info)
         return 0;
 
     // walk backward to find start of line
-    auto fd = info->data;
+    auto buffer = info->file.getBufferView();
     const size_t targetOffset = location.offset();
     size_t byteOffset = targetOffset;
-    SLANG_ASSERT(byteOffset < fd->mem.size());
-    while (byteOffset > 0 && fd->mem[byteOffset - 1] != '\n' && fd->mem[byteOffset - 1] != '\r')
+    SLANG_ASSERT(byteOffset <= buffer.size());
+    while (byteOffset > 0 && buffer[byteOffset - 1] != '\n' && buffer[byteOffset - 1] != '\r')
         byteOffset--;
 
     // Calculate display column by walking forward from line start
     size_t displayColumn = 0;
     while (byteOffset < targetOffset) {
-        if (fd->mem[byteOffset] == '\t') {
+        if (buffer[byteOffset] == '\t') {
             // Expand tab to next 8-column boundary
             displayColumn = (displayColumn / 8 + 1) * 8;
             byteOffset++;
         }
         else {
             // Try to decode UTF-8 character
-            const auto data = fd->mem.data() + byteOffset;
+            const auto data = buffer.data() + byteOffset;
             int error;
             uint32_t codepoint;
             int unused;
 
-            if (byteOffset + 4 <= fd->mem.size()) {
+            if (byteOffset + 4 <= buffer.size()) {
                 auto next = utf8Decode(data, &codepoint, &error, unused);
                 byteOffset += size_t(next - data);
             }
             else {
                 char buf[4] = {};
-                auto spaceLeft = fd->mem.size() - byteOffset;
+                auto spaceLeft = buffer.size() - byteOffset;
                 memcpy(buf, data, spaceLeft);
 
                 auto next = utf8Decode(buf, &codepoint, &error, unused);
@@ -141,42 +180,93 @@ size_t SourceManager::getDisplayColumnNumber(SourceLocation location) const {
 std::string_view SourceManager::getFileName(SourceLocation location) const {
     SourceLocation fileLocation = getFullyExpandedLoc(location);
     auto info = getFileInfo(fileLocation.buffer());
-    if (!info || !info->data)
+    if (!info)
         return "";
 
     if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info))
         return lineDirective->fileName->name;
-    return info->data->name;
+    return disableProximatePaths ? info->file.getPath() : getProximatePath(info->file);
 }
 
 std::string_view SourceManager::getRawFileName(BufferID buffer) const {
     auto info = getFileInfo(buffer);
-    if (!info || !info->data)
+    if (!info)
         return "";
 
-    return info->data->name;
+    return disableProximatePaths ? info->file.getPath() : getProximatePath(info->file);
 }
 
-const fs::path& SourceManager::getFullPath(BufferID buffer) const {
-    auto info = getFileInfo(buffer);
-    if (!info || !info->data)
-        return emptyPath;
+std::string_view SourceManager::getProximatePath(FileEntryRef file) const {
+    std::string_view fileEntryPath = file.getPath();
 
-    return info->data->fullPath;
+    // fileEntryPath is already interned in fileManager, so lookupPathID()
+    // resolves its PathID via the lock-free TLS/lookup fast path.
+    PathID pathID = fileManager->lookupPathID(fileEntryPath);
+    SLANG_ASSERT(pathID);
+
+    // PathID(0) is reserved as invalid, so valid IDs map to 0-based cache slots.
+    const size_t cacheIdx = pathID.getId() - 1;
+    if (const auto* cached = lazyProximatePathCache.find(cacheIdx)) {
+        return *cached;
+    }
+
+    // Clean redundant '.' segments and make absolute paths CWD-proximate once
+    // per unique PathID without filesystem syscalls, preserving '..' components
+    // so '<symlink>/..' paths remain valid on POSIX (matching Clang); intern
+    // the result so the returned string_view lives for the lifetime of fileManager.
+    fs::path normalized = removeSingleDots(fs::path(fileEntryPath));
+    const auto& cwd = fileManager->getWorkingDirectory();
+    std::string result = (isAbsolutePath(fileEntryPath) && !cwd.empty())
+                             ? getU8Str(normalized.lexically_proximate(cwd))
+                             : getU8Str(normalized);
+    result.resize(stripTrailingPathSeparators(result).size());
+    SLANG_ASSERT(!result.empty());
+    std::string_view interned = (result == fileEntryPath) ? fileEntryPath
+                                                          : fileManager->getInternedPath(result);
+    return lazyProximatePathCache.emplace(cacheIdx, interned);
+}
+
+fs::path SourceManager::getFullPath(BufferID buffer) const {
+    auto info = getFileInfo(buffer);
+    if (!info)
+        return {};
+
+    std::string_view path = disableProximatePaths ? info->file.getPath()
+                                                  : fileManager->getCanonicalPath(info->file);
+    return fs::path(path);
 }
 
 std::string SourceManager::getPathForFileMacro(SourceLocation location) const {
     SourceLocation fileLocation = getFullyExpandedLoc(location);
     auto info = getFileInfo(fileLocation.buffer());
-    if (!info || !info->data)
+    if (!info)
         return "";
 
     if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info)) {
         auto fileName = lineDirective->fileName;
+        if (macroPrefixMappings.empty())
+            return fileName->name;
         return applyMacroPrefixMappings(fs::path(fileName->writtenName).lexically_normal(),
                                         fileName->name);
     }
-    return applyMacroPrefixMappings(info->data->fullPath, info->data->name);
+
+    std::string_view displayName = disableProximatePaths ? info->file.getPath()
+                                                         : getProximatePath(info->file);
+    if (macroPrefixMappings.empty())
+        return std::string(displayName);
+
+    std::string_view matchTarget = disableProximatePaths
+                                       ? info->file.getPath()
+                                       : fileManager->getCanonicalPath(info->file);
+    return applyMacroPrefixMappings(fs::path(matchTarget), displayName);
+}
+
+FileEntryRef SourceManager::getFileEntryRefForID(BufferID buffer) const {
+    auto info = getFileInfo(buffer);
+    if (!info)
+        return {};
+
+    return info->file;
 }
 
 SourceLocation SourceManager::getIncludedFrom(BufferID buffer) const {
@@ -406,11 +496,10 @@ SourceLocation SourceManager::getFileLoc(SourceLocation location) const {
 
 std::string_view SourceManager::getSourceText(BufferID buffer) const {
     auto info = getFileInfo(buffer);
-    if (!info || !info->data)
+    if (!info)
         return "";
 
-    auto fd = info->data;
-    return std::string_view(fd->mem.data(), fd->mem.size());
+    return getNullTerminatedText(info->file);
 }
 
 std::string_view SourceManager::getSourceLine(SourceLocation location) const {
@@ -460,13 +549,9 @@ SourceLocation SourceManager::createExpansionLoc(SourceLocation originalLoc,
     return SourceLocation(BufferID(static_cast<uint32_t>(idx), macroName), 0);
 }
 
-SourceBuffer SourceManager::assignText(std::string_view text, SourceLocation includedFrom,
-                                       const SourceLibrary* library) {
-    return assignText("", text, includedFrom, library);
-}
-
-SourceBuffer SourceManager::assignText(std::string_view path, std::string_view text,
-                                       SourceLocation includedFrom, const SourceLibrary* library) {
+static FileEntryRef createVirtualFileEntry(FileManager& fileManager,
+                                           std::atomic<uint32_t>& unnamedBufferCount,
+                                           std::string_view path, std::string_view text) {
     std::string temp;
     if (path.empty()) {
         using namespace std::literals;
@@ -474,122 +559,177 @@ SourceBuffer SourceManager::assignText(std::string_view path, std::string_view t
         path = temp;
     }
 
-    SmallVector<char> buffer;
-    buffer.insert(buffer.end(), text.begin(), text.end());
-    if (buffer.empty() || buffer.back() != '\0')
-        buffer.push_back('\0');
-
-    return assignBuffer(path, std::move(buffer), includedFrom, library);
-}
-
-SourceBuffer SourceManager::assignBuffer(std::string_view bufferPath, SmallVector<char>&& buffer,
-                                         SourceLocation includedFrom,
-                                         const SourceLibrary* library) {
-    // first see if we have this file cached
-    fs::path path(bufferPath);
-    auto pathStr = getU8Str(path);
-    {
-        std::shared_lock<std::shared_mutex> lock(mutex);
-        auto it = lookupCache.find(pathStr);
-        if (it != lookupCache.end()) {
-            SLANG_THROW(std::runtime_error(
-                "Buffer with the given path has already been assigned to the source manager"));
-        }
+    // FileManager::createVirtualFile() checks seenEntries before allocating a
+    // buffer and returns std::errc::file_exists on duplicate or racing paths.
+    auto refRes = fileManager.createVirtualFile(path, text);
+    if (!refRes.has_value()) {
+        // Non-empty virtual paths can only fail creation on a duplicate path collision.
+        SLANG_ASSERT(refRes.error() == std::errc::file_exists);
+        SLANG_THROW(std::runtime_error("Buffer with the given path has already been "
+                                       "assigned to the source manager"));
     }
 
-    return cacheBuffer(std::move(path), std::move(pathStr), includedFrom, library, UINT32_MAX,
-                       std::move(buffer));
+    return *refRes;
 }
 
-SourceManager::BufferOrError SourceManager::readSource(const fs::path& path,
+SourceBuffer SourceManager::assignText(std::string_view text, SourceLocation includedFrom,
+                                       const SourceLibrary* library) {
+    return assignText(""sv, text, includedFrom, library);
+}
+
+SourceBuffer SourceManager::assignText(std::string_view path, std::string_view text,
+                                       SourceLocation includedFrom, const SourceLibrary* library) {
+    auto fileRef = createVirtualFileEntry(*fileManager, unnamedBufferCount, path, text);
+    return createBuffer(fileRef, includedFrom, library, UINT32_MAX);
+}
+
+SourceBuffer SourceManager::assignBuffer(std::string_view path, SmallVector<char>&& buffer,
+                                         SourceLocation includedFrom,
+                                         const SourceLibrary* library) {
+    auto fileRef = createVirtualFileEntry(*fileManager, unnamedBufferCount, path,
+                                          std::string_view(buffer.data(), buffer.size()));
+    buffer.clear();
+    return createBuffer(fileRef, includedFrom, library, UINT32_MAX);
+}
+
+SourceManager::BufferOrError SourceManager::readSource(std::string_view path,
                                                        const SourceLibrary* library,
                                                        uint32_t sortKey) {
-    return openCached(path, SourceLocation(), library, sortKey);
+    if (path.empty())
+        return nonstd::make_unexpected(std::make_error_code(std::errc::no_such_file_or_directory));
+
+    auto refRes = openCachedRef(path);
+    if (!refRes)
+        return nonstd::make_unexpected(refRes.error());
+
+    return createBuffer(*refRes, SourceLocation(), library, sortKey);
 }
 
 SourceManager::BufferOrError SourceManager::readHeader(
     std::string_view path, SourceLocation includedFrom, const SourceLibrary* library,
     bool isSystemPath, std::span<std::filesystem::path const> additionalIncludePaths) {
 
+    if (path.empty())
+        return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
+
     // if the header is specified as an absolute path, just do a straight lookup
-    SLANG_ASSERT(!path.empty());
-    fs::path p = path;
-    if (p.is_absolute())
-        return openCached(p, includedFrom, library);
+    if (isAbsolutePath(path)) {
+        if (fileManager->hasVirtualFiles()) {
+            if (auto cached = fileManager->lookupVirtualFile("", path))
+                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
+        }
+        auto refRes = openCachedRef(path);
+        if (!refRes)
+            return nonstd::make_unexpected(refRes.error());
+        return createBuffer(*refRes, includedFrom, library, UINT32_MAX);
+    }
+
+    auto tryOpenDir = [&](std::string_view dirPath) -> std::optional<BufferOrError> {
+        if (dirPath.empty())
+            return std::nullopt;
+        if (fileManager->hasVirtualFiles()) {
+            if (auto cached = fileManager->lookupVirtualFile(dirPath, path))
+                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
+        }
+        auto res = openCachedRef(dirPath, path);
+        if (res)
+            return createBuffer(*res, includedFrom, library, UINT32_MAX);
+        return std::nullopt;
+    };
 
     // system path lookups only look in system directories
     if (isSystemPath) {
-        // Separate lock for the include dirs here so that we can iterate
-        // over them without having to make a copy. It's unlikely that the
-        // list is being modified while we're reading headers anyway.
         std::shared_lock<std::shared_mutex> includeDirLock(includeDirMutex);
         for (auto& d : systemDirectories) {
-            auto result = openCached(d / p, includedFrom, library);
-            if (result)
-                return result;
+            if (auto res = tryOpenDir(getU8Str(d)))
+                return *res;
         }
         return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
     }
 
-    // Determine the local (relative-to-current-file) directory, used below.
-    const fs::path* currFileDir = nullptr;
-    if (!disableLocalIncludes) {
+    auto tryLocal = [&]() -> std::optional<BufferOrError> {
+        if (disableLocalIncludes || !includedFrom)
+            return std::nullopt;
         auto fileLoc = getFullyExpandedLoc(includedFrom);
         auto info = getFileInfo(fileLoc.buffer());
-        if (info && info->data)
-            currFileDir = info->data->directory;
-    }
+        if (!info)
+            return std::nullopt;
 
-    // When incDirFirst is set, user-specified directories (+incdir/-I) are searched
-    // before the local directory, matching the behavior of VCS and similar simulators.
-    // Otherwise (default), the local directory is searched first.
-    if (!incDirFirst && currFileDir) {
-        auto result = openCached(*currFileDir / p, includedFrom, library);
-        if (result)
-            return result;
+        if (DirectoryEntryRef localDir = info->file.getDirectory())
+            return tryOpenDir(localDir.getPath());
+
+        if (info->file.isVirtualFile()) {
+            std::string virtualLocalDir = getU8Str(fs::path(info->file.getPath()).parent_path());
+            if (auto cached = fileManager->lookupVirtualFile(virtualLocalDir, path))
+                return createBuffer(*cached, includedFrom, library, UINT32_MAX);
+            if (virtualLocalDir.empty()) {
+                if (auto cwdDir = fileManager->getWorkingDirectoryRef())
+                    return tryOpenDir(cwdDir->getPath());
+            }
+        }
+        return std::nullopt;
+    };
+
+    if (!incDirFirst) {
+        if (auto res = tryLocal())
+            return *res;
     }
 
     for (auto& dir : additionalIncludePaths) {
-        auto result = openCached(dir / p, includedFrom, library);
-        if (result)
-            return result;
+        if (auto res = tryOpenDir(getU8Str(dir)))
+            return *res;
     }
 
-    // Use library-specific include dirs if they exist.
     if (library) {
         for (auto& dir : library->includeDirs) {
-            auto result = openCached(dir / p, includedFrom, library);
-            if (result)
-                return result;
+            if (auto res = tryOpenDir(getU8Str(dir)))
+                return *res;
         }
     }
 
-    // See comment above about this separate mutex / lock.
-    std::shared_lock<std::shared_mutex> includeDirLock(includeDirMutex);
-    for (auto& d : userDirectories) {
-        auto result = openCached(d / p, includedFrom, library);
-        if (result)
-            return result;
+    {
+        std::shared_lock<std::shared_mutex> includeDirLock(includeDirMutex);
+        for (auto& d : userDirectories) {
+            if (auto res = tryOpenDir(getU8Str(d)))
+                return *res;
+        }
     }
 
-    if (incDirFirst && currFileDir) {
-        auto result = openCached(*currFileDir / p, includedFrom, library);
-        if (result)
-            return result;
+    if (incDirFirst) {
+        if (auto res = tryLocal())
+            return *res;
     }
 
     return nonstd::make_unexpected(make_error_code(std::errc::no_such_file_or_directory));
 }
 
+SourceBuffer SourceManager::createBuffer(FileEntryRef file, SourceLocation includedFrom,
+                                         const SourceLibrary* library, uint32_t sortKey) {
+    SLANG_ASSERT(file);
+    SLANG_ASSERT(file.isOpen());
+
+    auto [idx,
+          _] = bufferEntries.emplace_back_indexed(FileInfo(file, library, includedFrom, sortKey));
+
+    return SourceBuffer{getNullTerminatedText(file), library,
+                        BufferID(static_cast<uint32_t>(idx), file.getPath())};
+}
+
 void SourceManager::addMacroPrefixMapping(const fs::path& oldPrefix, std::string_view newPrefix) {
-    // Make the prefix canonical the same way openCached does for files,
-    // so that the two can be compared.
+    // An empty oldPrefix has no path prefix to replace.
+    if (oldPrefix.empty())
+        return;
+
+    // Make the prefix canonical the same way FileManager::getCanonicalPath does for files,
+    // anchored to fileManager's captured CWD (preserving Windows subst drive roots).
     fs::path prefix = oldPrefix;
     if (!disableProximatePaths) {
-        std::error_code ec;
-        prefix = fs::weakly_canonical(oldPrefix, ec);
-        if (ec)
-            prefix = oldPrefix;
+        if (auto canon = fileManager->canonicalizePath(oldPrefix)) {
+            prefix = fs::path(*canon);
+        }
+        else {
+            prefix = fileManager->anchorToCwd(oldPrefix);
+        }
     }
 
     // Strip a trailing separator so the prefix compares by whole components.
@@ -604,7 +744,7 @@ void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, st
                                      uint8_t level) {
     SourceLocation fileLocation = getFullyExpandedLoc(location);
     FileInfo* info = getFileInfo(fileLocation.buffer());
-    if (!info || !info->data)
+    if (!info)
         return;
 
     fs::path full;
@@ -613,13 +753,13 @@ void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, st
     if (!disableProximatePaths && linePath.has_relative_path())
         full = linePath.lexically_proximate(fs::current_path(ec));
     else
-        full = fs::path(info->data->name).replace_filename(linePath);
+        full = fs::path(getRawFileName(fileLocation.buffer())).replace_filename(linePath);
 
     size_t sourceLineNum = getRawLineNumber(fileLocation);
 
     const LineDirectiveName* storedName = nullptr;
     {
-        std::unique_lock<std::shared_mutex> lock(mutex);
+        std::lock_guard<std::mutex> lock(lineDirectiveNamesMutex);
         storedName = &*lineDirectiveNames
                            .emplace(LineDirectiveName{getU8Str(full), std::string(name)})
                            .first;
@@ -689,15 +829,7 @@ std::vector<BufferID> SourceManager::getAllBuffers() const {
 }
 
 size_t SourceManager::getMemoryUsage() const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    size_t total = 0;
-    for (auto& [path, entry] : lookupCache) {
-        if (entry.first) {
-            total += entry.first->mem.capacity();
-            total += entry.first->lineOffsets.capacity() * sizeof(size_t);
-        }
-    }
-    return total;
+    return fileManager->getMemoryUsage();
 }
 
 SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer) {
@@ -722,137 +854,41 @@ const SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer) const
     return nullptr;
 }
 
-SourceBuffer SourceManager::createBufferEntry(FileData* fd, SourceLocation includedFrom,
-                                              const SourceLibrary* library, uint32_t sortKey) {
-    SLANG_ASSERT(fd);
-
-    auto [idx,
-          _] = bufferEntries.emplace_back_indexed(FileInfo(fd, library, includedFrom, sortKey));
-    return SourceBuffer{std::string_view(fd->mem.data(), fd->mem.size()), library,
-                        BufferID(static_cast<uint32_t>(idx), fd->name)};
+bool SourceManager::isCached(std::string_view path) const {
+    if (path.empty())
+        return false;
+    return fileManager->isCached(path);
 }
 
-bool SourceManager::isCached(const fs::path& path) const {
-    fs::path absPath;
-    if (!disableProximatePaths) {
-        std::error_code ec;
-        absPath = fs::weakly_canonical(path, ec);
-        if (ec)
-            return false;
-    }
-    else {
-        absPath = path;
-    }
-
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto it = lookupCache.find(getU8Str(absPath));
-    return it != lookupCache.end();
+SourceManager::FileRefOrError SourceManager::openCachedRef(std::string_view path) {
+    SLANG_ASSERT(!path.empty());
+    return fileManager->getFileRef(path, /* loadBuffer */ true);
 }
 
-SourceManager::BufferOrError SourceManager::openCached(const fs::path& fullPath,
-                                                       SourceLocation includedFrom,
-                                                       const SourceLibrary* library,
-                                                       uint32_t sortKey) {
-    fs::path absPath;
-    if (!disableProximatePaths) {
-        std::error_code ec;
-        absPath = fs::weakly_canonical(fullPath, ec);
-        if (ec)
-            return nonstd::make_unexpected(ec);
-    }
-    else {
-        absPath = fullPath;
-    }
+SourceManager::FileRefOrError SourceManager::openCachedRef(std::string_view directoryPath,
+                                                           std::string_view relPath) {
+    SLANG_ASSERT(!directoryPath.empty() && !relPath.empty());
 
-    // first see if we have this file cached
-    std::string pathStr = getU8Str(absPath);
-    {
-        std::unique_lock<std::shared_mutex> lock(mutex);
-        auto it = lookupCache.find(pathStr);
-        if (it != lookupCache.end()) {
-            auto& [fd, ec] = it->second;
-            if (ec)
-                return nonstd::make_unexpected(ec);
-
-            SLANG_ASSERT(fd);
-            return createBufferEntry(fd.get(), includedFrom, library, sortKey);
-        }
-    }
-
-    // do the read
-    SmallVector<char> buffer;
-    if (std::error_code ec = OS::readFile(absPath, buffer)) {
-        std::unique_lock<std::shared_mutex> lock(mutex);
-        lookupCache.emplace(pathStr, std::pair{nullptr, ec});
-        return nonstd::make_unexpected(ec);
-    }
-
-    return cacheBuffer(std::move(absPath), std::move(pathStr), includedFrom, library, sortKey,
-                       std::move(buffer));
-}
-
-SourceBuffer SourceManager::cacheBuffer(fs::path&& path, std::string&& pathStr,
-                                        SourceLocation includedFrom, const SourceLibrary* library,
-                                        uint32_t sortKey, SmallVector<char>&& buffer) {
-    std::string name;
-    if (!disableProximatePaths) {
-        std::error_code ec;
-        name = getU8Str(fs::proximate(path, ec));
-        if (ec)
-            name = {};
-    }
-
-    if (name.empty())
-        name = getU8Str(path);
-
-    std::unique_lock<std::shared_mutex> lock(mutex);
-
-    auto directory = &*directories.insert(path.parent_path()).first;
-    auto fd = std::make_unique<FileData>(directory, std::move(name), std::move(buffer),
-                                         std::move(path));
-
-    // Note: it's possible that insertion here fails due to another thread
-    // racing against us to open and insert the same file. We do a lookup
-    // in the cache before proceeding to read the file but we drop the lock
-    // during the read. It's not actually a problem, we'll just use the data
-    // we already loaded (just like we had gotten a hit on the cache in the
-    // first place).
-    auto [it, inserted] = lookupCache.emplace(pathStr, std::pair{std::move(fd), std::error_code{}});
-
-    FileData* fdPtr = it->second.first.get();
-    lock.unlock();
-    return createBufferEntry(fdPtr, includedFrom, library, sortKey);
+    SmallVector<char, 256> buf;
+    joinPathInto(directoryPath, relPath, buf);
+    return openCachedRef(std::string_view(buf.data(), buf.size()));
 }
 
 size_t SourceManager::getRawLineNumber(SourceLocation location) const {
     const FileInfo* info = getFileInfo(location.buffer());
-    if (!info || !info->data)
+    if (!info)
         return 0;
 
-    FileData* fd = info->data;
-    std::shared_lock<std::shared_mutex> readLock(mutex);
-    if (fd->lineOffsets.empty()) {
-        readLock.unlock();
+    const ContentCache* cache = info->file->getContentCache();
+    SLANG_ASSERT(cache != nullptr);
 
-        // Another thread may have computed the offsets while we were
-        // waiting for the write lock, so check again now that we hold it.
-        std::unique_lock<std::shared_mutex> writeLock(mutex);
-        if (fd->lineOffsets.empty())
-            computeLineOffsets(fd->mem, fd->lineOffsets);
+    const auto& offsets = cache->ensureLineOffsets(&SourceManager::computeLineOffsets);
 
-        writeLock.unlock();
-        readLock.lock();
-    }
-
-    // Find the first line offset that is greater than the given location offset. That iterator
-    // then tells us how many lines away from the beginning we are.
-    auto it = std::ranges::lower_bound(fd->lineOffsets, location.offset());
-
-    // We want to ensure the line we return is strictly greater than the given location offset.
-    // So if it is equal, add one to the lower bound we got.
-    size_t line = size_t(it - fd->lineOffsets.begin());
-    if (it != fd->lineOffsets.end() && *it == location.offset())
+    auto it = std::ranges::lower_bound(offsets, location.offset());
+    size_t line = size_t(it - offsets.begin());
+    if (it != offsets.end() && *it == location.offset())
         line++;
+
     return line;
 }
 
@@ -867,9 +903,10 @@ const SourceManager::LineDirectiveInfo* SourceManager::getLineDirectiveImpl(
 
 std::string SourceManager::applyMacroPrefixMappings(const fs::path& path,
                                                     std::string_view name) const {
-    const std::string* replacement = nullptr;
+    std::optional<std::string_view> replacement;
     fs::path rest;
     size_t bestDepth = 0;
+
     for (auto& [prefix, newPrefix] : macroPrefixMappings) {
         fs::path relative = path.lexically_relative(prefix);
         if (relative.empty() || *relative.begin() == "..")
@@ -877,7 +914,7 @@ std::string SourceManager::applyMacroPrefixMappings(const fs::path& path,
 
         size_t depth = size_t(std::distance(prefix.begin(), prefix.end()));
         if (!replacement || depth > bestDepth) {
-            replacement = &newPrefix;
+            replacement = newPrefix;
             rest = std::move(relative);
             bestDepth = depth;
         }
@@ -885,13 +922,14 @@ std::string SourceManager::applyMacroPrefixMappings(const fs::path& path,
 
     if (!replacement)
         return std::string(name);
+
     if (rest == ".")
-        return *replacement;
+        return std::string(*replacement);
+
     return getU8Str(fs::path(*replacement) / rest);
 }
 
-void SourceManager::computeLineOffsets(const SmallVector<char>& buffer,
-                                       std::vector<size_t>& offsets) noexcept {
+void SourceManager::computeLineOffsets(std::string_view buffer, std::vector<size_t>& offsets) {
     // first line always starts at offset 0
     offsets.push_back(0);
 
@@ -899,8 +937,9 @@ void SourceManager::computeLineOffsets(const SmallVector<char>& buffer,
     const char* end = buffer.data() + buffer.size();
     while (ptr != end) {
         if (ptr[0] == '\n' || ptr[0] == '\r') {
-            // if we see \r\n or \n\r skip both chars
-            if ((ptr[1] == '\n' || ptr[1] == '\r') && ptr[0] != ptr[1])
+            // Skip both chars of \r\n or \n\r; guard ptr + 1 < end because
+            // ContentCache::getBufferView() excludes the trailing '\0'.
+            if (ptr + 1 < end && (ptr[1] == '\n' || ptr[1] == '\r') && ptr[0] != ptr[1])
                 ptr++;
             ptr++;
             offsets.push_back((size_t)(ptr - buffer.data()));

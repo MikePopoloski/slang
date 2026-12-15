@@ -1,23 +1,43 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 
-#include "Test.h"
 #include <atomic>
 #include <fstream>
 #if defined(SLANG_USE_THREADS)
 #    include <thread>
 #endif
+#include <vector>
+
+#if !defined(_WIN32) && !defined(__wasi__)
+#    include <sys/stat.h>
+#    include <unistd.h>
+#endif
+
+#include "Test.h"
+#include "text/FileManager.h"
 
 #include "slang/diagnostics/DiagnosticEngine.h"
+#include "slang/diagnostics/Diagnostics.h"
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/diagnostics/WaiverManager.h"
+#include "slang/parsing/Lexer.h"
 #include "slang/text/Glob.h"
 #include "slang/text/SourceManager.h"
+#include "slang/util/BumpAllocator.h"
+#include "slang/util/OS.h"
+#include "slang/util/ScopeGuard.h"
 #include "slang/util/String.h"
 
 std::string getTestInclude() {
     return findTestDir() + "/include.svh";
 }
+
+namespace slang::detail {
+struct SourceManagerTestAccess {
+    static FileManager& fileManager(SourceManager& sm) { return *sm.fileManager; }
+    static const FileManager& fileManager(const SourceManager& sm) { return *sm.fileManager; }
+};
+} // namespace slang::detail
 
 TEST_CASE("Read source") {
     SourceManager manager;
@@ -178,7 +198,8 @@ TEST_CASE("Directory globbing") {
 TEST_CASE("File glob infinite recursion") {
     std::error_code ec;
     auto p = fs::temp_directory_path(ec);
-    fs::current_path(p, ec);
+    REQUIRE(!ec);
+    ScopedCwd cwdGuard(p);
     fs::create_directories("sandbox/a/b/c", ec);
     fs::create_directories("sandbox/a/b/d/e", ec);
     std::ofstream("sandbox/a/b/file1.txt");
@@ -415,3 +436,365 @@ TEST_CASE("SourceManager - concurrent header, expansion, and line lookups") {
     }
 }
 #endif
+
+TEST_CASE("SourceManager Memory Benchmark") {
+    SourceManager manager;
+
+    std::vector<std::string> mockDirs;
+    for (int i = 0; i < 100; i++) {
+        for (int j = 0; j < 10; j++) {
+            mockDirs.push_back("/workspace/project/src/module_" + std::to_string(i) + "/sub_" +
+                               std::to_string(j));
+        }
+    }
+
+    for (const auto& dir : mockDirs) {
+        manager.assignText(dir + "/file_a.v", "module a; endmodule");
+        manager.assignText(dir + "/file_b.v", "module b; endmodule");
+    }
+
+    std::vector<std::filesystem::path> includePaths;
+    for (const auto& d : mockDirs)
+        includePaths.emplace_back(d);
+
+    (void)manager.readHeader("missing_header.svh", SourceLocation(), nullptr, false, includePaths);
+
+    size_t totalBytes = manager.getMemoryUsage();
+    size_t pathPoolBytes =
+        slang::detail::SourceManagerTestAccess::fileManager(manager).getPathInternerMemoryUsage();
+
+    CHECK(totalBytes > 0);
+    CHECK(pathPoolBytes > 0);
+}
+
+TEST_CASE("SourceManager Symlink Deduplication") {
+    TempDir tempDir("slang_sm_symlink_dedup");
+    auto realFile = tempDir.path / "slang_real_file.svh";
+    auto symlinkFile = tempDir.path / "slang_link_file.svh";
+
+    {
+        std::ofstream out(realFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "module a; endmodule\n";
+    }
+
+    std::error_code ec;
+    fs::create_symlink(realFile, symlinkFile, ec);
+    if (ec) {
+#if defined(_WIN32) || defined(__wasi__)
+        return;
+#else
+        REQUIRE(!ec);
+#endif
+    }
+
+    SourceManager manager;
+    auto buffer1 = manager.readSource(getU8Str(realFile));
+    REQUIRE(buffer1);
+
+    auto buffer2 = manager.readSource(getU8Str(symlinkFile));
+    REQUIRE(buffer2);
+
+    CHECK(buffer1->data.data() == buffer2->data.data());
+
+    CHECK(manager.getFileEntryRefForID(buffer1->id).getPath() == getU8Str(realFile));
+    CHECK(manager.getFileEntryRefForID(buffer2->id).getPath() == getU8Str(symlinkFile));
+
+    fs::path expectedCanon = fs::weakly_canonical(realFile, ec);
+    REQUIRE(!ec);
+    CHECK(manager.getFullPath(buffer1->id) == expectedCanon);
+    CHECK(manager.getFullPath(buffer2->id) == expectedCanon);
+    CHECK(manager.getRawFileName(buffer1->id) != manager.getRawFileName(buffer2->id));
+
+    manager.setDisableProximatePaths(true);
+    CHECK(manager.getFullPath(buffer2->id) == fs::path(getU8Str(symlinkFile)));
+}
+
+TEST_CASE("Out-of-directory compilation CWD") {
+    std::error_code ec;
+    fs::path workDir = fs::path(findTestDir()) / "basepath";
+    fs::path srcFile = fs::weakly_canonical(fs::path(findTestDir()) / "library" / "pkg.sv", ec);
+    REQUIRE(!ec);
+
+    ScopedCwd cwdGuard(workDir);
+
+    SourceManager manager;
+    auto buffer = manager.readSource(getU8Str(srcFile));
+    REQUIRE(buffer);
+
+    auto fileName = manager.getRawFileName(buffer->id);
+    std::string expectedSrcProximate = getU8Str(srcFile.lexically_proximate(cwdGuard.currentPath));
+    CHECK(!fileName.empty());
+    CHECK(fileName == expectedSrcProximate);
+
+    auto resolvedPath = manager.getFileEntryRefForID(buffer->id).getPath();
+    CHECK(resolvedPath == getU8Str(srcFile));
+
+    auto buffer2 = manager.readSource(getU8Str(srcFile));
+    REQUIRE(buffer2);
+    CHECK(buffer->data.data() == buffer2->data.data());
+
+    auto localFile = cwdGuard.currentPath / "inc" / "outer_hdr.svh";
+    auto localBuf = manager.readSource(getU8Str(localFile));
+    REQUIRE(localBuf);
+
+    auto localName = manager.getRawFileName(localBuf->id);
+    CHECK(localName == getU8Str(fs::path("inc") / "outer_hdr.svh"));
+
+    manager.setDisableProximatePaths(true);
+    auto localNameAbs = manager.getRawFileName(localBuf->id);
+    CHECK(localNameAbs == getU8Str(localFile));
+}
+
+TEST_CASE("SourceManager missing file read handling") {
+    SourceManager manager;
+    auto buffer = manager.readSource("non_existent_file.sv");
+    REQUIRE(!buffer);
+
+    CHECK(manager.isCached("non_existent_file.sv"));
+
+    auto buffer2 = manager.readSource("non_existent_file.sv");
+    REQUIRE(!buffer2);
+    CHECK(buffer.error() == buffer2.error());
+}
+
+TEST_CASE("SourceManager and Lexer - physical null sentinel and getSourceLine") {
+    TempFile noNewline("module m; endmodule", ".sv");
+
+    SourceManager sm;
+    auto buf = sm.readSource(getU8Str(noNewline.path));
+    REQUIRE(buf);
+    CHECK(buf->data.size() == 20);
+    CHECK(buf->data.back() == '\0');
+    CHECK(sm.getSourceText(buf->id).size() == 20);
+    CHECK(sm.getSourceText(buf->id).back() == '\0');
+    CHECK(sm.getSourceLine(SourceLocation(buf->id, 0)) == "module m; endmodule");
+
+    BumpAllocator alloc;
+    Diagnostics diags;
+    Lexer lexer(*buf, alloc, diags, sm);
+    while (lexer.lex().kind != TokenKind::EndOfFile) {
+    }
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NewlineEOF);
+
+    fs::path withNewline = fs::path(findTestDir()) / "library" / "pkg.sv";
+    auto bufNl = sm.readSource(getU8Str(withNewline));
+    REQUIRE(bufNl);
+    Diagnostics diagsNl;
+    Lexer lexerNl(*bufNl, alloc, diagsNl, sm);
+    while (lexerNl.lex().kind != TokenKind::EndOfFile) {
+    }
+    CHECK(diagsNl.empty());
+
+    if (fs::exists("/dev/null")) {
+        auto emptyBuf = sm.readSource("/dev/null");
+        REQUIRE(emptyBuf);
+        CHECK(emptyBuf->data.size() == 1);
+        CHECK(emptyBuf->data[0] == '\0');
+        BumpAllocator emptyAlloc;
+        Diagnostics emptyDiags;
+        Lexer emptyLexer(*emptyBuf, emptyAlloc, emptyDiags, sm);
+        CHECK(emptyLexer.lex().kind == TokenKind::EndOfFile);
+        CHECK(emptyDiags.empty());
+    }
+}
+
+#if defined(SLANG_USE_THREADS)
+TEST_CASE("SourceManager - concurrent getLineNumber and getMemoryUsage") {
+    constexpr int NumIterations = 8;
+    for (int iter = 0; iter < NumIterations; ++iter) {
+        SourceManager sm;
+        std::vector<SourceBuffer> bufs;
+        std::string body;
+        for (int l = 0; l < 100; ++l) {
+            body += "wire w" + std::to_string(l) + ";\n";
+        }
+        for (int f = 0; f < 4; ++f) {
+            bufs.push_back(sm.assignText(
+                "mem_line_" + std::to_string(iter) + "_" + std::to_string(f) + ".sv", body));
+        }
+
+        constexpr int NumThreads = 8;
+        std::atomic<int> startBarrier{0};
+        std::vector<size_t> observedLines(NumThreads, 0);
+        std::vector<size_t> observedMem(NumThreads, 0);
+        std::vector<int> memMonotonic(NumThreads, 1);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < NumThreads; ++t) {
+            threads.emplace_back([&, t]() {
+                startBarrier.fetch_add(1);
+                while (startBarrier.load() < NumThreads)
+                    std::this_thread::yield();
+                if (t % 2 == 0) {
+                    observedLines[t] = sm.getLineNumber(
+                        SourceLocation(bufs[t % bufs.size()].id, body.size() - 2));
+                    observedMem[t] = sm.getMemoryUsage();
+                }
+                else {
+                    size_t beforeMem = sm.getMemoryUsage();
+                    observedLines[t] = sm.getLineNumber(
+                        SourceLocation(bufs[t % bufs.size()].id, body.size() - 2));
+                    size_t afterMem = sm.getMemoryUsage();
+                    memMonotonic[t] = (afterMem >= beforeMem) ? 1 : 0;
+                    observedMem[t] = afterMem;
+                }
+            });
+        }
+        for (auto& th : threads)
+            th.join();
+
+        for (int t = 0; t < NumThreads; ++t) {
+            CHECK(observedLines[t] == 100);
+            CHECK(observedMem[t] > 0);
+            CHECK(memMonotonic[t] == 1);
+        }
+    }
+}
+#endif
+
+#if !defined(_WIN32) && !defined(__wasi__)
+TEST_CASE("SourceManager - local include from stdin resolves relative to CWD") {
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "nested");
+
+    int pipeFds[2] = {-1, -1};
+    REQUIRE(::pipe(pipeFds) == 0);
+    int savedStdin = ::dup(STDIN_FILENO);
+    REQUIRE(savedStdin >= 0);
+    ScopeGuard restoreStdin([&]() {
+        ::dup2(savedStdin, STDIN_FILENO);
+        ::close(savedStdin);
+        if (pipeFds[0] >= 0)
+            ::close(pipeFds[0]);
+        if (pipeFds[1] >= 0)
+            ::close(pipeFds[1]);
+    });
+
+    const std::string stdinText = "`include \"macro.svh\"\n";
+    REQUIRE(::write(pipeFds[1], stdinText.data(), stdinText.size()) ==
+            static_cast<ssize_t>(stdinText.size()));
+    ::close(pipeFds[1]);
+    pipeFds[1] = -1;
+    REQUIRE(::dup2(pipeFds[0], STDIN_FILENO) >= 0);
+    ::close(pipeFds[0]);
+    pipeFds[0] = -1;
+
+    SourceManager sm;
+    auto stdinBuf = sm.readSource("-");
+    REQUIRE(stdinBuf.has_value());
+    auto hdr = sm.readHeader("macro.svh", SourceLocation(stdinBuf->id, 0), nullptr, false, {});
+    REQUIRE(hdr.has_value());
+    CHECK(hdr->data.find("FOO") != std::string_view::npos);
+}
+#endif
+
+TEST_CASE("SourceManager - addMacroPrefixMapping anchors relative prefix to baseCwd") {
+    fs::path baseDir = fs::path(findTestDir()) / "basepath";
+    fs::path otherDir = fs::path(findTestDir()) / "library";
+    std::error_code ec;
+
+    ScopedCwd cwdGuard(baseDir);
+
+    SourceManager sm;
+    // Move process CWD after SourceManager captured baseCwd, before adding the relative prefix.
+    fs::current_path(otherDir, ec);
+    REQUIRE(!ec);
+
+    sm.addMacroPrefixMapping("inc", "MAPPED");
+    auto buf = sm.readSource("inc/outer_hdr.svh");
+    REQUIRE(buf.has_value());
+    CHECK(sm.getPathForFileMacro(SourceLocation(buf->id, 0)) ==
+          getU8Str(fs::path("MAPPED") / "outer_hdr.svh"));
+}
+
+TEST_CASE("SourceManager - getRawFileName strips single-dot segments and preserves ..") {
+    // Matches Clang's llvm::sys::path::remove_dots(..., /*remove_dot_dot=*/false):
+    // redundant '.' segments are stripped while '..' components are preserved so
+    // paths traversing out of symlinks remain valid on POSIX.
+    ScopedCwd cwdGuard(fs::path(findTestDir()) / "basepath");
+
+    SourceManager sm;
+    const std::string expected = getU8Str(fs::path("inner") / "sub_inc" / ".." / "inner_mod.sv");
+    auto relBuf = sm.readSource("./inner/./sub_inc/.././inner_mod.sv");
+    REQUIRE(relBuf.has_value());
+    CHECK(sm.getRawFileName(relBuf->id) == expected);
+    CHECK(sm.getFileName(SourceLocation(relBuf->id, 0)) == expected);
+
+    const std::string absInput = getU8Str(cwdGuard.currentPath / "." / "inner" / "." / "sub_inc" /
+                                          ".." / "." / "inner_mod.sv");
+    auto absBuf = sm.readSource(absInput);
+    REQUIRE(absBuf.has_value());
+    CHECK(sm.getRawFileName(absBuf->id) == expected);
+    CHECK(sm.getFileName(SourceLocation(absBuf->id, 0)) == expected);
+
+    sm.setDisableProximatePaths(true);
+    CHECK(sm.getRawFileName(relBuf->id) == "./inner/./sub_inc/.././inner_mod.sv");
+    CHECK(sm.getRawFileName(absBuf->id) == absInput);
+}
+
+#if !defined(_WIN32) && !defined(__wasi__)
+TEST_CASE("SourceManager - getRawFileName preserves .. across symlinked directories") {
+    // Matches Clang's llvm::sys::path::remove_dots(..., /*remove_dot_dot=*/false):
+    // collapsing '<symlink>/..' lexically would yield a nonexistent path when the
+    // symlink target lives outside the symlink's parent directory.
+    TempDir tempDir("slang_sm_symlink_dotdot");
+    std::error_code ec;
+    fs::path targetAxi = tempDir.path / "shared" / "vip" / "axi";
+    fs::path targetCommon = tempDir.path / "shared" / "vip" / "common";
+    fs::path wsDir = tempDir.path / "workspace";
+    fs::path ipDir = wsDir / "ip";
+    REQUIRE(fs::create_directories(targetAxi, ec));
+    REQUIRE(fs::create_directories(targetCommon, ec));
+    REQUIRE(fs::create_directories(ipDir, ec));
+
+    fs::path hdrFile = targetCommon / "hdr.svh";
+    {
+        std::ofstream out(hdrFile, std::ios::binary);
+        REQUIRE(out.is_open());
+        out << "`define SYM_DOTDOT_HDR 1\n";
+    }
+    fs::create_directory_symlink(fs::path("..") / ".." / "shared" / "vip" / "axi", ipDir / "axi",
+                                 ec);
+    REQUIRE(!ec);
+
+    ScopedCwd cwdGuard(wsDir);
+    SourceManager sm;
+
+    auto relBuf = sm.readSource("./ip/./axi/../common/./hdr.svh");
+    REQUIRE(relBuf.has_value());
+    std::string_view relName = sm.getRawFileName(relBuf->id);
+    CHECK(relName == "ip/axi/../common/hdr.svh");
+    CHECK(sm.getFileName(SourceLocation(relBuf->id, 0)) == "ip/axi/../common/hdr.svh");
+    CHECK(fs::exists(relName, ec));
+    CHECK(!fs::exists("ip/common/hdr.svh", ec));
+    std::error_code relEc;
+    std::error_code hdrEc;
+    auto canonRel = fs::weakly_canonical(relName, relEc);
+    auto canonHdr = fs::weakly_canonical(hdrFile, hdrEc);
+    CHECK(!relEc);
+    CHECK(!hdrEc);
+    CHECK(canonRel == canonHdr);
+
+    auto absBuf = sm.readSource(
+        getU8Str(cwdGuard.currentPath / "ip" / "." / "axi" / ".." / "common" / "." / "hdr.svh"));
+    REQUIRE(absBuf.has_value());
+    std::string_view absName = sm.getRawFileName(absBuf->id);
+    CHECK(absName == "ip/axi/../common/hdr.svh");
+    CHECK(sm.getFileName(SourceLocation(absBuf->id, 0)) == "ip/axi/../common/hdr.svh");
+    CHECK(fs::exists(absName, ec));
+}
+#endif
+
+TEST_CASE("SourceManager - assignBuffer strips trailing null and clears source vector") {
+    SourceManager sm;
+    SmallVector<char> raw;
+    std::string_view text = "module ab; endmodule\n";
+    raw.insert(raw.end(), text.begin(), text.end());
+    raw.push_back('\0');
+
+    auto buf = sm.assignBuffer("assigned_buf.sv", std::move(raw));
+    CHECK(raw.empty());
+    CHECK(buf.data.size() == text.size() + 1);
+    CHECK(buf.data.substr(0, text.size()) == text);
+    CHECK(buf.data.back() == '\0');
+}

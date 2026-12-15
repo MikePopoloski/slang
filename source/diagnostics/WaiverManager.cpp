@@ -262,7 +262,7 @@ bool WaiverManager::shouldWaive(const Diagnostic& diagnostic, SourceLocation loc
     // semantic checks) and therefore cannot be matched by hier-scoped rules
     // at all - only file scope works for those. The unused-waivers report
     // tries to detect this case below and steer users to file scope.
-    auto& filePath = sourceManager.getFullPath(buffer);
+    auto filePath = sourceManager.getFullPath(buffer);
     std::optional<std::string> normalizedFilePath;
     std::string hierPath;
     if (diagnostic.symbol) {
