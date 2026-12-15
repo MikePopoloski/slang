@@ -327,3 +327,28 @@ TEST_CASE("DiagnosticEngine and WaiverManager - suppress and waive relative file
     CHECK(wm->getAppliedCount() == 1);
     CHECK(client->getString().find("z.sv") != std::string::npos);
 }
+
+TEST_CASE("SourceManager - getSortKey shifts default BufferIDs") {
+    fs::path customPath = fs::path(findTestDir()) / "test.sv";
+
+    SourceManager sm;
+    auto defBuf1 = sm.assignText("def1.svh", "wire d1;\n");
+    auto defBuf2 = sm.assignText("def2.svh", "wire d2;\n");
+    auto customBuf = sm.readSource(customPath, nullptr, /* sortKey */ 1);
+    REQUIRE(customBuf.has_value());
+
+    CHECK(sm.getSortKey(defBuf1.id) == (uint64_t(defBuf1.id.getId()) << 32));
+    CHECK(sm.getSortKey(defBuf2.id) == (uint64_t(defBuf2.id.getId()) << 32));
+    CHECK(sm.getSortKey(customBuf->id) == 1);
+    CHECK(sm.getSortKey(BufferID()) == 0);
+
+    // Even though defBuf1 has BufferID == 1 (matching custom sortKey == 1) and
+    // a smaller byte offset, customBuf must sort before defBuf1.
+    Diagnostics diags;
+    diags.add(diag::ExpectedIdentifier, SourceLocation(defBuf1.id, 2));
+    diags.add(diag::ExpectedIdentifier, SourceLocation(customBuf->id, 10));
+    diags.sort(sm);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].location.buffer() == customBuf->id);
+    CHECK(diags[1].location.buffer() == defBuf1.id);
+}

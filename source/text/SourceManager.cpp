@@ -25,7 +25,7 @@ static const fs::path emptyPath;
 SourceManager::SourceManager() {
     // add a dummy entry to the start of the directory list so that our file IDs line up
     FileInfo file;
-    bufferEntries.emplace_back(file);
+    bufferEntries.emplace_back(std::move(file));
 }
 
 std::error_code SourceManager::addSystemDirectories(std::string_view pattern,
@@ -214,17 +214,18 @@ SourceManager::BufferKind SourceManager::getBufferKind(BufferID buffer) const {
         if (auto exp = std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]))
             return exp->isMacroArg ? BufferKind::MacroArg : BufferKind::Macro;
         else
-            return std::get<FileInfo>(bufferEntries[buffer.getId()]).bufferKind;
+            return std::get<FileInfo>(bufferEntries[buffer.getId()])
+                .bufferKind.load(std::memory_order_relaxed);
     }
 
     return BufferKind::Unknown;
 }
 
 void SourceManager::setBufferKind(BufferID buffer, BufferKind kind) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
+    std::shared_lock<std::shared_mutex> lock(mutex);
     auto info = getFileInfo(buffer, lock);
     if (info)
-        info->bufferKind = kind;
+        info->bufferKind.store(kind, std::memory_order_relaxed);
 }
 
 std::string_view SourceManager::getMacroName(SourceLocation location) const {
@@ -427,7 +428,7 @@ std::string_view SourceManager::getSourceLine(SourceLocation location) const {
 uint64_t SourceManager::getSortKey(BufferID buffer) const {
     std::shared_lock<std::shared_mutex> lock(mutex);
     auto info = getFileInfo(buffer, lock);
-    if (!info)
+    if (!info || info->sortKey == UINT32_MAX)
         return uint64_t(buffer.getId()) << 32;
 
     return info->sortKey;
@@ -487,13 +488,13 @@ SourceBuffer SourceManager::assignBuffer(std::string_view bufferPath, SmallVecto
         }
     }
 
-    return cacheBuffer(std::move(path), std::move(pathStr), includedFrom, library, UINT64_MAX,
+    return cacheBuffer(std::move(path), std::move(pathStr), includedFrom, library, UINT32_MAX,
                        std::move(buffer));
 }
 
 SourceManager::BufferOrError SourceManager::readSource(const fs::path& path,
                                                        const SourceLibrary* library,
-                                                       uint64_t sortKey) {
+                                                       uint32_t sortKey) {
     return openCached(path, SourceLocation(), library, sortKey);
 }
 
@@ -589,7 +590,6 @@ void SourceManager::addMacroPrefixMapping(const fs::path& oldPrefix, std::string
     if (!prefix.has_filename() && prefix != prefix.root_path())
         prefix = prefix.parent_path();
 
-    std::unique_lock<std::shared_mutex> lock(mutex);
     macroPrefixMappings.emplace_back(std::move(prefix), std::string(newPrefix));
 }
 
@@ -617,18 +617,20 @@ void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, st
 
 void SourceManager::addDiagnosticDirective(SourceLocation location, std::string_view name,
                                            DiagnosticSeverity severity) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
-    addDiagnosticDirectiveImpl(getFullyExpandedLocImpl(location, lock), name, severity,
-                               DiagnosticDirectiveInfo::Mapping);
+    SourceLocation fileLocation = getFullyExpandedLoc(location);
+    std::unique_lock<std::shared_mutex> lock(diagDirectivesMutex);
+    addDiagnosticDirectiveImpl(fileLocation, name, severity, DiagnosticDirectiveInfo::Mapping);
 }
 
 void SourceManager::addDiagnosticWaiver(SourceLocation start, SourceLocation end,
                                         std::string_view name) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
-    addDiagnosticDirectiveImpl(getFullyExpandedLocImpl(start, lock), name,
-                               DiagnosticSeverity::Ignored, DiagnosticDirectiveInfo::WaiverBegin);
-    addDiagnosticDirectiveImpl(getFullyExpandedLocImpl(end, lock), name,
-                               DiagnosticSeverity::Ignored, DiagnosticDirectiveInfo::WaiverEnd);
+    SourceLocation startFileLoc = getFullyExpandedLoc(start);
+    SourceLocation endFileLoc = getFullyExpandedLoc(end);
+    std::unique_lock<std::shared_mutex> lock(diagDirectivesMutex);
+    addDiagnosticDirectiveImpl(startFileLoc, name, DiagnosticSeverity::Ignored,
+                               DiagnosticDirectiveInfo::WaiverBegin);
+    addDiagnosticDirectiveImpl(endFileLoc, name, DiagnosticSeverity::Ignored,
+                               DiagnosticDirectiveInfo::WaiverEnd);
 }
 
 void SourceManager::addDiagnosticDirectiveImpl(SourceLocation fileLocation, std::string_view name,
@@ -655,7 +657,7 @@ std::span<const SourceManager::DiagnosticDirectiveInfo> SourceManager::getDiagno
 }
 
 void SourceManager::clearDiagnosticDirectives() {
-    std::unique_lock<std::shared_mutex> lock(mutex);
+    std::unique_lock<std::shared_mutex> lock(diagDirectivesMutex);
     diagDirectives.clear();
 }
 
@@ -697,14 +699,9 @@ const SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer, TLock
 }
 
 SourceBuffer SourceManager::createBufferEntry(FileData* fd, SourceLocation includedFrom,
-                                              const SourceLibrary* library, uint64_t sortKey,
+                                              const SourceLibrary* library, uint32_t sortKey,
                                               std::unique_lock<std::shared_mutex>&) {
     SLANG_ASSERT(fd);
-
-    // If no sort key is provided we use the bufferID, but shifted up
-    // so that the bottom 32 bits are reserved for custom sort keys.
-    if (sortKey == UINT64_MAX)
-        sortKey = (uint64_t)bufferEntries.size() << 32;
 
     bufferEntries.emplace_back(FileInfo(fd, library, includedFrom, sortKey));
     return SourceBuffer{std::string_view(fd->mem.data(), fd->mem.size()), library,
@@ -731,7 +728,7 @@ bool SourceManager::isCached(const fs::path& path) const {
 SourceManager::BufferOrError SourceManager::openCached(const fs::path& fullPath,
                                                        SourceLocation includedFrom,
                                                        const SourceLibrary* library,
-                                                       uint64_t sortKey) {
+                                                       uint32_t sortKey) {
     fs::path absPath;
     if (!disableProximatePaths) {
         std::error_code ec;
@@ -772,7 +769,7 @@ SourceManager::BufferOrError SourceManager::openCached(const fs::path& fullPath,
 
 SourceBuffer SourceManager::cacheBuffer(fs::path&& path, std::string&& pathStr,
                                         SourceLocation includedFrom, const SourceLibrary* library,
-                                        uint64_t sortKey, SmallVector<char>&& buffer) {
+                                        uint32_t sortKey, SmallVector<char>&& buffer) {
     std::string name;
     if (!disableProximatePaths) {
         std::error_code ec;

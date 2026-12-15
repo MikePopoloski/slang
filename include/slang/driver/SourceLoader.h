@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -273,7 +274,7 @@ private:
     void createLibrary(const syntax::LibraryDeclarationSyntax& syntax,
                        const std::filesystem::path& basePath);
     LoadResult loadAndParse(const FileEntry& fileEntry, const Bag& optionBag,
-                            const SourceOptions& srcOptions, uint64_t fileSortKey = UINT64_MAX);
+                            const SourceOptions& srcOptions, uint32_t fileSortKey = UINT32_MAX);
     void addError(const std::filesystem::path& path, std::error_code ec);
 
     SourceManager& sourceManager;

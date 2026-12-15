@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <expected.hpp>
 #include <filesystem>
 #include <memory>
@@ -105,7 +106,7 @@ public:
     const SourceLibrary* getLibraryFor(BufferID buffer) const;
 
     /// Describes the origin of a source buffer.
-    enum class BufferKind {
+    enum class BufferKind : uint8_t {
         /// The buffer is unknown to the source manager.
         Unknown,
 
@@ -234,7 +235,7 @@ public:
 
     /// Read in a source file from disk.
     BufferOrError readSource(const std::filesystem::path& path,
-                             const SourceLibrary* library = nullptr, uint64_t sortKey = UINT64_MAX);
+                             const SourceLibrary* library = nullptr, uint32_t sortKey = UINT32_MAX);
 
     /// Read in a header file from disk.
     BufferOrError readHeader(std::string_view path, SourceLocation includedFrom,
@@ -269,6 +270,9 @@ public:
     /// Adds a mapping that replaces the path prefix @a oldPrefix with @a newPrefix in the
     /// file names that the `__FILE__` macro expands to. If several mappings match, the one
     /// with the most path components is used. Diagnostics are not affected.
+    ///
+    /// @warning This method is not thread safe; all mappings must be added before concurrent
+    /// parsing or calls to `getPathForFileMacro()`.
     void addMacroPrefixMapping(const std::filesystem::path& oldPrefix, std::string_view newPrefix);
 
     /// Adds a line directive at the given location.
@@ -320,7 +324,7 @@ public:
     /// iterable collection of DiagnosticDirectiveInfos.
     template<typename Func>
     void visitDiagnosticDirectives(Func&& func) const {
-        std::shared_lock<std::shared_mutex> lock(mutex);
+        std::shared_lock<std::shared_mutex> lock(diagDirectivesMutex);
         for (auto& [buffer, directives] : diagDirectives)
             func(buffer, directives);
     }
@@ -385,14 +389,23 @@ private:
         FileData* data = nullptr;
         const SourceLibrary* library = nullptr;
         SourceLocation includedFrom;
-        uint64_t sortKey = 0;
-        BufferKind bufferKind = BufferKind::DesignFile;
+        uint32_t sortKey = UINT32_MAX;
+        std::atomic<BufferKind> bufferKind{BufferKind::DesignFile};
         std::vector<LineDirectiveInfo> lineDirectives;
 
         FileInfo() = default;
 
+        FileInfo(FileInfo&& other) noexcept :
+            data(other.data), library(other.library), includedFrom(other.includedFrom),
+            sortKey(other.sortKey), bufferKind(other.bufferKind.load(std::memory_order_relaxed)),
+            lineDirectives(std::move(other.lineDirectives)) {}
+
+        FileInfo(const FileInfo&) = delete;
+        FileInfo& operator=(const FileInfo&) = delete;
+        FileInfo& operator=(FileInfo&&) = delete;
+
         FileInfo(FileData* data, const SourceLibrary* library, SourceLocation includedFrom,
-                 uint64_t sortKey) :
+                 uint32_t sortKey) :
             data(data), library(library), includedFrom(includedFrom), sortKey(sortKey),
             bufferKind(includedFrom.valid() ? BufferKind::IncludeFile : BufferKind::DesignFile) {}
 
@@ -426,6 +439,9 @@ private:
 
     // This mutex protects pretty much everything in this class.
     mutable std::shared_mutex mutex;
+
+    // Protects diagDirectives.
+    mutable std::shared_mutex diagDirectivesMutex;
 
     // This mutex is specifically for protecting the system and user
     // include directory lists.
@@ -473,14 +489,14 @@ private:
     const FileInfo* getFileInfo(BufferID buffer, TLock& lock) const;
 
     SourceBuffer createBufferEntry(FileData* fd, SourceLocation includedFrom,
-                                   const SourceLibrary* library, uint64_t sortKey,
+                                   const SourceLibrary* library, uint32_t sortKey,
                                    std::unique_lock<std::shared_mutex>& lock);
 
     BufferOrError openCached(const std::filesystem::path& fullPath, SourceLocation includedFrom,
-                             const SourceLibrary* library, uint64_t sortKey = UINT64_MAX);
+                             const SourceLibrary* library, uint32_t sortKey = UINT32_MAX);
     SourceBuffer cacheBuffer(std::filesystem::path&& path, std::string&& pathStr,
                              SourceLocation includedFrom, const SourceLibrary* library,
-                             uint64_t sortKey, SmallVector<char>&& buffer);
+                             uint32_t sortKey, SmallVector<char>&& buffer);
 
     template<IsLock TLock>
     size_t getRawLineNumber(SourceLocation location, TLock& lock) const;

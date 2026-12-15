@@ -305,7 +305,8 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
         // Load all source files that were specified on the command line
         // or via library maps.
         pool->detach_loop(size_t(0), fileEntries.size(), [&](size_t i) {
-            loadResults[i] = loadAndParse(fileEntries[i], optionBag, srcOptions, i);
+            loadResults[i] = loadAndParse(fileEntries[i], optionBag, srcOptions,
+                                          static_cast<uint32_t>(i));
         });
         pool->wait();
 
@@ -614,7 +615,7 @@ void SourceLoader::createLibrary(const LibraryDeclarationSyntax& syntax, const f
 
 SourceLoader::LoadResult SourceLoader::loadAndParse(const FileEntry& entry, const Bag& optionBag,
                                                     const SourceOptions& srcOptions,
-                                                    uint64_t fileSortKey) {
+                                                    uint32_t fileSortKey) {
     if (entry.secondLib) {
         errors.emplace_back(fmt::format("'{}': file matches multiple libraries ('{}' and '{}')",
                                         getU8Str(entry.path), entry.library->name,
