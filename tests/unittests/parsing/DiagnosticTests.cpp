@@ -519,6 +519,37 @@ TEST_CASE("DiagnosticEngine stuff") {
     CHECK(client->count == 10); // includes 2 warnings and 1 fatal
 }
 
+TEST_CASE("Warnings suppressed by path do not reach the error limit") {
+    class TestClient : public DiagnosticClient {
+    public:
+        std::vector<DiagCode> codes;
+
+        void report(const ReportedDiagnostic& diag) final {
+            codes.push_back(diag.originalDiagnostic.code);
+        }
+    };
+
+    SourceManager sourceManager;
+    auto shown = sourceManager.assignText("shown.sv", "x");
+    auto suppressed = sourceManager.assignText("suppressed-by-path.sv", "x");
+
+    DiagnosticEngine engine(sourceManager);
+    CHECK(!engine.addIgnorePaths(".../suppressed-by-path.sv"));
+    engine.setWarningsAsErrors(true);
+    engine.setErrorLimit(1);
+
+    auto client = std::make_shared<TestClient>();
+    engine.addClient(client);
+
+    engine.issue(Diagnostic(diag::ExpectedClosingQuote, SourceLocation(shown.id, 0)));
+    engine.issue(Diagnostic(diag::EmptyMember, SourceLocation(suppressed.id, 0)));
+    CHECK(client->codes == std::vector<DiagCode>{diag::ExpectedClosingQuote});
+    CHECK(engine.getNumErrors() == 1);
+
+    engine.issue(Diagnostic(diag::EmptyMember, SourceLocation(shown.id, 0)));
+    CHECK(client->codes == std::vector<DiagCode>{diag::ExpectedClosingQuote, diag::TooManyErrors});
+}
+
 TEST_CASE("DiagnosticClient receives notes with their parent") {
     class TestClient : public DiagnosticClient {
     public:
