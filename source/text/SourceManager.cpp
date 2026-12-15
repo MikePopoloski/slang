@@ -57,13 +57,13 @@ std::error_code SourceManager::addUserDirectories(std::string_view pattern,
 }
 
 size_t SourceManager::getLineNumber(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    SourceLocation fileLocation = getFullyExpandedLocImpl(location, lock);
-    size_t rawLineNumber = getRawLineNumber(fileLocation, lock);
+    SourceLocation fileLocation = getFullyExpandedLoc(location);
+    size_t rawLineNumber = getRawLineNumber(fileLocation);
     if (rawLineNumber == 0)
         return 0;
 
-    auto info = getFileInfo(fileLocation.buffer(), lock);
+    auto info = getFileInfo(fileLocation.buffer());
+    SLANG_ASSERT(info);
 
     auto lineDirective = info->getPreviousLineDirective(rawLineNumber);
     if (!lineDirective)
@@ -73,8 +73,7 @@ size_t SourceManager::getLineNumber(SourceLocation location) const {
 }
 
 size_t SourceManager::getColumnNumber(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(location.buffer(), lock);
+    auto info = getFileInfo(location.buffer());
     if (!info || !info->data)
         return 0;
 
@@ -89,8 +88,7 @@ size_t SourceManager::getColumnNumber(SourceLocation location) const {
 }
 
 size_t SourceManager::getDisplayColumnNumber(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(location.buffer(), lock);
+    auto info = getFileInfo(location.buffer());
     if (!info || !info->data)
         return 0;
 
@@ -141,20 +139,18 @@ size_t SourceManager::getDisplayColumnNumber(SourceLocation location) const {
 }
 
 std::string_view SourceManager::getFileName(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    SourceLocation fileLocation = getFullyExpandedLocImpl(location, lock);
-    auto info = getFileInfo(fileLocation.buffer(), lock);
+    SourceLocation fileLocation = getFullyExpandedLoc(location);
+    auto info = getFileInfo(fileLocation.buffer());
     if (!info || !info->data)
         return "";
 
-    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info, lock))
+    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info))
         return lineDirective->fileName->name;
     return info->data->name;
 }
 
 std::string_view SourceManager::getRawFileName(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
+    auto info = getFileInfo(buffer);
     if (!info || !info->data)
         return "";
 
@@ -162,8 +158,7 @@ std::string_view SourceManager::getRawFileName(BufferID buffer) const {
 }
 
 const fs::path& SourceManager::getFullPath(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
+    auto info = getFileInfo(buffer);
     if (!info || !info->data)
         return emptyPath;
 
@@ -171,37 +166,29 @@ const fs::path& SourceManager::getFullPath(BufferID buffer) const {
 }
 
 std::string SourceManager::getPathForFileMacro(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    SourceLocation fileLocation = getFullyExpandedLocImpl(location, lock);
-    auto info = getFileInfo(fileLocation.buffer(), lock);
+    SourceLocation fileLocation = getFullyExpandedLoc(location);
+    auto info = getFileInfo(fileLocation.buffer());
     if (!info || !info->data)
         return "";
 
-    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info, lock)) {
+    if (auto lineDirective = getLineDirectiveImpl(fileLocation, *info)) {
         auto fileName = lineDirective->fileName;
         return applyMacroPrefixMappings(fs::path(fileName->writtenName).lexically_normal(),
-                                        fileName->name, lock);
+                                        fileName->name);
     }
-    return applyMacroPrefixMappings(info->data->fullPath, info->data->name, lock);
+    return applyMacroPrefixMappings(info->data->fullPath, info->data->name);
 }
 
-template<IsLock TLock>
-SourceLocation SourceManager::getIncludedFromImpl(BufferID buffer, TLock& lock) const {
-    auto info = getFileInfo(buffer, lock);
+SourceLocation SourceManager::getIncludedFrom(BufferID buffer) const {
+    auto info = getFileInfo(buffer);
     if (!info)
         return SourceLocation();
 
     return info->includedFrom;
 }
 
-SourceLocation SourceManager::getIncludedFrom(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getIncludedFromImpl(buffer, lock);
-}
-
 const SourceLibrary* SourceManager::getLibraryFor(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
+    auto info = getFileInfo(buffer);
     if (!info)
         return nullptr;
 
@@ -209,36 +196,35 @@ const SourceLibrary* SourceManager::getLibraryFor(BufferID buffer) const {
 }
 
 SourceManager::BufferKind SourceManager::getBufferKind(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    if (buffer && buffer.getId() < bufferEntries.size()) {
-        if (auto exp = std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]))
+    if (!buffer)
+        return BufferKind::Unknown;
+
+    if (const SLocEntry* entry = bufferEntries.find(buffer.getId())) {
+        if (auto exp = std::get_if<ExpansionInfo>(entry))
             return exp->isMacroArg ? BufferKind::MacroArg : BufferKind::Macro;
-        else
-            return std::get<FileInfo>(bufferEntries[buffer.getId()])
-                .bufferKind.load(std::memory_order_relaxed);
+
+        return std::get<FileInfo>(*entry).bufferKind.load(std::memory_order_relaxed);
     }
 
     return BufferKind::Unknown;
 }
 
 void SourceManager::setBufferKind(BufferID buffer, BufferKind kind) {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
-    if (info)
+    if (auto info = getFileInfo(buffer))
         info->bufferKind.store(kind, std::memory_order_relaxed);
 }
 
 std::string_view SourceManager::getMacroName(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    while (isMacroArgLocImpl(location, lock))
-        location = getExpansionRangeImpl(location, lock).start();
+    while (isMacroArgLoc(location))
+        location = getExpansionRange(location).start();
 
     auto buffer = location.buffer();
     if (!buffer)
         return {};
 
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    auto info = std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]);
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    SLANG_ASSERT(entry);
+    auto info = std::get_if<ExpansionInfo>(entry);
     if (!info)
         return {};
 
@@ -249,22 +235,10 @@ bool SourceManager::isFileLoc(SourceLocation location) const {
     if (location.buffer() == SourceLocation::NoLocation.buffer())
         return false;
 
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getFileInfo(location.buffer(), lock) != nullptr;
+    return getFileInfo(location.buffer()) != nullptr;
 }
 
 bool SourceManager::isMacroLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return isMacroLocImpl(location, lock);
-}
-
-bool SourceManager::isMacroArgLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return isMacroArgLocImpl(location, lock);
-}
-
-template<IsLock TLock>
-bool SourceManager::isIncludedFileLocImpl(SourceLocation location, TLock& lock) const {
     if (location.buffer() == SourceLocation::NoLocation.buffer())
         return false;
 
@@ -272,17 +246,44 @@ bool SourceManager::isIncludedFileLocImpl(SourceLocation location, TLock& lock) 
     if (!buffer)
         return false;
 
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    auto info = std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]);
-    if (info)
-        return isIncludedFileLocImpl(info->expansionRange.start(), lock);
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    SLANG_ASSERT(entry);
+    return std::get_if<ExpansionInfo>(entry) != nullptr;
+}
 
-    return getIncludedFromImpl(location.buffer(), lock).valid();
+bool SourceManager::isMacroArgLoc(SourceLocation location) const {
+    if (location.buffer() == SourceLocation::NoLocation.buffer())
+        return false;
+
+    auto buffer = location.buffer();
+    if (!buffer)
+        return false;
+
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    SLANG_ASSERT(entry);
+    auto info = std::get_if<ExpansionInfo>(entry);
+    return info && info->isMacroArg;
 }
 
 bool SourceManager::isIncludedFileLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return isIncludedFileLocImpl(location, lock);
+    if (location.buffer() == SourceLocation::NoLocation.buffer())
+        return false;
+
+    auto buffer = location.buffer();
+    if (!buffer)
+        return false;
+
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    // Enforce valid-BufferID precondition in debug builds while avoiding null
+    // dereference in release builds (matching isMacroLoc/isMacroArgLoc).
+    SLANG_ASSERT(entry);
+    if (!entry)
+        return false;
+
+    if (auto info = std::get_if<ExpansionInfo>(entry))
+        return isIncludedFileLoc(info->expansionRange.start());
+
+    return std::get<FileInfo>(*entry).includedFrom.valid();
 }
 
 bool SourceManager::isPreprocessedLoc(SourceLocation location) const {
@@ -337,24 +338,32 @@ std::optional<bool> SourceManager::isBeforeInCompilationUnit(SourceLocation left
 }
 
 SourceLocation SourceManager::getExpansionLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getExpansionRangeImpl(location, lock).start();
+    return getExpansionRange(location).start();
 }
 
 SourceRange SourceManager::getExpansionRange(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getExpansionRangeImpl(location, lock);
+    auto buffer = location.buffer();
+    if (!buffer)
+        return SourceRange();
+
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    SLANG_ASSERT(entry);
+    return std::get<ExpansionInfo>(*entry).expansionRange;
 }
 
 SourceLocation SourceManager::getOriginalLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getOriginalLocImpl(location, lock);
+    auto buffer = location.buffer();
+    if (!buffer)
+        return SourceLocation();
+
+    const SLocEntry* entry = bufferEntries.find(buffer.getId());
+    SLANG_ASSERT(entry);
+    return std::get<ExpansionInfo>(*entry).originalLoc + location.offset();
 }
 
 SourceLocation SourceManager::getFullyOriginalLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    while (isMacroLocImpl(location, lock))
-        location = getOriginalLocImpl(location, lock);
+    while (isMacroLoc(location))
+        location = getOriginalLoc(location);
     return location;
 }
 
@@ -365,35 +374,38 @@ SourceRange SourceManager::getFullyOriginalRange(SourceRange range) const {
 }
 
 SourceLocation SourceManager::getFullyExpandedLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getFullyExpandedLocImpl(location, lock);
+    while (isMacroLoc(location))
+        location = getExpansionRange(location).start();
+    return location;
 }
 
 SourceRange SourceManager::getFullyExpandedRange(SourceRange range) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    SourceLocation start = getFullyExpandedLocImpl(range.start(), lock);
+    SourceLocation start = getFullyExpandedLoc(range.start());
     SourceLocation end = range.end();
-    while (isMacroLocImpl(end, lock))
-        end = getExpansionRangeImpl(end, lock).end();
+    while (isMacroLoc(end))
+        end = getExpansionRange(end).end();
 
     return SourceRange(start, end);
 }
 
 SourceLocation SourceManager::getMacroCallerLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    return getMacroCallerLocImpl(location, lock);
+    if (!isMacroLoc(location))
+        return location;
+
+    if (isMacroArgLoc(location))
+        return getOriginalLoc(location);
+
+    return getExpansionRange(location).start();
 }
 
 SourceLocation SourceManager::getFileLoc(SourceLocation location) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    while (isMacroLocImpl(location, lock))
-        location = getMacroCallerLocImpl(location, lock);
+    while (isMacroLoc(location))
+        location = getMacroCallerLoc(location);
     return location;
 }
 
 std::string_view SourceManager::getSourceText(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
+    auto info = getFileInfo(buffer);
     if (!info || !info->data)
         return "";
 
@@ -426,8 +438,7 @@ std::string_view SourceManager::getSourceLine(SourceLocation location) const {
 }
 
 uint64_t SourceManager::getSortKey(BufferID buffer) const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
-    auto info = getFileInfo(buffer, lock);
+    auto info = getFileInfo(buffer);
     if (!info || info->sortKey == UINT32_MAX)
         return uint64_t(buffer.getId()) << 32;
 
@@ -436,19 +447,17 @@ uint64_t SourceManager::getSortKey(BufferID buffer) const {
 
 SourceLocation SourceManager::createExpansionLoc(SourceLocation originalLoc,
                                                  SourceRange expansionRange, bool isMacroArg) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
-
-    bufferEntries.emplace_back(ExpansionInfo(originalLoc, expansionRange, isMacroArg));
-    return SourceLocation(BufferID((uint32_t)(bufferEntries.size() - 1), ""sv), 0);
+    auto [idx, _] = bufferEntries.emplace_back_indexed(
+        ExpansionInfo(originalLoc, expansionRange, isMacroArg));
+    return SourceLocation(BufferID(static_cast<uint32_t>(idx), ""sv), 0);
 }
 
 SourceLocation SourceManager::createExpansionLoc(SourceLocation originalLoc,
                                                  SourceRange expansionRange,
                                                  std::string_view macroName) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
-
-    bufferEntries.emplace_back(ExpansionInfo(originalLoc, expansionRange, macroName));
-    return SourceLocation(BufferID((uint32_t)(bufferEntries.size() - 1), macroName), 0);
+    auto [idx, _] = bufferEntries.emplace_back_indexed(
+        ExpansionInfo(originalLoc, expansionRange, macroName));
+    return SourceLocation(BufferID(static_cast<uint32_t>(idx), macroName), 0);
 }
 
 SourceBuffer SourceManager::assignText(std::string_view text, SourceLocation includedFrom,
@@ -526,9 +535,7 @@ SourceManager::BufferOrError SourceManager::readHeader(
     const fs::path* currFileDir = nullptr;
     if (!disableLocalIncludes) {
         auto fileLoc = getFullyExpandedLoc(includedFrom);
-
-        std::shared_lock<std::shared_mutex> lock(mutex);
-        auto info = getFileInfo(fileLoc.buffer(), lock);
+        auto info = getFileInfo(fileLoc.buffer());
         if (info && info->data)
             currFileDir = info->data->directory;
     }
@@ -595,9 +602,8 @@ void SourceManager::addMacroPrefixMapping(const fs::path& oldPrefix, std::string
 
 void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, std::string_view name,
                                      uint8_t level) {
-    std::unique_lock<std::shared_mutex> lock(mutex);
-    SourceLocation fileLocation = getFullyExpandedLocImpl(location, lock);
-    FileInfo* info = getFileInfo(fileLocation.buffer(), lock);
+    SourceLocation fileLocation = getFullyExpandedLoc(location);
+    FileInfo* info = getFileInfo(fileLocation.buffer());
     if (!info || !info->data)
         return;
 
@@ -609,10 +615,16 @@ void SourceManager::addLineDirective(SourceLocation location, size_t lineNum, st
     else
         full = fs::path(info->data->name).replace_filename(linePath);
 
-    size_t sourceLineNum = getRawLineNumber(fileLocation, lock);
-    auto& storedName =
-        *lineDirectiveNames.emplace(LineDirectiveName{getU8Str(full), std::string(name)}).first;
-    info->lineDirectives.emplace_back(&storedName, sourceLineNum, lineNum, level);
+    size_t sourceLineNum = getRawLineNumber(fileLocation);
+
+    const LineDirectiveName* storedName = nullptr;
+    {
+        std::unique_lock<std::shared_mutex> lock(mutex);
+        storedName = &*lineDirectiveNames
+                           .emplace(LineDirectiveName{getU8Str(full), std::string(name)})
+                           .first;
+    }
+    info->lineDirectives.emplace_back(storedName, sourceLineNum, lineNum, level);
 }
 
 void SourceManager::addDiagnosticDirective(SourceLocation location, std::string_view name,
@@ -662,10 +674,16 @@ void SourceManager::clearDiagnosticDirectives() {
 }
 
 std::vector<BufferID> SourceManager::getAllBuffers() const {
-    std::shared_lock<std::shared_mutex> lock(mutex);
     std::vector<BufferID> result;
-    for (size_t i = 1; i < bufferEntries.size(); i++)
-        result.push_back(BufferID((uint32_t)i, ""sv));
+
+    // Slot 0 holds the dummy FileInfo so BufferID(0) stays invalid; find(i)
+    // skips any tail slot reserved by a concurrent writer but not yet published.
+    size_t count = bufferEntries.size();
+    for (size_t i = 1; i < count; i++) {
+        if (bufferEntries.find(i)) {
+            result.push_back(BufferID((uint32_t)i, ""sv));
+        }
+    }
 
     return result;
 }
@@ -682,30 +700,36 @@ size_t SourceManager::getMemoryUsage() const {
     return total;
 }
 
-template<IsLock TLock>
-SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer, TLock&) {
-    if (!buffer || buffer.getId() >= bufferEntries.size())
+SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer) {
+    if (!buffer)
         return nullptr;
 
-    return std::get_if<FileInfo>(&bufferEntries[buffer.getId()]);
+    if (SLocEntry* entry = bufferEntries.find_mutable(buffer.getId())) {
+        return std::get_if<FileInfo>(entry);
+    }
+
+    return nullptr;
 }
 
-template<IsLock TLock>
-const SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer, TLock&) const {
-    if (!buffer || buffer.getId() >= bufferEntries.size())
+const SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer) const {
+    if (!buffer)
         return nullptr;
 
-    return std::get_if<FileInfo>(&bufferEntries[buffer.getId()]);
+    if (const SLocEntry* entry = bufferEntries.find(buffer.getId())) {
+        return std::get_if<FileInfo>(entry);
+    }
+
+    return nullptr;
 }
 
 SourceBuffer SourceManager::createBufferEntry(FileData* fd, SourceLocation includedFrom,
-                                              const SourceLibrary* library, uint32_t sortKey,
-                                              std::unique_lock<std::shared_mutex>&) {
+                                              const SourceLibrary* library, uint32_t sortKey) {
     SLANG_ASSERT(fd);
 
-    bufferEntries.emplace_back(FileInfo(fd, library, includedFrom, sortKey));
+    auto [idx,
+          _] = bufferEntries.emplace_back_indexed(FileInfo(fd, library, includedFrom, sortKey));
     return SourceBuffer{std::string_view(fd->mem.data(), fd->mem.size()), library,
-                        BufferID((uint32_t)(bufferEntries.size() - 1), fd->name)};
+                        BufferID(static_cast<uint32_t>(idx), fd->name)};
 }
 
 bool SourceManager::isCached(const fs::path& path) const {
@@ -751,7 +775,7 @@ SourceManager::BufferOrError SourceManager::openCached(const fs::path& fullPath,
                 return nonstd::make_unexpected(ec);
 
             SLANG_ASSERT(fd);
-            return createBufferEntry(fd.get(), includedFrom, library, sortKey, lock);
+            return createBufferEntry(fd.get(), includedFrom, library, sortKey);
         }
     }
 
@@ -796,42 +820,28 @@ SourceBuffer SourceManager::cacheBuffer(fs::path&& path, std::string&& pathStr,
     auto [it, inserted] = lookupCache.emplace(pathStr, std::pair{std::move(fd), std::error_code{}});
 
     FileData* fdPtr = it->second.first.get();
-    return createBufferEntry(fdPtr, includedFrom, library, sortKey, lock);
+    lock.unlock();
+    return createBufferEntry(fdPtr, includedFrom, library, sortKey);
 }
 
-template<IsLock TLock>
-size_t SourceManager::getRawLineNumber(SourceLocation location, TLock& readLock) const {
-    FileData* fd;
-    {
-        // Separate scope so that info isn't used after it may potentially
-        // get invalidated when we briefly unloack a read lock and grab a
-        // write lock below.
-        const FileInfo* info = getFileInfo(location.buffer(), readLock);
-        if (!info || !info->data)
-            return 0;
+size_t SourceManager::getRawLineNumber(SourceLocation location) const {
+    const FileInfo* info = getFileInfo(location.buffer());
+    if (!info || !info->data)
+        return 0;
 
-        fd = info->data;
-    }
-
+    FileData* fd = info->data;
+    std::shared_lock<std::shared_mutex> readLock(mutex);
     if (fd->lineOffsets.empty()) {
-        // We need to compute line offsets. If the lock is a write lock then
-        // we can just go ahead and do that; if not we need to unlock the
-        // read lock and grab a write lock.
-        if constexpr (std::is_same_v<TLock, std::shared_lock<std::shared_mutex>>) {
-            readLock.unlock();
+        readLock.unlock();
 
-            // Another thread may have computed the offsets while we were
-            // waiting for the write lock, so check again now that we hold it.
-            std::unique_lock<std::shared_mutex> writeLock(mutex);
-            if (fd->lineOffsets.empty())
-                computeLineOffsets(fd->mem, fd->lineOffsets);
-
-            writeLock.unlock();
-            readLock.lock();
-        }
-        else {
+        // Another thread may have computed the offsets while we were
+        // waiting for the write lock, so check again now that we hold it.
+        std::unique_lock<std::shared_mutex> writeLock(mutex);
+        if (fd->lineOffsets.empty())
             computeLineOffsets(fd->mem, fd->lineOffsets);
-        }
+
+        writeLock.unlock();
+        readLock.lock();
     }
 
     // Find the first line offset that is greater than the given location offset. That iterator
@@ -846,20 +856,17 @@ size_t SourceManager::getRawLineNumber(SourceLocation location, TLock& readLock)
     return line;
 }
 
-template<IsLock TLock>
-const SourceManager::LineDirectiveInfo* SourceManager::getLineDirectiveImpl(SourceLocation location,
-                                                                            const FileInfo& info,
-                                                                            TLock& lock) const {
+const SourceManager::LineDirectiveInfo* SourceManager::getLineDirectiveImpl(
+    SourceLocation location, const FileInfo& info) const {
     // Avoid computing line offsets if we just need a name of `line-less file
     if (info.lineDirectives.empty())
         return nullptr;
 
-    return info.getPreviousLineDirective(getRawLineNumber(location, lock));
+    return info.getPreviousLineDirective(getRawLineNumber(location));
 }
 
-template<IsLock TLock>
-std::string SourceManager::applyMacroPrefixMappings(const fs::path& path, std::string_view name,
-                                                    TLock&) const {
+std::string SourceManager::applyMacroPrefixMappings(const fs::path& path,
+                                                    std::string_view name) const {
     const std::string* replacement = nullptr;
     fs::path rest;
     size_t bestDepth = 0;
@@ -881,71 +888,6 @@ std::string SourceManager::applyMacroPrefixMappings(const fs::path& path, std::s
     if (rest == ".")
         return *replacement;
     return getU8Str(fs::path(*replacement) / rest);
-}
-
-template<IsLock TLock>
-SourceLocation SourceManager::getFullyExpandedLocImpl(SourceLocation location, TLock& lock) const {
-    while (isMacroLocImpl(location, lock))
-        location = getExpansionRangeImpl(location, lock).start();
-    return location;
-}
-
-template<IsLock TLock>
-bool SourceManager::isMacroLocImpl(SourceLocation location, TLock&) const {
-    if (location.buffer() == SourceLocation::NoLocation.buffer())
-        return false;
-
-    auto buffer = location.buffer();
-    if (!buffer)
-        return false;
-
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    return std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]) != nullptr;
-}
-
-template<IsLock TLock>
-bool SourceManager::isMacroArgLocImpl(SourceLocation location, TLock&) const {
-    if (location == SourceLocation::NoLocation)
-        return false;
-
-    auto buffer = location.buffer();
-    if (!buffer)
-        return false;
-
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    auto info = std::get_if<ExpansionInfo>(&bufferEntries[buffer.getId()]);
-    return info && info->isMacroArg;
-}
-
-template<IsLock TLock>
-SourceRange SourceManager::getExpansionRangeImpl(SourceLocation location, TLock&) const {
-    auto buffer = location.buffer();
-    if (!buffer)
-        return SourceRange();
-
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    return std::get<ExpansionInfo>(bufferEntries[buffer.getId()]).expansionRange;
-}
-
-template<IsLock TLock>
-SourceLocation SourceManager::getOriginalLocImpl(SourceLocation location, TLock&) const {
-    auto buffer = location.buffer();
-    if (!buffer)
-        return SourceLocation();
-
-    SLANG_ASSERT(buffer.getId() < bufferEntries.size());
-    return std::get<ExpansionInfo>(bufferEntries[buffer.getId()]).originalLoc + location.offset();
-}
-
-template<IsLock TLock>
-SourceLocation SourceManager::getMacroCallerLocImpl(SourceLocation location, TLock& lock) const {
-    if (!isMacroLocImpl(location, lock))
-        return location;
-
-    if (isMacroArgLocImpl(location, lock))
-        return getOriginalLocImpl(location, lock);
-
-    return getExpansionRangeImpl(location, lock).start();
 }
 
 void SourceManager::computeLineOffsets(const SmallVector<char>& buffer,

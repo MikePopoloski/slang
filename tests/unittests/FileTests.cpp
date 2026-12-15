@@ -4,7 +4,9 @@
 #include "Test.h"
 #include <atomic>
 #include <fstream>
-#include <thread>
+#if defined(SLANG_USE_THREADS)
+#    include <thread>
+#endif
 
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/TextDiagnosticClient.h"
@@ -352,3 +354,64 @@ TEST_CASE("SourceManager - getSortKey shifts default BufferIDs") {
     CHECK(diags[0].location.buffer() == customBuf->id);
     CHECK(diags[1].location.buffer() == defBuf1.id);
 }
+
+#if defined(SLANG_USE_THREADS)
+TEST_CASE("SourceManager - concurrent header, expansion, and line lookups") {
+    fs::path dataDir = findTestDir();
+
+    SourceManager sm;
+    REQUIRE(!sm.addUserDirectories(getU8Str(dataDir)));
+
+    auto rootBuf = sm.readSource(getU8Str(dataDir / "test.sv"));
+    REQUIRE(rootBuf);
+
+    constexpr int NumThreads = 16;
+    std::atomic<int> startBarrier{0};
+    std::vector<int> threadOk(NumThreads, 0);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < NumThreads; ++t) {
+        threads.emplace_back([&, t]() {
+            startBarrier.fetch_add(1);
+            while (startBarrier.load() < NumThreads)
+                std::this_thread::yield();
+            bool ok = true;
+            for (int k = 0; k < 25; ++k) {
+                auto h = sm.readHeader("include.svh", SourceLocation(rootBuf->id, 0), nullptr,
+                                       false, {});
+                if (!h || h->data.empty()) {
+                    ok = false;
+                    continue;
+                }
+                size_t nl1 = h->data.find('\n');
+                size_t nl2 = nl1 == std::string_view::npos ? nl1 : h->data.find('\n', nl1 + 1);
+                if (nl2 == std::string_view::npos || nl2 + 1 >= h->data.size()) {
+                    ok = false;
+                    continue;
+                }
+                SourceLocation orig(h->id, nl1 + 1);
+                SourceLocation expLoc = sm.createExpansionLoc(
+                    orig,
+                    SourceRange(SourceLocation(rootBuf->id, 0), SourceLocation(rootBuf->id, 4)),
+                    "VAL"sv);
+                if (!sm.isMacroLoc(expLoc))
+                    ok = false;
+                if (sm.getMacroName(expLoc) != "VAL")
+                    ok = false;
+                if (sm.getFullyOriginalLoc(expLoc) != orig)
+                    ok = false;
+                if (sm.getLineNumber(SourceLocation(h->id, nl2 + 1)) != 3)
+                    ok = false;
+                if (sm.getRawFileName(h->id).empty())
+                    ok = false;
+            }
+            threadOk[t] = ok ? 1 : 0;
+        });
+    }
+    for (auto& th : threads)
+        th.join();
+
+    for (int t = 0; t < NumThreads; ++t) {
+        CHECK(threadOk[t] != 0);
+    }
+}
+#endif

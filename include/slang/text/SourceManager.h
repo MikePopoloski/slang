@@ -21,16 +21,13 @@
 
 #include "slang/text/SourceLocation.h"
 #include "slang/util/FlatMap.h"
+#include "slang/util/SegmentedVector.h"
 #include "slang/util/SmallVector.h"
 #include "slang/util/Util.h"
 
 namespace slang {
 
 enum class DiagnosticSeverity;
-
-template<typename T>
-concept IsLock = std::is_same_v<T, std::shared_lock<std::shared_mutex>> ||
-                 std::is_same_v<T, std::unique_lock<std::shared_mutex>>;
 
 /// SourceManager - Handles loading and tracking source files.
 ///
@@ -437,7 +434,7 @@ private:
             originalLoc(originalLoc), expansionRange(expansionRange), macroName(macroName) {}
     };
 
-    // This mutex protects pretty much everything in this class.
+    // Protects lookupCache, directories, lineDirectiveNames, and lazy FileData::lineOffsets.
     mutable std::shared_mutex mutex;
 
     // Protects diagDirectives.
@@ -448,7 +445,8 @@ private:
     mutable std::shared_mutex includeDirMutex;
 
     // index from BufferID to buffer metadata
-    std::vector<std::variant<FileInfo, ExpansionInfo>> bufferEntries;
+    using SLocEntry = std::variant<FileInfo, ExpansionInfo>;
+    SegmentedVector<SLocEntry, 4096> bufferEntries;
 
     // cache for file lookups; this holds on to the actual file data
     flat_hash_map<std::string, std::pair<std::unique_ptr<FileData>, std::error_code>> lookupCache;
@@ -476,21 +474,11 @@ private:
     bool disableLocalIncludes = false;
     bool incDirFirst = false;
 
-    template<IsLock TLock>
-    FileInfo* getFileInfo(BufferID buffer, TLock& lock);
-
-    template<IsLock TLock>
-    bool isIncludedFileLocImpl(SourceLocation location, TLock& lock) const;
-
-    template<IsLock TLock>
-    SourceLocation getIncludedFromImpl(BufferID buffer, TLock& lock) const;
-
-    template<IsLock TLock>
-    const FileInfo* getFileInfo(BufferID buffer, TLock& lock) const;
+    FileInfo* getFileInfo(BufferID buffer);
+    const FileInfo* getFileInfo(BufferID buffer) const;
 
     SourceBuffer createBufferEntry(FileData* fd, SourceLocation includedFrom,
-                                   const SourceLibrary* library, uint32_t sortKey,
-                                   std::unique_lock<std::shared_mutex>& lock);
+                                   const SourceLibrary* library, uint32_t sortKey);
 
     BufferOrError openCached(const std::filesystem::path& fullPath, SourceLocation includedFrom,
                              const SourceLibrary* library, uint32_t sortKey = UINT32_MAX);
@@ -498,38 +486,17 @@ private:
                              SourceLocation includedFrom, const SourceLibrary* library,
                              uint32_t sortKey, SmallVector<char>&& buffer);
 
-    template<IsLock TLock>
-    size_t getRawLineNumber(SourceLocation location, TLock& lock) const;
+    size_t getRawLineNumber(SourceLocation location) const;
 
-    template<IsLock TLock>
-    const LineDirectiveInfo* getLineDirectiveImpl(SourceLocation location, const FileInfo& info,
-                                                  TLock& lock) const;
+    const LineDirectiveInfo* getLineDirectiveImpl(SourceLocation location,
+                                                  const FileInfo& info) const;
 
-    template<IsLock TLock>
-    std::string applyMacroPrefixMappings(const std::filesystem::path& path, std::string_view name,
-                                         TLock& lock) const;
-
-    template<IsLock TLock>
-    bool isMacroLocImpl(SourceLocation location, TLock& lock) const;
-
-    template<IsLock TLock>
-    bool isMacroArgLocImpl(SourceLocation location, TLock& lock) const;
-
-    template<IsLock TLock>
-    SourceLocation getFullyExpandedLocImpl(SourceLocation location, TLock& lock) const;
+    std::string applyMacroPrefixMappings(const std::filesystem::path& path,
+                                         std::string_view name) const;
 
     void addDiagnosticDirectiveImpl(SourceLocation fileLocation, std::string_view name,
                                     DiagnosticSeverity severity,
                                     DiagnosticDirectiveInfo::Kind kind);
-
-    template<IsLock TLock>
-    SourceLocation getOriginalLocImpl(SourceLocation location, TLock& lock) const;
-
-    template<IsLock TLock>
-    SourceLocation getMacroCallerLocImpl(SourceLocation location, TLock& lock) const;
-
-    template<IsLock TLock>
-    SourceRange getExpansionRangeImpl(SourceLocation location, TLock& lock) const;
 
     static void computeLineOffsets(const SmallVector<char>& buffer,
                                    std::vector<size_t>& offsets) noexcept;
