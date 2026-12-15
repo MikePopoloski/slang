@@ -882,3 +882,21 @@ TEST_CASE("Driver dependencies distinguish explicit interface ports from data ty
     CHECK(driver.diagEngine.getNumWarnings() == 0);
     CHECK(OS::capturedStdout == "leaf.sv\nbus.sv\ntop.sv\n");
 }
+
+TEST_CASE("Driver --diag-json flushes parse diagnostics") {
+    auto guard = OS::captureOutput();
+
+    Driver driver;
+    driver.addStandardArgs();
+    CHECK(driver.parseCommandLine("testfoo --diag-json -"));
+    CHECK(driver.processOptions(/* checkFiles */ false));
+
+    driver.syntaxTrees.push_back(SyntaxTree::fromFileInMemory(
+        "module m; logic x\nendmodule\n", driver.sourceManager, "", "broken.sv"));
+
+    CHECK_FALSE(driver.reportParseDiags());
+    CHECK_FALSE(driver.reportDiagnostics(/* quiet */ true));
+    CHECK(contains(OS::capturedStdout, "\"severity\": \"error\""));
+    CHECK(contains(OS::capturedStdout, "\"code\": \"ExpectedToken\""));
+    CHECK(contains(OS::capturedStdout, "broken.sv:1:18"));
+}
