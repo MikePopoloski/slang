@@ -330,7 +330,9 @@ int driverMain(int argc, TArgs argv) {
                     printMemoryStats(*memoryStats, driver.sourceManager, driver.syntaxTrees,
                                      nullptr, nullptr);
                 }
-                return ok && driver.reportParseDiags();
+                ok &= driver.reportParseDiags();
+                ok &= driver.reportDiagnostics(/* quiet */ true);
+                return ok;
             }
 
             std::unique_ptr<Compilation> compilation;
