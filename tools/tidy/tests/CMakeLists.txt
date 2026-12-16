@@ -45,7 +45,8 @@ add_executable(
   ConditionalOperatorPrecedenceTest.cpp
   UserClassDerivesFromUVMBaseTest.cpp
   ArraySumOverflowTest.cpp
-  RandDynamicArrayHasSizeConstraintTest.cpp)
+  RandDynamicArrayHasSizeConstraintTest.cpp
+  NoRandomSystemFunctionInConstraintTest.cpp)
 
 target_link_libraries(tidy_unittests PRIVATE Catch2::Catch2 slang_tidy_obj_lib)
 target_compile_definitions(tidy_unittests PRIVATE UNITTESTS)
