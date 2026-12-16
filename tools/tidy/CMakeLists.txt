@@ -47,7 +47,8 @@ add_library(
   src/uvm/UserClassDerivesFromUVMBase.cpp
   src/constraint/ArraySumOverflow.cpp
   src/constraint/RandDynamicArrayHasSizeConstraint.cpp
-  src/constraint/NoRandomSystemFunctionInConstraint.cpp)
+  src/constraint/NoRandomSystemFunctionInConstraint.cpp
+  src/constraint/DistItemsOverlap.cpp)
 
 target_include_directories(slang_tidy_obj_lib PUBLIC include)
 target_link_libraries(slang_tidy_obj_lib PUBLIC slang::slang fmt::fmt)
