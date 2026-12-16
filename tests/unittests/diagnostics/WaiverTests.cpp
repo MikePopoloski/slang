@@ -339,3 +339,30 @@ TEST_CASE("Waiver Manager - Apply diagnostic line regex") {
     CHECK(mgr.getAppliedCount() == 1);
     CHECK(mgr.getUnusedCount() == 0);
 }
+
+TEST_CASE("Waiver Manager - matches unnormalized virtual buffer paths") {
+    SourceManager sm;
+    auto b1 = sm.assignText("./rtl/core.sv", "logic a;\n");
+    auto b2 = sm.assignText("rtl//core.sv", "logic b;\n");
+    auto b3 = sm.assignText("rtl/sub/../core.sv", "logic c;\n");
+
+    DiagnosticEngine engine(sm);
+    Diagnostic d1(diag::UnknownSystemName, SourceLocation(b1.id, 0));
+    Diagnostic d2(diag::UnknownSystemName, SourceLocation(b2.id, 0));
+    Diagnostic d3(diag::UnknownSystemName, SourceLocation(b3.id, 0));
+    auto diagName = engine.getOptionName(d1.code);
+
+    TempFile waiver(fmt::format("[[waivers]]\nfile = \"rtl/core.sv\"\n"
+                                "diagnostic = \"{}\"\n",
+                                diagName));
+
+    WaiverManager mgr;
+    auto errors = mgr.loadFromFile(waiver.path, engine);
+    REQUIRE(errors.empty());
+
+    CHECK(mgr.shouldWaive(d1, d1.location, sm, engine));
+    CHECK(mgr.shouldWaive(d2, d2.location, sm, engine));
+    CHECK(mgr.shouldWaive(d3, d3.location, sm, engine));
+    CHECK(mgr.getAppliedCount() == 3);
+    CHECK(mgr.getUnusedCount() == 0);
+}

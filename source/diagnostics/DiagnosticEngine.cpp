@@ -16,8 +16,10 @@
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/diagnostics/WaiverManager.h"
 #include "slang/text/Glob.h"
+#include "slang/text/Path.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/SmallMap.h"
+#include "slang/util/String.h"
 
 namespace fs = std::filesystem;
 
@@ -177,9 +179,10 @@ std::error_code DiagnosticEngine::addIgnorePaths(std::string_view pattern) {
         return ec;
     }
 
-    auto p = fs::weakly_canonical(pattern, ec);
-    if (!ec)
-        ignoreWarnPatterns.emplace_back(std::move(p));
+    if (auto p = canonicalizePath(fs::path(pattern)))
+        ignoreWarnPatterns.emplace_back(std::move(*p));
+    else
+        ec = p.error();
 
     return ec;
 }
@@ -191,9 +194,10 @@ std::error_code DiagnosticEngine::addIgnoreMacroPaths(std::string_view pattern) 
         return ec;
     }
 
-    auto p = fs::weakly_canonical(pattern, ec);
-    if (!ec)
-        ignoreMacroWarnPatterns.emplace_back(std::move(p));
+    if (auto p = canonicalizePath(fs::path(pattern)))
+        ignoreMacroWarnPatterns.emplace_back(std::move(*p));
+    else
+        ec = p.error();
 
     return ec;
 }
@@ -315,13 +319,14 @@ std::optional<ReportedDiagnosticInfo> DiagnosticEngine::getReportedDiag(
 
         showIncludeStack = reportedIncludeStack.emplace(loc.buffer()).second;
 
-        auto checkSuppressed = [&](const std::vector<fs::path>& patterns, SourceLocation location) {
+        auto checkSuppressed = [&](const std::vector<std::string>& patterns,
+                                   SourceLocation location) {
             if (patterns.empty())
                 return false;
 
-            auto& path = sourceManager.getFullPath(location.buffer());
+            auto canonicalPath = sourceManager.getCanonicalPath(location);
             for (auto& pattern : patterns) {
-                if (svGlobMatches(path, pattern))
+                if (svGlobMatches(canonicalPath, pattern))
                     return true;
             }
             return false;

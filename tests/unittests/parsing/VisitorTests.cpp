@@ -1014,7 +1014,8 @@ endmodule
             auto name = token.valueText();
             names.push_back(name);
             auto loc = sm.getFullyExpandedLoc(token.location());
-            CHECK(sm.getFullPath(loc.buffer()) == (name == "external" ? rootPath : includePath));
+            CHECK(sm.getCanonicalPath(loc.buffer()) ==
+                  (name == "external" ? rootPath : includePath));
             CHECK(sm.getSourceText(loc.buffer()).substr(loc.offset(), token.rawText().size()) ==
                   name);
         });

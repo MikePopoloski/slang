@@ -348,7 +348,7 @@ TEST_CASE("SyntaxTree metadata tracks pushed source buffers") {
     REQUIRE(bufferIds.size() == 2);
     bool sawInclude = false;
     for (auto id : bufferIds)
-        sawInclude |= sm.getFullPath(id) == includePath;
+        sawInclude |= sm.getCanonicalPath(id) == includePath;
     CHECK(sawInclude);
 }
 

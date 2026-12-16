@@ -114,29 +114,46 @@ void registerText(nb::module_& m) {
         .def_ro("data", &SourceBuffer::data)
         .def("__bool__", &SourceBuffer::operator bool);
 
-    nb::class_<SourceManager>(m, "SourceManager")
-        .def(nb::init<>())
+    nb::class_<SourceManager> sm(m, "SourceManager");
+    sm.def(nb::init<>())
         .def(
             "addSystemDirectories",
-            [](SourceManager& self, std::string_view path) {
-                auto ec = self.addSystemDirectories(path);
+            [](SourceManager& self, std::string_view path, const fs::path& basePath) {
+                auto ec = self.addSystemDirectories(path, basePath);
                 if (ec)
                     throw fs::filesystem_error("", path, ec);
             },
-            "path"_a)
+            "path"_a, "basePath"_a = "")
         .def(
             "addUserDirectories",
-            [](SourceManager& self, std::string_view path) {
-                auto ec = self.addUserDirectories(path);
+            [](SourceManager& self, std::string_view path, const fs::path& basePath) {
+                auto ec = self.addUserDirectories(path, basePath);
                 if (ec)
                     throw fs::filesystem_error("", path, ec);
             },
-            "path"_a)
+            "path"_a, "basePath"_a = "")
         .def("getLineNumber", &SourceManager::getLineNumber, "location"_a)
         .def("getFileName", &SourceManager::getFileName, "location"_a)
         .def("getRawFileName", &SourceManager::getRawFileName, "buffer"_a)
-        .def("getFullPath", &SourceManager::getFullPath, "buffer"_a)
-        .def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
+        .def("getCanonicalPath",
+             nb::overload_cast<BufferID>(&SourceManager::getCanonicalPath, nb::const_), "buffer"_a)
+        .def("getCanonicalPath",
+             nb::overload_cast<SourceLocation>(&SourceManager::getCanonicalPath, nb::const_),
+             "location"_a);
+#if defined(_MSC_VER)
+#    pragma warning(push)
+#    pragma warning(disable : 4996)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic push
+#    pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    sm.def("getFullPath", &SourceManager::getFullPath, "buffer"_a);
+#if defined(_MSC_VER)
+#    pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#    pragma GCC diagnostic pop
+#endif
+    sm.def("getPathForFileMacro", &SourceManager::getPathForFileMacro, "location"_a)
         .def("addMacroPrefixMapping", &SourceManager::addMacroPrefixMapping, "oldPrefix"_a,
              "newPrefix"_a)
         .def("getColumnNumber", &SourceManager::getColumnNumber, "location"_a)
@@ -188,13 +205,18 @@ void registerText(nb::module_& m) {
                     throw fs::filesystem_error("", path, result.error());
                 return *result;
             },
-            "path"_a, "includedFrom"_a, "library"_a, "isSystemPath"_a)
-        .def("isCached", &SourceManager::isCached, "path"_a)
+            "path"_a, "includedFrom"_a, "library"_a.none(), "isSystemPath"_a)
+        .def(
+            "isCached",
+            [](const SourceManager& self, const fs::path& path) { return self.isCached(path); },
+            "path"_a)
         .def("setDisableProximatePaths", &SourceManager::setDisableProximatePaths, "set"_a)
         .def("setDisableLocalIncludes", &SourceManager::setDisableLocalIncludes, "set"_a)
         .def("getDisableLocalIncludes", &SourceManager::getDisableLocalIncludes)
         .def("setIncDirFirst", &SourceManager::setIncDirFirst, "set"_a)
         .def("getIncDirFirst", &SourceManager::getIncDirFirst)
+        .def("setFilesVolatile", &SourceManager::setFilesVolatile, "set"_a)
+        .def("getFilesVolatile", &SourceManager::getFilesVolatile)
         .def("addLineDirective", &SourceManager::addLineDirective, "location"_a, "lineNum"_a,
              "name"_a, "level"_a)
         .def("addDiagnosticDirective", &SourceManager::addDiagnosticDirective, "location"_a,

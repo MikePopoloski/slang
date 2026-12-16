@@ -24,6 +24,7 @@ from pyslang.syntax import SyntaxKind, SyntaxTree
 
 from pyslang import (
     Bag,
+    BufferID,
     ConstantRange,
     ConstantValue,
     DiagnosticEngine,
@@ -70,12 +71,43 @@ def test_bag():
     assert b.compilationOptions is None
 
 
-def test_source_manager():
+def test_source_manager(tmp_path):
     sm = SourceManager()
+    assert not sm.getFilesVolatile()
+    sm.setFilesVolatile(True)
+    assert sm.getFilesVolatile()
+    sm.setFilesVolatile(False)
+    assert not sm.getFilesVolatile()
+
     buf = sm.assignText("coolfile.sv", testFile)
 
     filename = sm.getFileName(SourceLocation(buf.id, 0))
     assert filename == "coolfile.sv"
+    assert sm.getCanonicalPath(buf.id) == "coolfile.sv"
+    assert sm.getCanonicalPath(SourceLocation(buf.id, 0)) == "coolfile.sv"
+
+    phys = tmp_path / "phys_macro.sv"
+    phys.write_text(
+        "`define MY_VAL 42\nmodule m; localparam int x = `MY_VAL; endmodule\n"
+    )
+    phys_buf = sm.readSource(phys)
+    expected_canon = str(phys.resolve())
+    assert sm.getCanonicalPath(phys_buf.id) == expected_canon
+    assert sm.getCanonicalPath(SourceLocation(phys_buf.id, 0)) == expected_canon
+
+    tree = SyntaxTree.fromBuffer(phys_buf, sm)
+    assert len(tree.diagnostics) == 0
+    macro_locs = [
+        SourceLocation(bid, 0)
+        for bid in sm.getAllBuffers()
+        if sm.isMacroLoc(SourceLocation(bid, 0))
+    ]
+    assert len(macro_locs) >= 1
+    assert sm.getCanonicalPath(macro_locs[0].buffer) == ""
+    assert sm.getCanonicalPath(macro_locs[0]) == expected_canon
+
+    assert sm.getCanonicalPath(BufferID()) == ""
+    assert sm.getCanonicalPath(SourceLocation.NoLocation) == ""
 
 
 def test_syntax():

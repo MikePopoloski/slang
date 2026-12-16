@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/text/Glob.h"
 
+#include "slang/text/Path.h"
 #include "slang/util/FlatMap.h"
 #include "slang/util/OS.h"
 #include "slang/util/String.h"
@@ -71,12 +72,12 @@ static void iterDirectoriesRecursive(const fs::path& path, SmallVector<fs::path>
     results.reserve(results.size() + local.size());
     for (auto& p : local) {
         // Avoid recursing into directories we've already visited (via symlinks).
-        std::error_code ec;
-        fs::path canonical = fs::weakly_canonical(p, ec);
-
-        if (!ec && visited.emplace(getU8Str(canonical)).second) {
-            iterDirectoriesRecursive(canonical, results, visited);
-            results.emplace_back(std::move(canonical));
+        if (auto canon = canonicalizePath(p)) {
+            if (visited.emplace(*canon).second) {
+                fs::path canonical(*canon);
+                iterDirectoriesRecursive(canonical, results, visited);
+                results.emplace_back(std::move(canonical));
+            }
         }
     }
 }
@@ -199,6 +200,9 @@ SLANG_EXPORT GlobRank svGlob(const fs::path& basePath, std::string_view pattern,
                              SmallVector<fs::path>& results, bool expandEnvVars,
                              std::error_code& ec) {
     ec.clear();
+    if (pattern.empty())
+        return GlobRank::Directory;
+
     if (pattern == "-"sv && mode == GlobMode::Files) {
         // This is interpretted as trying to read stdin.
         results.emplace_back("-");
@@ -226,6 +230,9 @@ SLANG_EXPORT GlobRank svGlob(const fs::path& basePath, std::string_view pattern,
         patternPath = fs::path(pattern);
     }
 
+    if (patternPath.empty())
+        return GlobRank::Directory;
+
     // Normalize the path to remove duplicate separators, figure out
     // whether we have an absolute path, etc.
     patternPath = patternPath.lexically_normal();
@@ -241,13 +248,11 @@ SLANG_EXPORT GlobRank svGlob(const fs::path& basePath, std::string_view pattern,
         rank = svGlobInternal(basePath, getU8Str(patternPath), mode, local, anyWildcards);
     }
 
-    // Results paths are always made canonical.
-    std::error_code localEc;
+    // Results paths are always made canonical (preserving Windows subst roots).
     results.reserve(local.size());
     for (auto& p : local) {
-        auto canonical = fs::weakly_canonical(p, localEc);
-        if (!localEc)
-            results.emplace_back(std::move(canonical));
+        if (auto canonical = canonicalizePath(p))
+            results.emplace_back(fs::path(*canonical));
     }
 
     if (!anyWildcards && rank == GlobRank::SimpleName) {
@@ -336,8 +341,8 @@ static bool svGlobMatchesInternal(std::string_view path, std::string_view patter
     return pattern.empty() && path.empty();
 }
 
-bool svGlobMatches(const fs::path& path, const fs::path& pattern) {
-    return svGlobMatchesInternal(getU8Str(path), getU8Str(pattern));
+bool svGlobMatches(std::string_view path, std::string_view pattern) {
+    return svGlobMatchesInternal(path, pattern);
 }
 
 } // namespace slang

@@ -48,15 +48,21 @@ add_executable(
   util/CommandLineTests.cpp
   util/IntervalMapTests.cpp
   util/NumericTests.cpp
+  util/OSTests.cpp
+  util/SegmentedVectorTests.cpp
   util/SmallVectorTests.cpp
   util/UtilTests.cpp
   diagnostics/WaiverTests.cpp
   DriverTests.cpp
+  FileManagerTests.cpp
   FileTests.cpp
+  MemoryBufferTests.cpp
+  PathTests.cpp
   main.cpp
   Test.cpp)
 
-target_include_directories(unittests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(unittests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+                                             ${PROJECT_SOURCE_DIR}/source)
 target_link_libraries(unittests PRIVATE slang::slang Catch2::Catch2 fmt::fmt)
 target_compile_definitions(unittests PRIVATE UNITTESTS)
 

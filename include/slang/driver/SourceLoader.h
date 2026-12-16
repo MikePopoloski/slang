@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -79,7 +80,9 @@ public:
     /// All of the files that match the pattern will be added for loading.
     /// If no files match and the pattern is actually just a specific filename
     /// an error will be issued.
-    void addFiles(std::string_view pattern);
+    /// @param pattern File path pattern to add.
+    /// @param basePath Optional base directory against which to resolve relative patterns.
+    void addFiles(std::string_view pattern, const std::filesystem::path& basePath = {});
 
     /// @brief Adds library files to be loaded, specified via the given @a pattern.
     ///
@@ -90,7 +93,11 @@ public:
     /// Library files differ from regular source files in that they are only
     /// considered "used" if referenced in the main source and their modules
     /// are not automatically instantiated.
-    void addLibraryFiles(std::string_view libraryName, std::string_view pattern);
+    /// @param libraryName Name of the target library (or empty for the default library).
+    /// @param pattern File path pattern to add.
+    /// @param basePath Optional base directory against which to resolve relative patterns.
+    void addLibraryFiles(std::string_view libraryName, std::string_view pattern,
+                         const std::filesystem::path& basePath = {});
 
     /// @brief Adds directories in which to search for library module files,
     /// specified via the given @a pattern.
@@ -99,7 +106,9 @@ public:
     /// for unknown modules (or interfaces or programs). The given directories
     /// will be searched for files with the missing module's name plus any registered
     /// search extensions.
-    void addSearchDirectories(std::string_view pattern);
+    /// @param pattern Directory path pattern to add.
+    /// @param basePath Optional base directory against which to resolve relative patterns.
+    void addSearchDirectories(std::string_view pattern, const std::filesystem::path& basePath = {});
 
     /// @brief Adds a directory prefix for source file path resolution.
     ///
@@ -139,10 +148,17 @@ public:
     /// If the library name is provided the compilation unit will be included
     /// in the library of that name; otherwise it will be included in the
     /// default library and be considered a non-library unit.
+    /// @param filePatterns Source file patterns belonging to the unit.
+    /// @param includePaths Unit-specific include directory patterns.
+    /// @param defines Preprocessor macro definitions for the unit.
+    /// @param libraryName Name of the target library (or empty for the default library).
+    /// @param warningOptions Warning configuration options for the unit.
+    /// @param basePath Optional base directory against which to resolve relative paths.
     void addSeparateUnit(std::span<const std::string> filePatterns,
                          const std::vector<std::string>& includePaths,
                          std::vector<std::string> defines, const std::string& libraryName,
-                         std::vector<std::string> warningOptions);
+                         std::vector<std::string> warningOptions,
+                         const std::filesystem::path& basePath = {});
 
     /// Returns a list of all library map syntax trees that have been loaded and parsed.
     const SyntaxTreeList& getLibraryMaps() const { return libraryMapTrees; }
@@ -258,7 +274,7 @@ private:
     void createLibrary(const syntax::LibraryDeclarationSyntax& syntax,
                        const std::filesystem::path& basePath);
     LoadResult loadAndParse(const FileEntry& fileEntry, const Bag& optionBag,
-                            const SourceOptions& srcOptions, uint64_t fileSortKey = UINT64_MAX);
+                            const SourceOptions& srcOptions, uint32_t fileSortKey = UINT32_MAX);
     void addError(const std::filesystem::path& path, std::error_code ec);
 
     SourceManager& sourceManager;
