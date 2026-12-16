@@ -3887,6 +3887,38 @@ endmodule
     CHECK(diags[0].code == diag::BadAssignment);
 }
 
+TEST_CASE("Ignore uninstantiated generic class with out-of-block methods") {
+    auto tree = SyntaxTree::fromText(R"(
+package example_pkg;
+  class unused_class #(type T = int);
+    extern function new();
+  endclass
+  function unused_class::new();
+  endfunction
+
+  class used_class #(type T = int);
+    extern function void foo();
+  endclass
+  function void used_class::bar();
+  endfunction
+endpackage
+
+module top;
+  example_pkg::used_class #(int) c;
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::MemberImplNotFound);
+    CHECK(diags[1].code == diag::NoDeclInClass);
+}
+
 TEST_CASE("Nested modules instantiated in generate blocks or other nested modules") {
     auto tree = SyntaxTree::fromText(R"(
 module top;

@@ -1770,6 +1770,15 @@ void Compilation::elaborate() {
                                                  classRange);
 
                 if (sym && !declName.empty() && !className.empty()) {
+                    // If we're ignoring unused code, generic classes that were never
+                    // specialized were never elaborated, so we can't know whether
+                    // the definition matches a declaration.
+                    if (sym->kind == SymbolKind::GenericClassDef &&
+                        hasFlag(CompilationFlags::IgnoreUnusedCode) &&
+                        sym->as<GenericClassDefSymbol>().numSpecializations() == 0) {
+                        continue;
+                    }
+
                     if (sym->kind == SymbolKind::ClassType ||
                         sym->kind == SymbolKind::GenericClassDef) {
                         auto& diag = scope->addDiag(diag::NoDeclInClass, name->sourceRange());
