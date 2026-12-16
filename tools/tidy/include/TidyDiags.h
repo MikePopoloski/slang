@@ -49,5 +49,6 @@ inline constexpr DiagCode ConcurrentAssertHasFailAction(DiagSubsystem::Tidy, 34)
 inline constexpr DiagCode ConditionalOperatorPrecedence(DiagSubsystem::Tidy, 35);
 inline constexpr DiagCode UserClassDerivesFromUVMBase(DiagSubsystem::Tidy, 36);
 inline constexpr DiagCode ArraySumOverflow(DiagSubsystem::Tidy, 37);
+inline constexpr DiagCode RandDynamicArrayHasSizeConstraint(DiagSubsystem::Tidy, 38);
 
 } // namespace slang::diag
