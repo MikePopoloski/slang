@@ -932,7 +932,10 @@ TEST_CASE("Library map file path that can't be a path") {
     loader.addLibraryMaps(getU8Str(mapPath), {}, {});
 
     auto errors = loader.getErrors();
-    auto isEncodingError = [](auto& e) { return e == "library map file path is not valid UTF-8"; };
+    auto isEncodingError = [](auto& e) {
+        return e.find("slang_invalid_utf8.map': ") != std::string::npos &&
+               e.ends_with("library map file path is not valid UTF-8");
+    };
 #if defined(_WIN32)
     CHECK(std::ranges::count_if(errors, isEncodingError) == 1);
 #else

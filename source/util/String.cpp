@@ -25,23 +25,6 @@ void uintToStrImpl(SmallVectorBase<char>& buffer, const char* format, T value) {
     buffer.pop_back();
 }
 
-bool isValidUTF8(std::string_view str) {
-    // utf8Decode reads up to three bytes past the character it decodes.
-    std::string buf(str);
-    buf.append(3, '\0');
-    const char* ptr = buf.data();
-    const char* end = ptr + str.size();
-    while (ptr < end) {
-        uint32_t c;
-        int error;
-        int len;
-        ptr = utf8Decode(ptr, &c, &error, len);
-        if (error)
-            return false;
-    }
-    return true;
-}
-
 void uintToStr(SmallVectorBase<char>& buffer, uint32_t value) {
     uintToStrImpl(buffer, "%u", value);
 }
@@ -94,6 +77,23 @@ void strToUpper(std::string& str) {
 
 void strToLower(std::string& str) {
     std::ranges::transform(str, str.begin(), [](char c) { return charToLower(c); });
+}
+
+bool isValidUTF8(std::string_view str) {
+    // utf8Decode reads up to three bytes past the character it decodes.
+    std::string buf(str);
+    buf.append(3, '\0');
+    const char* ptr = buf.data();
+    const char* end = ptr + str.size();
+    while (ptr < end) {
+        uint32_t c;
+        int error;
+        int len;
+        ptr = utf8Decode(ptr, &c, &error, len);
+        if (error)
+            return false;
+    }
+    return true;
 }
 
 std::vector<std::string_view> splitString(std::string_view str, char delimiter) {
