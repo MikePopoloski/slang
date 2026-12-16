@@ -516,6 +516,10 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             for (auto attr : attrList)
                 attr->getValue();
         }
+
+        // Everything has been created by now, so we can see which interface
+        // instances assigned to virtual interfaces have config rules inside them.
+        compilation.checkConfiguredVirtualIfaceAssignments();
     }
 
     static bool isWithinInterface(const InstanceSymbol& symbol) {

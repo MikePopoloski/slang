@@ -710,7 +710,8 @@ allows hierarchical references to unnamed generate blocks via those external nam
 
 `--allow-virtual-iface-with-override`
 
-Allow interface instances that are bind/defparam targets to be assigned to virtual interfaces.
+Allow interface instances that are bind/defparam targets, or that have config rules
+applied to instances inside them, to be assigned to virtual interfaces.
 SystemVerilog doesn't permit this, but some tools allow it anyway so this flag can be used
 for compatibility purposes.
 

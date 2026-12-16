@@ -18,6 +18,7 @@
 #include "slang/ast/types/TypePrinter.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/Diagnostics.h"
+#include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
@@ -676,6 +677,11 @@ Compilation::DefinitionLookupResult Compilation::tryGetDefinition(std::string_vi
     if (auto inst = scope.getContainingInstance(); inst && inst->parentInstance)
         resolvedConfig = inst->parentInstance->resolvedConfig;
 
+    return lookupDefinition(lookupName, scope, resolvedConfig);
+}
+
+Compilation::DefinitionLookupResult Compilation::lookupDefinition(
+    std::string_view lookupName, const Scope& scope, const ResolvedConfig* resolvedConfig) const {
     // Always search in the root scope to start. Most definitions are global.
     auto it = definitionMap.find({lookupName, root.get()});
     if (it == definitionMap.end()) {
@@ -735,6 +741,15 @@ Compilation::DefinitionLookupResult Compilation::getDefinition(
                 return {};
         }
     }
+
+    errorMissingDef(name, scope, sourceRange, code);
+    return {};
+}
+
+Compilation::DefinitionLookupResult Compilation::getDefinitionIgnoringConfig(
+    std::string_view name, const Scope& scope, SourceRange sourceRange, DiagCode code) const {
+    if (auto result = lookupDefinition(name, scope, nullptr); result.definition)
+        return result;
 
     errorMissingDef(name, scope, sourceRange, code);
     return {};
@@ -1547,6 +1562,24 @@ const InstanceSymbol& Compilation::getOrAddVirtualIface(const InstanceSymbol& sy
         virtualIfaceInstances.push_back(it->second);
 
     return *it->second;
+}
+
+void Compilation::noteNestedConfigRule(const Scope& scope, const ConfigRule& rule) {
+    // Walk up until we find an instance that already knows about a rule beneath it,
+    // since everything above that one will know too.
+    for (auto body = scope.getContainingInstance(); body;) {
+        if (!nestedConfigRules.emplace(body, &rule).second)
+            break;
+
+        auto parentScope = body->parentInstance ? body->parentInstance->getParentScope() : nullptr;
+        body = parentScope ? parentScope->getContainingInstance() : nullptr;
+    }
+}
+
+void Compilation::noteConfiguredVirtualIfaceAssignment(const InstanceBodySymbol& iface,
+                                                       const Scope& scope, SourceRange range) {
+    SLANG_ASSERT(!isFrozen());
+    configuredVirtualIfaceAssignments.push_back({&iface, &scope, range});
 }
 
 const Expression* Compilation::getDefaultDisable(const Scope& scope) const {
@@ -2699,6 +2732,19 @@ void Compilation::checkVirtualIfaceInstance(const InstanceSymbol& instance) {
             portDiag->addNote(diag::NoteDeclarationHere, port->location);
         }
     }
+}
+
+void Compilation::checkConfiguredVirtualIfaceAssignments() {
+    // A virtual interface type elaborates its interface from source, without
+    // any config rules, so an interface instance can't be assigned to one if
+    // a config rule changed an instance somewhere inside it.
+    for (auto& assignment : configuredVirtualIfaceAssignments) {
+        if (auto it = nestedConfigRules.find(assignment.iface); it != nestedConfigRules.end()) {
+            auto& diag = assignment.scope->addDiag(diag::VirtualIfaceConfigRule, assignment.range);
+            diag.addNote(diag::NoteConfigRule, it->second->syntax->sourceRange());
+        }
+    }
+    configuredVirtualIfaceAssignments.clear();
 }
 
 Compilation::InstanceSideEffects& Compilation::getOrAddSideEffects(const Symbol& instanceBody) {

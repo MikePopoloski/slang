@@ -1345,12 +1345,140 @@ endmodule : cmp
 }
 
 TEST_CASE("Configs with virtual interfaces") {
+    // None of these configs change anything inside the interface instances,
+    // so all of the virtual interface assignments are fine.
+    auto tree = SyntaxTree::fromText(R"(
+interface inner #(parameter int W = 1);
+    logic [W-1:0] b;
+endinterface
+
+interface ifc #(parameter int P = 1);
+    inner n();
+endinterface
+
+module sib #(parameter int X = 1);
+endmodule
+
+module sub #(parameter int X = 1);
+    ifc i();
+    virtual ifc v = i;
+endmodule
+
+module top;
+    ifc i1();
+    ifc i2();
+    virtual ifc v1 = i1;
+    virtual ifc #(4) v2 = i2;
+    sib s();
+    sub u();
+endmodule
+
+config cfg;
+    design top;
+    default liblist work;
+    instance top.i2 use #(.P(4));
+    instance top.s use #(.X(2));
+    instance top.u use #(.X(3));
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Configs that change instances inside virtual interfaces") {
+    auto tree = SyntaxTree::fromText(R"(
+interface inner #(parameter int W = 1);
+    logic [W-1:0] b;
+endinterface
+
+interface inner2;
+    logic [7:0] b;
+endinterface
+
+interface leaf;
+endinterface
+
+interface leaf2;
+endinterface
+
+interface ifc;
+    inner n();
+endinterface
+
+interface deep;
+    ifc f();
+endinterface
+
+interface other;
+    leaf l();
+endinterface
+
+module sub;
+    ifc i();
+    virtual ifc v = i;
+endmodule
+
+module top;
+    ifc i1();
+    ifc i2();
+    ifc i3();
+    deep d();
+    other o();
+    sub u();
+    virtual ifc v1 = i1;
+    virtual ifc v2 = i2;
+    virtual ifc v3 = i3;
+    virtual deep v4 = d;
+    virtual other v5 = o;
+endmodule
+
+config cfg_sub;
+    design sub;
+    instance sub.i.n use #(.W(2));
+endconfig
+
+config cfg;
+    design top;
+    default liblist work;
+    instance top.i2.n use #(.W(4));
+    instance top.i3.n use inner2;
+    instance top.d.f.n use #(.W(8));
+    instance top.u use cfg_sub;
+    cell leaf use leaf2;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::VirtualIfaceConfigRule);
+
+    // The flag that allows defparam targets also allows these.
+    options.flags |= CompilationFlags::AllowVirtualIfaceWithOverride;
+    Compilation compilation2(options);
+    compilation2.addSyntaxTree(tree);
+    CHECK(compilation2.getAllDiagnostics().empty());
+}
+
+TEST_CASE("Config cell rules don't apply to virtual interface types") {
     auto tree = SyntaxTree::fromText(R"(
 config cfg1;
     design top;
     instance top.i use J;
     cell I use J;
 endconfig
+
+interface I;
+endinterface
 
 interface J;
 endinterface
@@ -1367,8 +1495,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::VirtualIfaceConfigRule);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UnusedConfigCell);
+    CHECK(diags[1].code == diag::BadAssignment);
 }
 
 TEST_CASE("Configs with instance caching") {

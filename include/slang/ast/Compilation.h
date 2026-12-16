@@ -118,8 +118,8 @@ enum class SLANG_EXPORT CompilationFlags {
     /// Allow unnamed generate blocks (e.g. genblk) to be referenced.
     AllowUnnamedGenerate = 1 << 13,
 
-    /// Allow interface instances that are bind/defparam targets to be assigned
-    /// to virtual interfaces.
+    /// Allow interface instances that are bind/defparam targets, or that have
+    /// config rules applied inside them, to be assigned to virtual interfaces.
     AllowVirtualIfaceWithOverride = 1 << 14,
 
     /// Allow assignment pattern expressions to be used in unpacked array concatenations.
@@ -504,6 +504,15 @@ public:
         std::string_view name, const Scope& scope, SourceRange sourceRange, DiagCode code,
         std::span<syntax::AttributeInstanceSyntax* const> attributes = {}) const;
 
+    /// Gets the definition with the given name as if no configuration applied to the scope,
+    /// or nullptr if there is no such definition. This is for references to definitions
+    /// that aren't instantiations, such as the interface named by a virtual interface type,
+    /// since config rules only choose definitions for instances.
+    /// If no definition is found an appropriate diagnostic will be issued.
+    DefinitionLookupResult getDefinitionIgnoringConfig(std::string_view name, const Scope& scope,
+                                                       SourceRange sourceRange,
+                                                       DiagCode code) const;
+
     /// Gets the definition indicated by the given config rule, or nullptr if it does not exist.
     /// If no definition is found an appropriate diagnostic will be issued.
     DefinitionLookupResult getDefinition(std::string_view name, const Scope& scope,
@@ -750,6 +759,17 @@ public:
     /// or if it matches an already existing instance returns that one instead.
     const InstanceSymbol& getOrAddVirtualIface(const InstanceSymbol& instance);
 
+    /// Notes that a config rule chose the definition or parameters of an instance
+    /// being created in the given scope, so that the instances above it can tell
+    /// that a config rule changed something inside them.
+    void noteNestedConfigRule(const Scope& scope, const ConfigRule& rule);
+
+    /// Notes that an interface instance within a configuration is being assigned to a
+    /// virtual interface. Once the hierarchy beneath the instance has been elaborated
+    /// this gets checked for config rules that changed something inside it.
+    void noteConfiguredVirtualIfaceAssignment(const InstanceBodySymbol& iface, const Scope& scope,
+                                              SourceRange range);
+
     /// Adds a set of diagnostics to the compilation's list of semantic diagnostics.
     void addDiagnostics(const Diagnostics& diagnostics);
 
@@ -981,8 +1001,11 @@ private:
     void checkBindTargetParams(const syntax::BindDirectiveSyntax& syntax, const Scope& scope,
                                const ResolvedBind& resolvedBind);
     void checkVirtualIfaceInstance(const InstanceSymbol& instance);
+    void checkConfiguredVirtualIfaceAssignments();
     InstanceSideEffects& getOrAddSideEffects(const Symbol& instanceBody);
     void noteCannotCache(const Scope& scope);
+    DefinitionLookupResult lookupDefinition(std::string_view name, const Scope& scope,
+                                            const ResolvedConfig* resolvedConfig) const;
     std::pair<DefinitionLookupResult, bool> resolveConfigRule(const Scope& scope,
                                                               const ConfigRule& rule) const;
     std::pair<DefinitionLookupResult, bool> resolveConfigRules(
@@ -1121,6 +1144,19 @@ private:
     // A map of instances that have been created by virtual interface type declarations.
     flat_hash_map<InstanceCacheKey, const InstanceSymbol*> virtualIfaceCache;
     std::vector<const InstanceSymbol*> virtualIfaceInstances;
+
+    // Interface instances within configurations that were assigned to virtual interfaces,
+    // along with the scope and source range of each assignment.
+    struct ConfiguredVirtualIfaceAssignment {
+        not_null<const InstanceBodySymbol*> iface;
+        not_null<const Scope*> scope;
+        SourceRange range;
+    };
+    std::vector<ConfiguredVirtualIfaceAssignment> configuredVirtualIfaceAssignments;
+
+    // A map from instance bodies to a config rule that chose the definition or
+    // parameters of some instance beneath them. Only bodies with such a rule are present.
+    flat_hash_map<const InstanceBodySymbol*, const ConfigRule*> nestedConfigRules;
 
     // A list of assignments via hierarchical reference.
     std::vector<const HierarchicalReference*> hierarchicalAssignments;

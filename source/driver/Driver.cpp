@@ -365,8 +365,8 @@ void Driver::addStandardArgs() {
                 "(e.g. genblk1)");
     addCompFlag(CompilationFlags::AllowVirtualIfaceWithOverride,
                 "--allow-virtual-iface-with-override",
-                "Allow interface instances that are bind/defparam targets to be assigned "
-                "to virtual interfaces");
+                "Allow interface instances that are bind/defparam targets, or that have "
+                "config rules applied inside them, to be assigned to virtual interfaces");
     addCompFlag(CompilationFlags::AllowArrayConcatAssignPattern,
                 "--allow-array-concat-assign-pattern",
                 "Allow assignment pattern expressions to be used in unpacked array "

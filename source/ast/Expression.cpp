@@ -1670,23 +1670,17 @@ Expression* Expression::tryBindInterfaceRef(const ASTContext& context,
         iface = &symbol->as<InstanceSymbol>().body;
     }
 
-    if (!isInterfacePort) {
-        if (iface->hierarchyOverrideNode &&
-            !comp.hasFlag(CompilationFlags::AllowVirtualIfaceWithOverride)) {
+    if (!isInterfacePort && !comp.hasFlag(CompilationFlags::AllowVirtualIfaceWithOverride)) {
+        if (iface->hierarchyOverrideNode) {
             auto& diag = context.addDiag(diag::VirtualIfaceDefparam, sourceRange);
             if (auto source = findOverrideNodeSource(*iface->hierarchyOverrideNode))
                 diag.addNote(diag::NoteDeclarationHere, source->sourceRange());
         }
 
-        if (iface->parentInstance && iface->parentInstance->resolvedConfig) {
-            auto& diag = context.addDiag(diag::VirtualIfaceConfigRule, sourceRange);
-
-            auto rc = iface->parentInstance->resolvedConfig;
-            if (rc->configRule)
-                diag.addNote(diag::NoteConfigRule, rc->configRule->syntax->sourceRange());
-            else
-                diag.addNote(diag::NoteConfigRule, rc->useConfig.location);
-        }
+        // Config rules can change instances inside the interface, but those
+        // instances might not have been created yet, so check this later.
+        if (iface->parentInstance && iface->parentInstance->resolvedConfig)
+            comp.noteConfiguredVirtualIfaceAssignment(*iface, *context.scope, sourceRange);
     }
 
     if (!arrayModportName.empty()) {
