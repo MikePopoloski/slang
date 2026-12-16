@@ -51,5 +51,6 @@ inline constexpr DiagCode UserClassDerivesFromUVMBase(DiagSubsystem::Tidy, 36);
 inline constexpr DiagCode ArraySumOverflow(DiagSubsystem::Tidy, 37);
 inline constexpr DiagCode RandDynamicArrayHasSizeConstraint(DiagSubsystem::Tidy, 38);
 inline constexpr DiagCode NoRandomSystemFunctionInConstraint(DiagSubsystem::Tidy, 39);
+inline constexpr DiagCode DistItemsOverlap(DiagSubsystem::Tidy, 40);
 
 } // namespace slang::diag

@@ -86,6 +86,7 @@ TidyConfig::TidyConfig() {
     constraintChecks.emplace("ArraySumOverflow", CheckOptions());
     constraintChecks.emplace("RandDynamicArrayHasSizeConstraint", CheckOptions());
     constraintChecks.emplace("NoRandomSystemFunctionInConstraint", CheckOptions());
+    constraintChecks.emplace("DistItemsOverlap", CheckOptions());
     checkKinds.insert({slang::TidyKind::Constraint, constraintChecks});
 
     auto uvmChecks = std::unordered_map<std::string, CheckOptions>();
