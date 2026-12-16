@@ -653,6 +653,7 @@ error AssignmentPatternMissingElements "assignment pattern does not cover all el
 error AssignmentPatternMissingDynamicElements "assignment pattern does not cover all elements in an array of length {} of type {}"
 error AssignmentPatternDynamicType "assignment patterns for dynamic arrays, associative arrays, and queues cannot have type keys"
 error AssignmentPatternAssociativeType "assignment pattern for associative array must specify key:value pairs"
+warning nonstandard-empty-assoc-pattern EmptyAssociativePattern "empty assignment patterns are not allowed for associative arrays"
 error EmptyArgNotAllowed "empty argument not allowed"
 error NamedArgNotAllowed "named argument not allowed"
 error DuplicateArgAssignment "duplicate assignment for argument '{}'"
@@ -1339,7 +1340,8 @@ group default = { real-underflow real-overflow vector-overflow int-overflow unco
                   nonstandard-stream-size-cast
                   ifnone-edge-sensitive
                   udp-row-conflict
-                  virtual-iface-hier-ref }
+                  virtual-iface-hier-ref
+                  nonstandard-empty-assoc-pattern }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const

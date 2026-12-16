@@ -1953,6 +1953,17 @@ module m;
 endmodule
 ```
 
+-Wnonstandard-empty-assoc-pattern
+The LRM requires assignment patterns for associative arrays to use key:value pairs, so an
+empty `'{}` pattern is not allowed. Some tools accept it anyway and treat it as an empty
+associative array.
+```
+module m;
+   int values[int];
+   initial values = '{};
+endmodule
+```
+
 -Wnonstandard-constraint-block
 The LRM only permits a braced constraint block (`constraint_set`) as the body of a
 `foreach`, `if`, or `else` constraint expression. Using one directly as a top-level

@@ -158,6 +158,7 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::ParameterDoesNotExist,
                  diag::Redefinition,
                  diag::RedefinitionDifferentType,
+                 diag::EmptyAssociativePattern,
                  diag::VirtualIfaceHierRef,
                  diag::UdpDupDiffOutput,
                  diag::IfNoneEdgeSensitive,
