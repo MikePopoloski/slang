@@ -1349,6 +1349,31 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
                 break;
             }
             [[fallthrough]];
+        case SymbolKind::InstanceArray:
+            if (accessViaExpr && symbol->kind == SymbolKind::InstanceArray) {
+                // An array of interface instances selected via a virtual interface
+                // is an array of virtual interfaces, which can then be selected into.
+                SmallVector<ConstantRange, 4> dims;
+                const Symbol* elem = symbol;
+                while (elem && elem->kind == SymbolKind::InstanceArray) {
+                    auto& array = elem->as<InstanceArraySymbol>();
+                    dims.push_back(array.range);
+                    elem = array.elements.empty() ? nullptr : array.elements[0];
+                }
+
+                if (elem && elem->kind == SymbolKind::Instance &&
+                    elem->as<InstanceSymbol>().isInterface()) {
+                    const Type* type = comp.emplace<VirtualInterfaceType>(
+                        elem->as<InstanceSymbol>(), nullptr,
+                        /* isRealIface */ true, result.nameRange.start());
+                    type = &FixedSizeUnpackedArrayType::fromDims(comp, context, *type, dims,
+                                                                 result.nameRange);
+                    expr = comp.emplace<MemberAccessExpression>(*type, *accessViaExpr, *symbol,
+                                                                result.nameRange);
+                    break;
+                }
+            }
+            [[fallthrough]];
         default: {
             const bool constraintAllowed = !result.selectors.empty();
             auto hierRef = HierarchicalReference::fromLookup(comp, result);

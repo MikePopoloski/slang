@@ -1450,6 +1450,21 @@ Expression& MemberAccessExpression::fromSyntax(
     selector.dotLocation = syntax.dot.location();
     selector.nameRange = syntax.name.range();
 
+    // A member select on an expression of virtual interface type (such as a call that
+    // returns one) looks up the member in the interface, the same as a select on a
+    // virtual interface variable does.
+    if (lhs.type->isVirtualInterface()) {
+        LookupResult::Selector selectors[] = {selector};
+        LookupResult result;
+        Lookup::selectChild(*lhs.type, lhs.sourceRange, selectors, context, result);
+
+        result.reportDiags(context);
+        if (!result.found)
+            return badExpr(compilation, &lhs);
+
+        return bindLookupResult(compilation, result, invocation, withClause, context, &lhs);
+    }
+
     auto& result = fromSelector(compilation, lhs, selector, invocation, withClause, context,
                                 /* isFromLookupChain */ false, /* isDottedAccess */ false);
 
