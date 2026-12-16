@@ -423,6 +423,7 @@ error BaseConstructorDuplicate "cannot provide both 'super.new' as well as class
 error BaseConstructorNotCalled "class '{}' must provide arguments for constructing base class '{}' via 'super.new' or the 'extends' clause"
 warning const-no-initializer ConstVarNoInitializer "constant variable must have an initializer"
 error StaticConstNoInitializer "static constant class properties must have initializers"
+warning iface-method-default-not-const IfaceMethodDefaultNotConst "default value for argument '{}' of an interface class method must be a constant expression"
 error PureInAbstract "pure virtual methods can only be declared in virtual classes"
 error PureConstraintInAbstract "pure constraints can only be declared in virtual classes"
 error BodyForPure "pure virtual methods cannot have a function body defined"
@@ -1438,7 +1439,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   const-no-initializer generic-class-scope nonstandard-pattern-context
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
-                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format virtual-iface-hier-ref }
+                  nonstandard-null-edge nonstandard-stream-size-cast plusargs-format virtual-iface-hier-ref
+                  iface-method-default-not-const }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1505,14 +1507,14 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
                          nonstandard-stream-size-cast ifnone-edge-sensitive
                          edge-path-no-data-source timescale-repeat-adds udp-row-conflict
-                         udp-init-val-form virtual-iface-hier-ref }
+                         udp-init-val-form virtual-iface-hier-ref iface-method-default-not-const }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
                      multiple-always-assigns misplaced-trailing-separator initializer-required
                      string-int-concat nonstandard-instance-array-query missing-global-clocking
                      nonprocedural-assign nonstandard-pattern-context nonrand-struct-member
-                     nonstandard-null-edge timescale-repeat-adds }
+                     nonstandard-null-edge timescale-repeat-adds iface-method-default-not-const }
 
 compat Vcs ignored = { explicit-static implicit-conv finish-num nonstandard-sys-func nonstandard-foreach
                        foreach-call-expr nonstandard-dist nested-comment automatic-class-property }

@@ -6446,9 +6446,9 @@ endmodule
 
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 3);
-    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
-    CHECK(diags[1].code == diag::ConstEvalNonConstVariable);
-    CHECK(diags[2].code == diag::ConstEvalNonConstVariable);
+    CHECK(diags[0].code == diag::IfaceMethodDefaultNotConst);
+    CHECK(diags[1].code == diag::IfaceMethodDefaultNotConst);
+    CHECK(diags[2].code == diag::IfaceMethodDefaultNotConst);
 }
 
 TEST_CASE("Associative array size is not a random variable") {

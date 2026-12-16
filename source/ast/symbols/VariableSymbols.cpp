@@ -11,6 +11,7 @@
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/EvalContext.h"
 #include "slang/ast/Scope.h"
 #include "slang/ast/SystemSubroutine.h"
 #include "slang/ast/TimingControl.h"
@@ -397,7 +398,14 @@ const Expression* FormalArgumentSymbol::getDefaultValue() const {
             auto classScope = method->getParentScope();
             if (classScope && classScope->asSymbol().kind == SymbolKind::ClassType &&
                 classScope->asSymbol().as<ClassType>().isInterface) {
-                context.eval(*defaultVal);
+                // Some tools accept non-constant defaults here (such as static
+                // const class properties), so this is a downgradable error.
+                EvalContext evalCtx(context, EvalFlags::CacheResults | EvalFlags::RequireConstant);
+                if (defaultVal->eval(evalCtx))
+                    evalCtx.reportWarnings();
+                else
+                    context.addDiag(diag::IfaceMethodDefaultNotConst, defaultVal->sourceRange)
+                        << name;
             }
         }
     }

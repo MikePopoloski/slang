@@ -2598,6 +2598,20 @@ function automatic int get_value();
 endfunction
 ```
 
+-Wiface-method-default-not-const
+The default value for an argument of an interface class method is not a constant expression.
+The LRM requires these defaults to be constant, but some tools accept other expressions,
+such as references to static const class properties.
+```
+class constants;
+    const static int ZERO = 0;
+endclass
+
+interface class configuration;
+    pure virtual function void set_value(int value = constants::ZERO);
+endclass
+```
+
 -Wnonstandard-null-edge
 Using 'null' as the expression of an edge event is non-standard, since edge expressions must
 be integral. Some tools accept it and treat it as a constant that never triggers.
