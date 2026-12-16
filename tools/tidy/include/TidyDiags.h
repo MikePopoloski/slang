@@ -53,5 +53,6 @@ inline constexpr DiagCode RandDynamicArrayHasSizeConstraint(DiagSubsystem::Tidy,
 inline constexpr DiagCode NoRandomSystemFunctionInConstraint(DiagSubsystem::Tidy, 39);
 inline constexpr DiagCode DistItemsOverlap(DiagSubsystem::Tidy, 40);
 inline constexpr DiagCode NoVoidCastOfRandomize(DiagSubsystem::Tidy, 41);
+inline constexpr DiagCode NoFourStateDpiArgs(DiagSubsystem::Tidy, 42);
 
 } // namespace slang::diag
