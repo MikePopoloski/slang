@@ -906,6 +906,17 @@ Expression& Expression::bindAssignmentPattern(Compilation& comp,
     else if (ct.kind == SymbolKind::AssociativeArrayType) {
         switch (p.kind) {
             case SyntaxKind::SimpleAssignmentPattern:
+                if (p.as<SimpleAssignmentPatternSyntax>().items.empty()) {
+                    // Some tools allow an empty pattern as a way to clear the array.
+                    context.addDiag(diag::EmptyAssociativePattern, range);
+                    using SAPE = StructuredAssignmentPatternExpression;
+                    return *comp.emplace<SAPE>(type, std::span<const SAPE::MemberSetter>{},
+                                               std::span<const SAPE::TypeSetter>{},
+                                               std::span<const SAPE::IndexSetter>{}, nullptr,
+                                               std::span<const Expression*>{}, range);
+                }
+                context.addDiag(diag::AssignmentPatternAssociativeType, range);
+                return badExpr(comp, nullptr);
             case SyntaxKind::ReplicatedAssignmentPattern:
                 context.addDiag(diag::AssignmentPatternAssociativeType, range);
                 return badExpr(comp, nullptr);

@@ -984,6 +984,36 @@ endmodule
     CHECK(diags[0].code == diag::BadAssignment);
 }
 
+TEST_CASE("Empty assignment pattern for associative array") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int a[int];
+        a[1] = 1;
+        a[2] = 2;
+        a = '{};
+        return a.num();
+    endfunction
+
+    localparam int p = f();
+    string s[string] = '{};
+    int bad[int] = '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter({diag::EmptyAssignmentPattern});
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::EmptyAssociativePattern);
+    CHECK(diags[1].code == diag::EmptyAssociativePattern);
+    CHECK(diags[2].code == diag::AssignmentPatternAssociativeType);
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 0);
+}
+
 TEST_CASE("Constant evaluation of x/z indices into dynamic arrays") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

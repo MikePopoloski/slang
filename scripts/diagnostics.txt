@@ -698,6 +698,7 @@ error AssignmentPatternMissingElements "assignment pattern does not cover all el
 error AssignmentPatternMissingDynamicElements "assignment pattern does not cover all elements in an array of length {} of type {}"
 error AssignmentPatternDynamicType "assignment patterns for dynamic arrays, associative arrays, and queues cannot have type keys"
 error AssignmentPatternAssociativeType "assignment pattern for associative array must specify key:value pairs"
+warning nonstandard-empty-assoc-pattern EmptyAssociativePattern "empty assignment patterns are not allowed for associative arrays"
 error EmptyArgNotAllowed "empty argument not allowed"
 error NamedArgNotAllowed "named argument not allowed"
 error DuplicateArgAssignment "duplicate assignment for argument '{}'"
@@ -1440,7 +1441,7 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   randomize-override-visibility bind-type-not-found format-type
                   format-unspecified-type format-no-arg nonrand-struct-member nonstandard-config-select
                   nonstandard-null-edge nonstandard-stream-size-cast plusargs-format virtual-iface-hier-ref
-                  iface-method-default-not-const }
+                  iface-method-default-not-const nonstandard-empty-assoc-pattern }
 
 group extra = { empty-member empty-stmt dup-import pointless-void-cast case-gen-none case-gen-dup
                 unused-result format-real ignored-slice task-ignored width-trunc dup-attr event-const
@@ -1507,7 +1508,8 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          nonrand-struct-member nonstandard-config-select nonstandard-null-edge
                          nonstandard-stream-size-cast ifnone-edge-sensitive
                          edge-path-no-data-source timescale-repeat-adds udp-row-conflict
-                         udp-init-val-form virtual-iface-hier-ref iface-method-default-not-const }
+                         udp-init-val-form virtual-iface-hier-ref iface-method-default-not-const
+                         nonstandard-empty-assoc-pattern }
 
 compat Vcs error = { duplicate-definition bad-procedural-force unknown-sys-name nonstandard-hierarchical-cross
                      nonstandard-string-concat nonstandard-inside mixed-var-assigns multiple-cont-assigns
