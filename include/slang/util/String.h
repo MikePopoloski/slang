@@ -77,6 +77,10 @@ inline char charToLower(char c) {
 /// up and return maxDistance + 1.
 int editDistance(std::string_view left, std::string_view right, int maxDistance = 0);
 
+/// Checks whether the given string is well-formed UTF-8: no invalid bytes,
+/// overlong encodings, surrogate halves, or truncated sequences.
+SLANG_EXPORT bool isValidUTF8(std::string_view str);
+
 #if defined(_WIN32)
 
 /// Gets a string representation of the given path, in UTF-8 encoding.
@@ -84,11 +88,23 @@ inline std::string getU8Str(const std::filesystem::path& path) {
     return path.string();
 }
 
+/// Checks whether the given string can be converted to a std::filesystem::path.
+/// On Windows that conversion is from UTF-8 and throws on malformed input.
+inline bool isValidPathString(std::string_view str) {
+    return isValidUTF8(str);
+}
+
 #else
 
 /// Gets a string representation of the given path, in UTF-8 encoding.
 inline const std::string& getU8Str(const std::filesystem::path& path) {
     return path.native();
+}
+
+/// Checks whether the given string can be converted to a std::filesystem::path.
+/// Paths are plain bytes here, so any string can.
+inline bool isValidPathString(std::string_view) {
+    return true;
 }
 
 #endif
