@@ -716,6 +716,9 @@ Trivia Preprocessor::handleIncludeDirective(Token directive) {
         if (includeDepth >= options.maxIncludeDepth) {
             addDiag(diag::ExceededMaxIncludeDepth, fileName.range());
         }
+        else if (!isValidPathString(path)) {
+            addDiag(diag::InvalidFileNameEncoding, fileName.range());
+        }
         else {
             auto buffer = sourceManager.readHeader(path, directive.location(), getCurrentLibrary(),
                                                    isSystem, options.additionalIncludePaths);
@@ -1196,6 +1199,9 @@ Trivia Preprocessor::handleLineDirective(Token directive) {
             // We don't actually use the level for anything, but the spec allows
             // only the values 0,1,2
             addDiag(diag::InvalidLineDirectiveLevel, level.range());
+        }
+        else if (!isValidPathString(fileName.valueText())) {
+            addDiag(diag::InvalidFileNameEncoding, fileName.range());
         }
         else if (lineNum) {
             // We should only notify the source manager about the line directive if it

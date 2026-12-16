@@ -2389,6 +2389,34 @@ TEST_CASE("Include file name with missing closing quote keeps its last char") {
     CHECK(std::get<std::string>(diagnostics[1].args[0]) == "no_such_file.svh");
 }
 
+TEST_CASE("Include and line directive file names that can't be paths") {
+    // The raw bytes reach the include names as written; the `line name gets
+    // its byte through an octal escape.
+    auto& text = "`include \"\xff.svh\"\n"
+                 "`include <a\xc3"
+                 "b.svh>\n"
+                 "`line 5 \"\\377.sv\" 0\n"
+                 "`__LINE__\n";
+
+    auto result = preprocess(text);
+    auto count = [](DiagCode code) {
+        return std::ranges::count_if(diagnostics, [&](auto& d) { return d.code == code; });
+    };
+
+#if defined(_WIN32)
+    // Rejected before any path conversion, and the `line directive is
+    // skipped, so the line after it keeps its own number.
+    CHECK(result.ends_with("\n4\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 3);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 0);
+#else
+    // Paths are plain bytes here, so the names are used as written.
+    CHECK(result.ends_with("\n5\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 0);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 2);
+#endif
+}
+
 TEST_CASE("Preprocessor max include depth regress GH #600") {
     auto& text = R"(
 `include "local.svh"

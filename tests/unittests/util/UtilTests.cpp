@@ -11,6 +11,7 @@
 #include "slang/util/Bag.h"
 #include "slang/util/OS.h"
 #include "slang/util/Random.h"
+#include "slang/util/String.h"
 #include "slang/util/TimeTrace.h"
 
 using namespace Catch::Matchers;
@@ -111,3 +112,15 @@ TEST_CASE("TimeTrace tests") {
 }
 
 #endif
+
+TEST_CASE("isValidUTF8") {
+    CHECK(isValidUTF8(""));
+    CHECK(isValidUTF8("abc"));
+    CHECK(isValidUTF8("x\xc3\xa9"));
+    CHECK(isValidUTF8("\xf0\x9f\x98\x80"));
+    CHECK_FALSE(isValidUTF8("\xff"));
+    CHECK_FALSE(isValidUTF8("a\xc3"));            // truncated
+    CHECK_FALSE(isValidUTF8("\xc0\xaf"));         // overlong
+    CHECK_FALSE(isValidUTF8("\xed\xa0\x80"));     // surrogate half
+    CHECK_FALSE(isValidUTF8("\xf4\x90\x80\x80")); // past U+10FFFF
+}
