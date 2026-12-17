@@ -93,6 +93,10 @@ TidyConfig::TidyConfig() {
     auto uvmChecks = std::unordered_map<std::string, CheckOptions>();
     uvmChecks.emplace("UserClassDerivesFromUVMBase", CheckOptions{CheckStatus::DISABLED});
     checkKinds.insert({slang::TidyKind::UVM, uvmChecks});
+
+    auto dpiChecks = std::unordered_map<std::string, CheckOptions>();
+    dpiChecks.emplace("NoFourStateDpiArgs", CheckOptions{CheckStatus::DISABLED});
+    checkKinds.insert({slang::TidyKind::DPI, dpiChecks});
 }
 
 void TidyConfig::addSkipFile(const std::string& path) {
