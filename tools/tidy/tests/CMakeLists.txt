@@ -42,6 +42,7 @@ add_executable(
   TypedefNameTest.cpp
   StructFieldsInSameProcessTest.cpp
   ConcurrentAssertHasFailActionTest.cpp
+  RoseFellOnMultiBitExpressionTest.cpp
   ConditionalOperatorPrecedenceTest.cpp
   UserClassDerivesFromUVMBaseTest.cpp
   ArraySumOverflowTest.cpp

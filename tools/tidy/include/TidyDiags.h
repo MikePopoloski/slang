@@ -55,5 +55,6 @@ inline constexpr DiagCode DistItemsOverlap(DiagSubsystem::Tidy, 40);
 inline constexpr DiagCode NoVoidCastOfRandomize(DiagSubsystem::Tidy, 41);
 inline constexpr DiagCode NoFourStateDpiArgs(DiagSubsystem::Tidy, 42);
 inline constexpr DiagCode NoFourStateDpiReturn(DiagSubsystem::Tidy, 43);
+inline constexpr DiagCode RoseFellOnMultiBitExpression(DiagSubsystem::Tidy, 44);
 
 } // namespace slang::diag
