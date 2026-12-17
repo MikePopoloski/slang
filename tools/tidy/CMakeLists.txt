@@ -50,7 +50,8 @@ add_library(
   src/constraint/NoRandomSystemFunctionInConstraint.cpp
   src/constraint/DistItemsOverlap.cpp
   src/constraint/NoVoidCastOfRandomize.cpp
-  src/dpi/NoFourStateDpiArgs.cpp)
+  src/dpi/NoFourStateDpiArgs.cpp
+  src/dpi/NoFourStateDpiReturn.cpp)
 
 target_include_directories(slang_tidy_obj_lib PUBLIC include)
 target_link_libraries(slang_tidy_obj_lib PUBLIC slang::slang fmt::fmt)

@@ -96,6 +96,7 @@ TidyConfig::TidyConfig() {
 
     auto dpiChecks = std::unordered_map<std::string, CheckOptions>();
     dpiChecks.emplace("NoFourStateDpiArgs", CheckOptions{CheckStatus::DISABLED});
+    dpiChecks.emplace("NoFourStateDpiReturn", CheckOptions{CheckStatus::DISABLED});
     checkKinds.insert({slang::TidyKind::DPI, dpiChecks});
 }
 
