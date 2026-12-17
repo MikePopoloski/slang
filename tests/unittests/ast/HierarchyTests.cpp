@@ -3919,6 +3919,69 @@ endmodule
     CHECK(diags[1].code == diag::NoDeclInClass);
 }
 
+TEST_CASE("Ignore uninstantiated generic class elaborated via wildcard port connection") {
+    auto tree = SyntaxTree::fromText(R"(
+package constants_pkg;
+    localparam int data = 0;
+    localparam int other = 1;
+endpackage
+
+import constants_pkg::*;
+
+package example_pkg;
+    class receiver #(type T = int, type U = T);
+    endclass
+
+    class endpoint #(type Owner = int);
+        function new(string name, Owner owner);
+        endfunction
+    endclass
+
+    class sender #(type T = int, type U = T);
+        endpoint #(receiver #(T, U)) link;
+
+        function new();
+            link = new("example", this);
+        endfunction
+    endclass
+endpackage
+
+module sink(input int data);
+endmodule
+
+module sink2(input int other);
+endmodule
+
+module top;
+    int copy = data;
+    sink instance_1(.data(copy));
+    sink instance_2(.*);
+endmodule
+
+module top2;
+    import constants_pkg::*;
+    class C #(int N);
+        int x = other;
+        string s = 1.0;
+    endclass
+    C #(1) c;
+    sink2 instance_3(.*);
+endmodule
+)");
+    CompilationOptions options;
+    options.flags |= CompilationFlags::IgnoreUnusedCode;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // The reference to 'other' in the used generic class should still be
+    // found by the wildcard port connection, and the used class should
+    // still report its errors.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadAssignment);
+}
+
 TEST_CASE("Nested modules instantiated in generate blocks or other nested modules") {
     auto tree = SyntaxTree::fromText(R"(
 module top;

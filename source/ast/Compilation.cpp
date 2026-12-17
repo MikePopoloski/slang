@@ -1967,10 +1967,20 @@ Diagnostic& Compilation::addDiag(Diagnostic diag) {
     if (diagsDisabled)
         return suppressDiag();
 
-    auto isInstantiated = [](const Symbol* symbol) {
+    // If we're ignoring unused code, uninstantiated class specializations (such as
+    // the invalid one created to force lookups in generic classes when a wildcard
+    // import lookup forces elaboration) are never otherwise elaborated, so treat
+    // them as uninstantiated here too.
+    const bool ignoreUnused = hasFlag(CompilationFlags::IgnoreUnusedCode);
+    auto isInstantiated = [ignoreUnused](const Symbol* symbol) {
         while (symbol) {
             if (symbol->kind == SymbolKind::GenerateBlock)
                 return !symbol->as<GenerateBlockSymbol>().isUninstantiated;
+
+            if (ignoreUnused && symbol->kind == SymbolKind::ClassType &&
+                symbol->as<ClassType>().isUninstantiated) {
+                return false;
+            }
 
             auto scope = symbol->getParentScope();
             symbol = scope ? &scope->asSymbol() : nullptr;
