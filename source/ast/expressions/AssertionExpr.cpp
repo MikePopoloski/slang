@@ -286,30 +286,88 @@ void AssertionExpr::requireSequence(const ASTContext& context) const {
 }
 
 void AssertionExpr::requireSequence(const ASTContext& context, DiagCode code) const {
+    if (isSequence())
+        return;
+
+    // Report the parts that make this a property rather than the whole of it.
     switch (kind) {
-        case AssertionExprKind::Simple:
-            as<SimpleAssertionExpr>().requireSequence(context, code);
-            return;
-        case AssertionExprKind::Binary:
-            as<BinaryAssertionExpr>().requireSequence(context, code);
-            return;
+        case AssertionExprKind::Simple: {
+            auto& aie = as<SimpleAssertionExpr>().expr.as<AssertionInstanceExpression>();
+            if (!aie.type->isPropertyType()) {
+                aie.body.requireSequence(context, code);
+                return;
+            }
+            break;
+        }
+        case AssertionExprKind::Binary: {
+            auto& binary = as<BinaryAssertionExpr>();
+            if (binary.op == BinaryAssertionOperator::And ||
+                binary.op == BinaryAssertionOperator::Or) {
+                binary.left.requireSequence(context, code);
+                binary.right.requireSequence(context, code);
+                return;
+            }
+            break;
+        }
         case AssertionExprKind::Clocking:
             as<ClockingAssertionExpr>().expr.requireSequence(context, code);
             return;
+        default:
+            break;
+    }
+
+    SLANG_ASSERT(syntax);
+    context.addDiag(code, syntax->sourceRange());
+}
+
+bool AssertionExpr::isSequence() const {
+    switch (kind) {
+        case AssertionExprKind::Simple: {
+            auto& expr = as<SimpleAssertionExpr>().expr;
+            if (expr.kind != ExpressionKind::AssertionInstance)
+                return true;
+
+            auto& aie = expr.as<AssertionInstanceExpression>();
+            return !aie.type->isPropertyType() && aie.body.isSequence();
+        }
+        case AssertionExprKind::Binary: {
+            auto& binary = as<BinaryAssertionExpr>();
+            switch (binary.op) {
+                case BinaryAssertionOperator::And:
+                case BinaryAssertionOperator::Or:
+                    return binary.left.isSequence() && binary.right.isSequence();
+                case BinaryAssertionOperator::Intersect:
+                case BinaryAssertionOperator::Throughout:
+                case BinaryAssertionOperator::Within:
+                    return true;
+                case BinaryAssertionOperator::Iff:
+                case BinaryAssertionOperator::Until:
+                case BinaryAssertionOperator::SUntil:
+                case BinaryAssertionOperator::UntilWith:
+                case BinaryAssertionOperator::SUntilWith:
+                case BinaryAssertionOperator::Implies:
+                case BinaryAssertionOperator::OverlappedImplication:
+                case BinaryAssertionOperator::NonOverlappedImplication:
+                case BinaryAssertionOperator::OverlappedFollowedBy:
+                case BinaryAssertionOperator::NonOverlappedFollowedBy:
+                    return false;
+            }
+            SLANG_UNREACHABLE;
+        }
+        case AssertionExprKind::Clocking:
+            return as<ClockingAssertionExpr>().expr.isSequence();
         case AssertionExprKind::Unary:
         case AssertionExprKind::StrongWeak:
         case AssertionExprKind::Abort:
         case AssertionExprKind::Conditional:
         case AssertionExprKind::Case:
         case AssertionExprKind::DisableIff:
-            SLANG_ASSERT(syntax);
-            context.addDiag(code, syntax->sourceRange());
-            return;
+            return false;
         case AssertionExprKind::SequenceConcat:
         case AssertionExprKind::SequenceWithMatch:
         case AssertionExprKind::FirstMatch:
         case AssertionExprKind::Invalid:
-            return;
+            return true;
     }
     SLANG_UNREACHABLE;
 }
@@ -663,19 +721,6 @@ AssertionExpr& SimpleAssertionExpr::fromSyntax(const SimpleSequenceExprSyntax& s
 
     const auto evaluatedValue = context.tryEval(expr);
     return *comp.emplace<SimpleAssertionExpr>(expr, repetition, evaluatedValue.isFalse());
-}
-
-void SimpleAssertionExpr::requireSequence(const ASTContext& context, DiagCode code) const {
-    if (expr.kind == ExpressionKind::AssertionInstance) {
-        auto& aie = expr.as<AssertionInstanceExpression>();
-        if (aie.type->isPropertyType()) {
-            SLANG_ASSERT(syntax);
-            context.addDiag(code, syntax->sourceRange());
-            return;
-        }
-
-        aie.body.requireSequence(context, code);
-    }
 }
 
 AssertionExpr::NondegeneracyCheckResult SimpleAssertionExpr::checkNondegeneracyImpl() const {
@@ -1304,34 +1349,6 @@ AssertionExpr& BinaryAssertionExpr::fromSyntax(const BinaryPropertyExprSyntax& s
     // clang-format on
 
     return *comp.emplace<BinaryAssertionExpr>(op, left, right, syntax.op.range());
-}
-
-void BinaryAssertionExpr::requireSequence(const ASTContext& context, DiagCode code) const {
-    switch (op) {
-        case BinaryAssertionOperator::And:
-        case BinaryAssertionOperator::Or:
-            left.requireSequence(context, code);
-            right.requireSequence(context, code);
-            return;
-        case BinaryAssertionOperator::Intersect:
-        case BinaryAssertionOperator::Throughout:
-        case BinaryAssertionOperator::Within:
-            return;
-        case BinaryAssertionOperator::Iff:
-        case BinaryAssertionOperator::Until:
-        case BinaryAssertionOperator::SUntil:
-        case BinaryAssertionOperator::UntilWith:
-        case BinaryAssertionOperator::SUntilWith:
-        case BinaryAssertionOperator::Implies:
-        case BinaryAssertionOperator::OverlappedImplication:
-        case BinaryAssertionOperator::NonOverlappedImplication:
-        case BinaryAssertionOperator::OverlappedFollowedBy:
-        case BinaryAssertionOperator::NonOverlappedFollowedBy:
-            SLANG_ASSERT(syntax);
-            context.addDiag(code, syntax->sourceRange());
-            return;
-    }
-    SLANG_UNREACHABLE;
 }
 
 AssertionExpr::NondegeneracyCheckResult BinaryAssertionExpr::checkNondegeneracyImpl() const {
