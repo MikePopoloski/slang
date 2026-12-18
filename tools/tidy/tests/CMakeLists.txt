@@ -50,6 +50,7 @@ add_executable(
   NoRandomSystemFunctionInConstraintTest.cpp
   DistItemsOverlapTest.cpp
   NoVoidCastOfRandomizeTest.cpp
+  CovergroupNotConstructedTest.cpp
   NoFourStateDpiArgsTest.cpp
   NoFourStateDpiReturnTest.cpp)
 
