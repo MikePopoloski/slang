@@ -95,6 +95,10 @@ TidyConfig::TidyConfig() {
     dpiChecks.emplace("NoFourStateDpiReturn", CheckOptions{CheckStatus::DISABLED});
     dpiChecks.emplace("DpiCallInClockedBlock", CheckOptions{CheckStatus::DISABLED});
     checkKinds.insert({slang::TidyKind::DPI, dpiChecks});
+
+    auto coverageChecks = std::unordered_map<std::string, CheckOptions>();
+    coverageChecks.emplace("CovergroupNotConstructed", CheckOptions());
+    checkKinds.insert({slang::TidyKind::Coverage, coverageChecks});
 }
 
 void TidyConfig::compileRegexPatterns() {
