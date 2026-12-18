@@ -872,6 +872,50 @@ endmodule
     CHECK(reads == "clka");
 }
 
+TEST_CASE("Recursive property instance that rotates its arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, x, y, z);
+    property rotate(p, q, r);
+        p and nexttime rotate(q, r, p);
+    endproperty
+
+    a1: assert property (@(posedge clk) rotate(x, y, z));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    SmallVector<const AssertionInstanceExpression*> expansions;
+    const AssertionInstanceExpression* placeholder = nullptr;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto& visitor, const AssertionInstanceExpression& expr) {
+            if (expr.isRecursiveProperty)
+                placeholder = &expr;
+            else
+                expansions.push_back(&expr);
+            visitor.visitDefault(expr);
+        }));
+
+    // Each rotation of the actuals is a different invocation and is expanded
+    // once as a recursive instance; the instance that repeats the first
+    // recursive expansion is the placeholder.
+    auto actuals = [](const AssertionInstanceExpression& inst) {
+        std::string names;
+        for (auto& [formal, actual] : inst.arguments)
+            names += std::get<const Expression*>(actual)->getSymbolReference()->name;
+        return names;
+    };
+    REQUIRE(expansions.size() == 4);
+    REQUIRE(placeholder);
+    CHECK(actuals(*expansions[0]) == "xyz");
+    CHECK(actuals(*expansions[1]) == "yzx");
+    CHECK(actuals(*expansions[2]) == "zxy");
+    CHECK(actuals(*expansions[3]) == "xyz");
+    CHECK(actuals(*placeholder) == "yzx");
+}
+
 TEST_CASE("Event argument to sequence instance") {
     auto tree = SyntaxTree::fromText(R"(
 logic x,y;

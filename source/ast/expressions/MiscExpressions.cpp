@@ -982,6 +982,33 @@ static const AssertionExpr& bindAssertionBody(
     }
 }
 
+static bool isEquivalentArg(const AssertionInstanceExpression::ActualArg& lhs,
+                            const AssertionInstanceExpression::ActualArg& rhs) {
+    return std::visit(
+        [](auto&& la, auto&& ra) {
+            if constexpr (std::is_same_v<decltype(la), decltype(ra)>) {
+                return la->isEquivalentTo(*ra);
+            }
+            else {
+                return false;
+            }
+        },
+        lhs, rhs);
+}
+
+// Two instances of a property invoke it the same way when they pass equivalent
+// actuals to every formal that is not a local variable. A local variable formal
+// takes a value instead, which can change from one step of a recursion to the next.
+static bool isSameInvocation(const AssertionInstanceDetails& lhs,
+                             const AssertionInstanceDetails& rhs) {
+    auto nonlocal = std::views::filter([](auto& arg) { return !std::get<0>(arg)->isLocalVar(); });
+    return std::ranges::equal(lhs.arguments | nonlocal, rhs.arguments | nonlocal,
+                              [](auto& a, auto& b) {
+                                  return std::get<0>(a) == std::get<0>(b) &&
+                                         isEquivalentArg(std::get<1>(a), std::get<1>(b));
+                              });
+}
+
 Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
                                                     const InvocationExpressionSyntax* syntax,
                                                     SourceRange range,
@@ -1035,7 +1062,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
 
     // Check for recursive instantiation. This is illegal for sequences, and allowed in
     // some forms for properties.
-    bool isPlaceholder = false;
+    SmallVector<const AssertionInstanceDetails*> recursiveExpansions;
     auto currInst = context.assertionInstance;
     while (currInst) {
         if (currInst->symbol == &symbol) {
@@ -1064,10 +1091,8 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             // we encounter it again we should mark a placeholder and stop the recursion
             // once its arguments are bound, since they are what the next step of the
             // recursion is evaluated with.
-            if (currInst->isRecursive) {
-                isPlaceholder = true;
-                break;
-            }
+            if (currInst->isRecursive)
+                recursiveExpansions.push_back(currInst);
             instance.isRecursive = true;
         }
 
@@ -1170,7 +1195,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
         // so the only place to detect mismatches is here, but we can't save the bound
         // form because assertion item arguments are replaced as-is for each usage.
         ActualArg arg;
-        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive || isPlaceholder))
+        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive))
             bad = true;
         else
             actualArgs.push_back({formal, arg});
@@ -1202,12 +1227,21 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
         }
     }
 
+    // A recursive instance that passes its formals on in a new order, as in
+    // p(a, b, c) calling p(b, c, a), is expanded until it repeats a recursive
+    // expansion enclosing it. That ends, since each of its actuals is a formal
+    // argument or reads none.
+    instance.arguments = actualArgs.copy(comp);
+    bool isPlaceholder = std::ranges::any_of(recursiveExpansions, [&](auto expansion) {
+        return bad || isSameInvocation(*expansion, instance);
+    });
+
     if (isPlaceholder) {
         auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
         auto result = comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
                                                                 /* isRecursiveProperty */ true,
                                                                 range);
-        result->arguments = actualArgs.copy(comp);
+        result->arguments = instance.arguments;
         if (bad)
             return badExpr(comp, result);
         return *result;
@@ -1241,7 +1275,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
 
     auto result = comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
                                                             /* isRecursiveProperty */ false, range);
-    result->arguments = actualArgs.copy(comp);
+    result->arguments = instance.arguments;
     result->localVars = localVars.copy(comp);
 
     if (instance.isRecursive) {
@@ -1635,16 +1669,7 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
 bool AssertionInstanceExpression::isEquivalentImpl(const AssertionInstanceExpression& rhs) const {
     return &symbol == &rhs.symbol && isRecursiveProperty == rhs.isRecursiveProperty &&
            std::ranges::equal(arguments, rhs.arguments, [](auto& a, auto& b) {
-               return std::visit(
-                   [](auto&& la, auto&& ra) {
-                       if constexpr (std::is_same_v<decltype(la), decltype(ra)>) {
-                           return la->isEquivalentTo(*ra);
-                       }
-                       else {
-                           return false;
-                       }
-                   },
-                   std::get<1>(a), std::get<1>(b));
+               return isEquivalentArg(std::get<1>(a), std::get<1>(b));
            });
 }
 
