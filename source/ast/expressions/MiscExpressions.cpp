@@ -1035,6 +1035,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
 
     // Check for recursive instantiation. This is illegal for sequences, and allowed in
     // some forms for properties.
+    bool isPlaceholder = false;
     auto currInst = context.assertionInstance;
     while (currInst) {
         if (currInst->symbol == &symbol) {
@@ -1050,13 +1051,12 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             // Properties are allowed to be recursive, but we should avoid trying
             // to expand them because that will continue forever. Instead, we want
             // to expand one time for each unique invocation of the property and when
-            // we encounter it again we should mark a placeholder and return to stop
-            // the recursion.
+            // we encounter it again we should mark a placeholder and stop the recursion
+            // once its arguments are bound, since they are what the next step of the
+            // recursion is evaluated with.
             if (currInst->isRecursive) {
-                auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
-                return *comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
-                                                                  /* isRecursiveProperty */ true,
-                                                                  range);
+                isPlaceholder = true;
+                break;
             }
             instance.isRecursive = true;
         }
@@ -1159,7 +1159,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
         // so the only place to detect mismatches is here, but we can't save the bound
         // form because assertion item arguments are replaced as-is for each usage.
         ActualArg arg;
-        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive))
+        if (!checkAssertionArg(*expr, *formal, *argCtx, arg, instance.isRecursive || isPlaceholder))
             bad = true;
         else
             actualArgs.push_back({formal, arg});
@@ -1188,6 +1188,17 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             diag << symbol.name;
             bad = true;
         }
+    }
+
+    if (isPlaceholder) {
+        auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
+        auto result = comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
+                                                                /* isRecursiveProperty */ true,
+                                                                range);
+        result->arguments = actualArgs.copy(comp);
+        if (bad)
+            return badExpr(comp, result);
+        return *result;
     }
 
     ASTContext bodyContext(*symbolScope, LookupLocation::max);
