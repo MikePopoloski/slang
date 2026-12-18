@@ -99,6 +99,10 @@ TidyConfig::TidyConfig() {
     dpiChecks.emplace("NoFourStateDpiArgs", CheckOptions{CheckStatus::DISABLED});
     dpiChecks.emplace("NoFourStateDpiReturn", CheckOptions{CheckStatus::DISABLED});
     checkKinds.insert({slang::TidyKind::DPI, dpiChecks});
+
+    auto coverageChecks = std::unordered_map<std::string, CheckOptions>();
+    coverageChecks.emplace("CovergroupNotConstructed", CheckOptions());
+    checkKinds.insert({slang::TidyKind::Coverage, coverageChecks});
 }
 
 void TidyConfig::addSkipFile(const std::string& path) {
