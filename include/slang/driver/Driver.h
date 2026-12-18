@@ -14,6 +14,7 @@
 #include "slang/driver/CompatSettings.h"
 #include "slang/driver/SourceLoader.h"
 #include "slang/parsing/LexerFacts.h"
+#include "slang/text/Path.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/Bag.h"
 #include "slang/util/CommandLine.h"
@@ -532,10 +533,8 @@ public:
     /// Temporarily sets the file used to attribute parsed options.
     /// The returned guard will restore the previous command file when destroyed.
     [[nodiscard]] auto setCurrentCommandFile(std::filesystem::path path) {
-        std::error_code ec;
-        auto canonicalPath = std::filesystem::weakly_canonical(path, ec);
-        if (!ec)
-            path = std::move(canonicalPath);
+        if (auto canonicalPath = canonicalizePath(path))
+            path = std::filesystem::path(*canonicalPath);
 
         auto guard = ScopeGuard([this, savedCommandFile = std::exchange(
                                            currentCommandFile, std::move(path))]() mutable {
