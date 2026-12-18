@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 
+#include "LegacyTidyConfigParser.h"
 #include "Test.h"
-#include "TidyConfigParser.h"
 #include "TidyFactory.h"
 
 #include "slang/diagnostics/Diagnostics.h"
 #include "slang/util/OS.h"
 
-TEST_CASE("TidyParser: Enable all") {
+TEST_CASE("LegacyTidyParser: Enable all") {
     auto config_str = std::string(R"(Checks: *)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -19,9 +19,9 @@ TEST_CASE("TidyParser: Enable all") {
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Disable all") {
+TEST_CASE("LegacyTidyParser: Disable all") {
     auto config_str = std::string(R"(Checks: -*)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -30,21 +30,21 @@ TEST_CASE("TidyParser: Disable all") {
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Enable specific test") {
+TEST_CASE("LegacyTidyParser: Enable specific test") {
     auto config_str = std::string(R"(Checks:
     -*,
     style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "EnforcePortSuffix"));
 }
 
-TEST_CASE("TidyParser: Disable specific test") {
+TEST_CASE("LegacyTidyParser: Disable specific test") {
     auto config_str = std::string(R"(Checks:
     -style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -52,10 +52,10 @@ TEST_CASE("TidyParser: Disable specific test") {
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Style, "EnforcePortSuffix"));
 }
 
-TEST_CASE("TidyParser: Disable specific kind") {
+TEST_CASE("LegacyTidyParser: Disable specific kind") {
     auto config_str = std::string(R"(Checks:
     -synthesis-*)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -64,11 +64,11 @@ TEST_CASE("TidyParser: Disable specific kind") {
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Enable specific kind") {
+TEST_CASE("LegacyTidyParser: Enable specific kind") {
     auto config_str = std::string(R"(Checks:
     -*,
     synthesis-*)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -77,12 +77,12 @@ TEST_CASE("TidyParser: Enable specific kind") {
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Enable some checks") {
+TEST_CASE("LegacyTidyParser: Enable some checks") {
     auto config_str = std::string(R"(Checks:
     -*,
     synthesis-only-assigned-on-reset,
     style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -91,11 +91,11 @@ TEST_CASE("TidyParser: Enable some checks") {
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Disable some checks") {
+TEST_CASE("LegacyTidyParser: Disable some checks") {
     auto config_str = std::string(R"(Checks:
     -synthesis-only-assigned-on-reset,
     -style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -104,7 +104,7 @@ TEST_CASE("TidyParser: Disable some checks") {
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Set check config") {
+TEST_CASE("LegacyTidyParser: Set check config") {
     auto config_str = std::string(R"(CheckConfigs:
     clkName: clk,
     clkNameRegexString: "clock\S.*",
@@ -118,7 +118,7 @@ TEST_CASE("TidyParser: Set check config") {
     structRegexString: "[a-z_0-9]+_s",
     unionRegexString: "[a-z_0-9]+_u",
     typedefRegexString: "[a-z_0-9]+_t")");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -136,7 +136,7 @@ TEST_CASE("TidyParser: Set check config") {
     CHECK(config.getCheckConfigs().typedefRegexString == "[a-z_0-9]+_t");
 }
 
-TEST_CASE("TidyParser: CheckConfigs and Checks") {
+TEST_CASE("LegacyTidyParser: CheckConfigs and Checks") {
     auto config_str = std::string(R"(CheckConfigs:
         clkName: clk,
         resetIsActiveHigh: false,
@@ -145,7 +145,7 @@ TEST_CASE("TidyParser: CheckConfigs and Checks") {
     Checks:
         -synthesis-only-assigned-on-reset,
         -style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -158,7 +158,7 @@ TEST_CASE("TidyParser: CheckConfigs and Checks") {
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Checks and CheckConfigs") {
+TEST_CASE("LegacyTidyParser: Checks and CheckConfigs") {
     auto config_str = std::string(R"(Checks:
         -synthesis-only-assigned-on-reset,
         -style-enforce-port-suffix
@@ -177,7 +177,7 @@ TEST_CASE("TidyParser: Checks and CheckConfigs") {
 
 
 )");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -190,13 +190,13 @@ TEST_CASE("TidyParser: Checks and CheckConfigs") {
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "RegisterHasNoReset"));
 }
 
-TEST_CASE("TidyParser: Parse array") {
+TEST_CASE("LegacyTidyParser: Parse array") {
     auto config_str = std::string(R"(CheckConfigs:
         inputPortSuffix: [_a, _b, _c],
         inoutPortSuffix: [_a],
         outputPortSuffix: []
 )");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
@@ -205,33 +205,33 @@ TEST_CASE("TidyParser: Parse array") {
     CHECK(config.getCheckConfigs().outputPortSuffix == std::vector<std::string>{});
 }
 
-TEST_CASE("TidyParser: Support for moduleInstantiationPrefix") {
+TEST_CASE("LegacyTidyParser: Support for moduleInstantiationPrefix") {
     auto config_str = std::string(R"(CheckConfigs:
     clkName: clock,
     inputPortSuffix: ,
     outputPortSuffix: ,
     moduleInstantiationPrefix: asdf,
     resetIsActiveHigh: true)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
     CHECK(config.getCheckConfigs().moduleInstantiationPrefix == "asdf");
 }
 
-TEST_CASE("TidyParser: existing checker in the wrong group") {
+TEST_CASE("LegacyTidyParser: existing checker in the wrong group") {
     auto config_str = std::string(R"(Checks:
     -style-enforce-port-suffix)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
 
     auto config = parser.getConfig();
 
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Style, "EnforcePortSuffix"));
 }
 
-TEST_CASE("TidyParser: single check error severity") {
+TEST_CASE("LegacyTidyParser: single check error severity") {
     auto config_str = std::string(R"(Checks:
   synthesis-only-assigned-on-reset=error)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
 
     CHECK(config.isCheckEnabled(slang::TidyKind::Synthesis, "OnlyAssignedOnReset"));
@@ -239,11 +239,11 @@ TEST_CASE("TidyParser: single check error severity") {
           slang::DiagnosticSeverity::Error);
 }
 
-TEST_CASE("TidyParser: single group error severity") {
+TEST_CASE("LegacyTidyParser: single group error severity") {
     auto config_str = std::string(R"(Checks:
   -*,
   synthesis-*=error)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
     Registry::setConfig(config);
 
@@ -253,7 +253,7 @@ TEST_CASE("TidyParser: single group error severity") {
     }
 }
 
-TEST_CASE("TidyParser: single check various severities") {
+TEST_CASE("LegacyTidyParser: single check various severities") {
     auto config_str = std::string(R"(Checks:
   synthesis-undriven-range=ignored,
   synthesis-always-f-f-assignment-outside-conditional=note,
@@ -261,7 +261,7 @@ TEST_CASE("TidyParser: single check various severities") {
   style-no-legacy-generate=error,
   style-no-dot-var-in-port-connection=fatal
 )");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
 
     CHECK(config.getCheckSeverity(slang::TidyKind::Synthesis, "UndrivenRange") ==
@@ -277,14 +277,14 @@ TEST_CASE("TidyParser: single check various severities") {
           slang::DiagnosticSeverity::Fatal);
 }
 
-TEST_CASE("TidyParser: check names with acronyms") {
+TEST_CASE("LegacyTidyParser: check names with acronyms") {
     auto guard = OS::captureOutput();
     auto config_str = std::string(R"(Checks:
     -*,
     style-always-ff-blocking=error,
     synthesis-always-ff-assignment-outside-conditional,
     style-only-ansi-port-decl)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
 
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "AlwaysFFBlocking"));
@@ -296,14 +296,14 @@ TEST_CASE("TidyParser: check names with acronyms") {
     CHECK(OS::capturedStdout.empty());
 }
 
-TEST_CASE("TidyParser: deprecated check names with split acronyms") {
+TEST_CASE("LegacyTidyParser: deprecated check names with split acronyms") {
     // Names generated before acronyms were kept together are still accepted
     auto guard = OS::captureOutput();
     auto config_str = std::string(R"(Checks:
     -*,
     style-always-f-f-blocking,
     style-only-a-n-s-i-port-decl)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
 
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "AlwaysFFBlocking"));
@@ -312,14 +312,14 @@ TEST_CASE("TidyParser: deprecated check names with split acronyms") {
     CHECK(OS::capturedStdout.find("use style-only-ansi-port-decl instead") != std::string::npos);
 }
 
-TEST_CASE("TidyParser: check names are printed with acronyms kept together") {
-    CHECK(TidyConfigParser::unformatCheckName("AlwaysFFBlocking") == "always-ff-blocking");
-    CHECK(TidyConfigParser::unformatCheckName("OnlyANSIPortDecl") == "only-ansi-port-decl");
-    CHECK(TidyConfigParser::unformatCheckName("EnforcePortSuffix") == "enforce-port-suffix");
-    CHECK(TidyConfigParser::unformatCheckName("NoCaseX") == "no-case-x");
+TEST_CASE("LegacyTidyParser: check names are printed with acronyms kept together") {
+    CHECK(LegacyTidyConfigParser::unformatCheckName("AlwaysFFBlocking") == "always-ff-blocking");
+    CHECK(LegacyTidyConfigParser::unformatCheckName("OnlyANSIPortDecl") == "only-ansi-port-decl");
+    CHECK(LegacyTidyConfigParser::unformatCheckName("EnforcePortSuffix") == "enforce-port-suffix");
+    CHECK(LegacyTidyConfigParser::unformatCheckName("NoCaseX") == "no-case-x");
 }
 
-TEST_CASE("TidyParser: comments") {
+TEST_CASE("LegacyTidyParser: comments") {
     auto config_str = std::string(R"(# Project slang-tidy configuration
 
 Checks:
@@ -338,7 +338,7 @@ CheckConfigs:
     # resetName: rst_x,
     resetIsActiveHigh: true
 # Trailing comment)");
-    TidyConfigParser parser(config_str);
+    LegacyTidyConfigParser parser(config_str);
     auto config = parser.getConfig();
 
     CHECK_FALSE(config.isCheckEnabled(slang::TidyKind::Style, "GenerateNamed"));

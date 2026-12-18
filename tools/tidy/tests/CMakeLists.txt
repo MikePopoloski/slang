@@ -7,7 +7,7 @@ add_executable(
   tidy_unittests
   ../../../tests/unittests/main.cpp
   ../../../tests/unittests/Test.cpp
-  TidyConfigParserTest.cpp
+  LegacyTidyConfigParserTest.cpp
   OnlyAssignedOnResetTest.cpp
   RegisterHasNoResetTest.cpp
   NoLatchesOnDesignTest.cpp

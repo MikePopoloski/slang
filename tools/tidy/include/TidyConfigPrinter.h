@@ -7,7 +7,7 @@
 //------------------------------------------------------------------------------
 #pragma once
 
-#include "TidyConfigParser.h"
+#include "LegacyTidyConfigParser.h"
 #include "TidyFactory.h"
 #include <fmt/format.h>
 
@@ -26,7 +26,7 @@ struct TidyConfigPrinter {
         for (auto it = enabledChecks.begin(); it != enabledChecks.end(); ++it) {
             const auto check = Registry::create(*it);
             result += fmt::format("  {}-{}", toLower(toString(check->getKind())),
-                                  TidyConfigParser::unformatCheckName(check->name()));
+                                  LegacyTidyConfigParser::unformatCheckName(check->name()));
             if (std::next(it) != enabledChecks.end()) {
                 result += ",\n";
             }

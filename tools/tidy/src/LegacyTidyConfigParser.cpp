@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 
-#include "TidyConfigParser.h"
+#include "LegacyTidyConfigParser.h"
 
 #include "TidyFactory.h"
 #include "fmt/format.h"
@@ -19,7 +19,7 @@ struct is_vector<std::vector<T>> : std::true_type {};
 template<typename T>
 inline constexpr bool is_vector_v = is_vector<T>::value;
 
-TidyConfigParser::TidyConfigParser(const std::filesystem::path& path) {
+LegacyTidyConfigParser::LegacyTidyConfigParser(const std::filesystem::path& path) {
     parserState = ParserState::Initial;
     filePath = path.string();
     std::stringstream content;
@@ -30,7 +30,7 @@ TidyConfigParser::TidyConfigParser(const std::filesystem::path& path) {
     parseFile();
 }
 
-TidyConfigParser::TidyConfigParser(const std::string& config) {
+LegacyTidyConfigParser::LegacyTidyConfigParser(const std::string& config) {
     parserState = ParserState::Initial;
     filePath = "raw-string";
     fileStream.str(stripComments(config));
@@ -39,7 +39,7 @@ TidyConfigParser::TidyConfigParser(const std::string& config) {
     parseFile();
 }
 
-std::string TidyConfigParser::stripComments(std::string_view config) {
+std::string LegacyTidyConfigParser::stripComments(std::string_view config) {
     std::string result;
     bool inComment = false;
     bool inQuotes = false;
@@ -63,7 +63,7 @@ std::string TidyConfigParser::stripComments(std::string_view config) {
     return result;
 }
 
-char TidyConfigParser::nextChar() {
+char LegacyTidyConfigParser::nextChar() {
     char c;
     do {
         fileStream >> std::noskipws >> c;
@@ -92,7 +92,7 @@ char TidyConfigParser::nextChar() {
     return c;
 }
 
-inline char TidyConfigParser::peekChar() {
+inline char LegacyTidyConfigParser::peekChar() {
     while (fileStream.peek() == ' ' || fileStream.peek() == '\t') {
         fileStream.get();
     }
@@ -118,7 +118,7 @@ inline char TidyConfigParser::peekChar() {
 #endif
 }
 
-void TidyConfigParser::parseFile() {
+void LegacyTidyConfigParser::parseFile() {
     while (!fileStream.eof()) {
         switch (parserState) {
             case ParserState::Initial:
@@ -134,7 +134,7 @@ void TidyConfigParser::parseFile() {
     }
 }
 
-void TidyConfigParser::parseInitial() {
+void LegacyTidyConfigParser::parseInitial() {
     // Skip blank lines (e.g. left by comments) before a section
     while (peekChar() == '\n')
         nextChar();
@@ -171,7 +171,7 @@ void TidyConfigParser::parseInitial() {
     }
 }
 
-auto TidyConfigParser::getSeverity(std::string const& name)
+auto LegacyTidyConfigParser::getSeverity(std::string const& name)
     -> std::optional<slang::DiagnosticSeverity> {
     if (name.empty())
         return std::nullopt;
@@ -190,7 +190,7 @@ auto TidyConfigParser::getSeverity(std::string const& name)
     return std::nullopt;
 }
 
-void TidyConfigParser::parseChecks() {
+void LegacyTidyConfigParser::parseChecks() {
     while (!fileStream.eof()) {
         TidyConfig::CheckStatus newCheckState = TidyConfig::CheckStatus::ENABLED;
         bool checkGroupParsed = false;
@@ -215,7 +215,7 @@ void TidyConfigParser::parseChecks() {
             if (currentChar == '\n' || currentChar == 0) {
                 while (peekChar() == '\n')
                     nextChar();
-                parserState = TidyConfigParser::ParserState::Initial;
+                parserState = LegacyTidyConfigParser::ParserState::Initial;
                 return;
             }
             else if (currentChar == ',') {
@@ -259,7 +259,7 @@ void TidyConfigParser::parseChecks() {
             if (currentChar == '\n' || currentChar == 0) {
                 while (peekChar() == '\n')
                     nextChar();
-                parserState = TidyConfigParser::ParserState::Initial;
+                parserState = LegacyTidyConfigParser::ParserState::Initial;
                 return;
             }
             else if (currentChar != ',') {
@@ -343,7 +343,7 @@ void TidyConfigParser::parseChecks() {
     }
 }
 
-void TidyConfigParser::parseCheckConfigs() {
+void LegacyTidyConfigParser::parseCheckConfigs() {
     while (!fileStream.eof()) {
         // Parse optional newlines
         while (peekChar() == '\n')
@@ -431,13 +431,13 @@ void TidyConfigParser::parseCheckConfigs() {
     }
 }
 
-void TidyConfigParser::toggleAllChecks(TidyConfig::CheckStatus status) {
+void LegacyTidyConfigParser::toggleAllChecks(TidyConfig::CheckStatus status) {
     config.toggleAl(status);
 }
 
-void TidyConfigParser::toggleAllGroupChecks(const std::string& groupName,
-                                            TidyConfig::CheckStatus status,
-                                            std::optional<slang::DiagnosticSeverity> severity) {
+void LegacyTidyConfigParser::toggleAllGroupChecks(
+    const std::string& groupName, TidyConfig::CheckStatus status,
+    std::optional<slang::DiagnosticSeverity> severity) {
     auto kind = slang::tidyKindFromStr(groupName);
     if (!kind)
         reportErrorAndExit(fmt::format("Group {} does not exist", groupName));
@@ -445,9 +445,9 @@ void TidyConfigParser::toggleAllGroupChecks(const std::string& groupName,
     config.toggleGroup(kind.value(), status, severity);
 }
 
-void TidyConfigParser::toggleCheck(const std::string& groupName, const std::string& checkName,
-                                   TidyConfig::CheckStatus status,
-                                   std::optional<slang::DiagnosticSeverity> severity) {
+void LegacyTidyConfigParser::toggleCheck(const std::string& groupName, const std::string& checkName,
+                                         TidyConfig::CheckStatus status,
+                                         std::optional<slang::DiagnosticSeverity> severity) {
     if (checkName.empty()) {
         reportWarning(fmt::format(
             "Empty check name in group {0}, you can toggle the whole group with {0}-*", groupName));
@@ -474,11 +474,11 @@ void TidyConfigParser::toggleCheck(const std::string& groupName, const std::stri
     }
 }
 
-void TidyConfigParser::parseConfigValue(std::string& config, std::string&& configValue) {
+void LegacyTidyConfigParser::parseConfigValue(std::string& config, std::string&& configValue) {
     config = std::move(configValue);
 }
 
-void TidyConfigParser::parseConfigValue(bool& config, std::string&& configValue) {
+void LegacyTidyConfigParser::parseConfigValue(bool& config, std::string&& configValue) {
     std::transform(configValue.begin(), configValue.end(), configValue.begin(), ::tolower);
     if (configValue == "true" || configValue == "false") {
         config = configValue == "true";
@@ -491,8 +491,8 @@ void TidyConfigParser::parseConfigValue(bool& config, std::string&& configValue)
     }
 }
 
-void TidyConfigParser::setCheckConfig(const std::string& configName,
-                                      std::vector<std::string> configValues) {
+void LegacyTidyConfigParser::setCheckConfig(const std::string& configName,
+                                            std::vector<std::string> configValues) {
     SLANG_TRY {
         config.visitConfig(configName, [&](auto& v) {
             if constexpr (is_vector_v<std::remove_cvref_t<decltype(v)>>) {
@@ -515,20 +515,20 @@ void TidyConfigParser::setCheckConfig(const std::string& configName,
     }
 }
 
-void TidyConfigParser::reportErrorAndExit(const std::string& str) const {
+void LegacyTidyConfigParser::reportErrorAndExit(const std::string& str) const {
     slang::OS::printE(fmt::format("Error while parsing slang-tidy config: {} "
                                   "{}:{}\n\t{}\n",
                                   filePath, line, col, str));
     exit(1);
 }
 
-void TidyConfigParser::reportWarning(const std::string& str) const {
+void LegacyTidyConfigParser::reportWarning(const std::string& str) const {
     slang::OS::print(fmt::format("Warning while parsing slang-tidy config: {} "
                                  "{}:{}\n\t{}\n",
                                  filePath, line, col, str));
 }
 
-std::string TidyConfigParser::resolveCheckName(const std::string& checkName) {
+std::string LegacyTidyConfigParser::resolveCheckName(const std::string& checkName) {
     auto normalize = [](const std::string& name) {
         std::string result;
         for (char ch : name) {
@@ -546,7 +546,7 @@ std::string TidyConfigParser::resolveCheckName(const std::string& checkName) {
     return "";
 }
 
-std::string TidyConfigParser::unformatCheckName(const std::string& name) {
+std::string LegacyTidyConfigParser::unformatCheckName(const std::string& name) {
     std::string result;
 
     for (size_t i = 0; i < name.size(); i++) {

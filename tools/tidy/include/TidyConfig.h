@@ -22,7 +22,7 @@
 #include "slang/diagnostics/Diagnostics.h"
 
 class TidyConfig {
-    friend class TidyConfigParser;
+    friend class LegacyTidyConfigParser;
 
 public:
     /// Configuration values across all checks.

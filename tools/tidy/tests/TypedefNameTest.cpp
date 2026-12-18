@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 
-#include "TidyConfigParser.h"
+#include "LegacyTidyConfigParser.h"
 #include "TidyTest.h"
 
 static TidyConfig typedefNames(std::string_view regex) {
@@ -21,7 +21,7 @@ CheckConfigs:
     typedefRegexString: ")";
     configStr += regex;
     configStr += "\"\n";
-    return TidyConfigParser(configStr).getConfig();
+    return LegacyTidyConfigParser(configStr).getConfig();
 }
 
 static TidyConfig typedefNamesDisable(std::string_view regex, std::string_view disabledChecks) {
@@ -30,7 +30,7 @@ static TidyConfig typedefNamesDisable(std::string_view regex, std::string_view d
     configStr += "\nCheckConfigs:\n    typedefRegexString: \"";
     configStr += regex;
     configStr += "\"\n";
-    return TidyConfigParser(configStr).getConfig();
+    return LegacyTidyConfigParser(configStr).getConfig();
 }
 
 TEST_CASE("TypedefName: matching name") {

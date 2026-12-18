@@ -6,7 +6,7 @@
 add_library(
   slang_tidy_obj_lib OBJECT
   src/TidyConfig.cpp
-  src/TidyConfigParser.cpp
+  src/LegacyTidyConfigParser.cpp
   src/ASTHelperVisitors.cpp
   src/synthesis/OnlyAssignedOnReset.cpp
   src/synthesis/RegisterHasNoReset.cpp

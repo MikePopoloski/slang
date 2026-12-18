@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 
-#include "TidyConfigParser.h"
+#include "LegacyTidyConfigParser.h"
 #include "TidyConfigPrinter.h"
 #include "TidyFactory.h"
 #include "TidyKind.h"
@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
             OS::print(fmt::format(fmt::emphasis::bold, "[{}]\n\n", check->name()));
             OS::print(fmt::format("Config key: {}-{}\n\n",
                                   TidyConfigPrinter::toLower(toString(check->getKind())),
-                                  TidyConfigParser::unformatCheckName(check->name())));
+                                  LegacyTidyConfigParser::unformatCheckName(check->name())));
             if (printDescriptions)
                 OS::print(fmt::format("{}\n", check->description()));
             else
@@ -163,11 +163,11 @@ int main(int argc, char** argv) {
         }
         else {
             tidyConfig =
-                TidyConfigParser(std::filesystem::path(tidyConfigFile.value())).getConfig();
+                LegacyTidyConfigParser(std::filesystem::path(tidyConfigFile.value())).getConfig();
         }
     }
     else if (auto path = project_slang_tidy_config()) {
-        tidyConfig = TidyConfigParser(path.value()).getConfig();
+        tidyConfig = LegacyTidyConfigParser(path.value()).getConfig();
     }
 
     // Print the configuration file for the currently enabled checks.

@@ -1,5 +1,5 @@
 //------------------------------------------------------------------------------
-//! @file TidyConfigParser.h
+//! @file LegacyTidyConfigParser.h
 //! @brief Parser of the config file for the slang-tidy tool
 //
 // SPDX-FileCopyrightText: Michael Popoloski
@@ -16,11 +16,11 @@
 
 #include "slang/diagnostics/Diagnostics.h"
 
-class TidyConfigParser {
+class LegacyTidyConfigParser {
 public:
-    explicit TidyConfigParser(const std::filesystem::path& path);
+    explicit LegacyTidyConfigParser(const std::filesystem::path& path);
 
-    explicit TidyConfigParser(const std::string& config);
+    explicit LegacyTidyConfigParser(const std::string& config);
 
     [[nodiscard]] TidyConfig getConfig() const { return config; };
 
