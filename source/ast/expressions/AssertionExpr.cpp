@@ -560,7 +560,10 @@ AssertionExpr::NondegeneracyCheckResult SequenceRepetition::checkNondegeneracy()
 
 SequenceRange SequenceRepetition::applyTo(SequenceRange res) const {
     res.min = checkedMulU32(res.min, range.min).value_or(UINT32_MAX);
-    if (res.max && range.max)
+
+    // A goto or nonconsecutive repetition can wait any number of cycles
+    // between matches of its operand, so only a consecutive one is bounded.
+    if (res.max && range.max && kind == Consecutive)
         res.max = checkedMulU32(*res.max, *range.max);
     else
         res.max.reset();

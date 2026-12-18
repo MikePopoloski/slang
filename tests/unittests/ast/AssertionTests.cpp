@@ -1586,6 +1586,9 @@ endmodule
     test("(a[->1:$] intersect b[*5]) within 1", diag::SeqNoMatch);
     test("(a[->1:4] intersect b[->5:$]) within 1", diag::SeqNoMatch);
     test("(a[->1:4] intersect b[->5:7]) within 1", diag::SeqNoMatch);
+    test("(1 ##4 1) intersect c[=2]");
+    test("(1 ##4 1) intersect c[->1:2]");
+    test("(1 ##4 1) within c[->2]");
 }
 
 TEST_CASE("Sequence nondegeneracy tests 2") {
