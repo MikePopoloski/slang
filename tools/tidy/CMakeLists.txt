@@ -43,6 +43,7 @@ add_library(
   src/style/TypedefName.cpp
   src/synthesis/StructFieldsInSameProcess.cpp
   src/assertion/ConcurrentAssertHasFailAction.cpp
+  src/assertion/RoseFellOnMultiBitExpression.cpp
   src/constraint/ConditionalOperatorPrecedence.cpp
   src/uvm/UserClassDerivesFromUVMBase.cpp
   src/constraint/ArraySumOverflow.cpp
