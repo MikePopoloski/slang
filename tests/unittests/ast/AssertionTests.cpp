@@ -2273,6 +2273,35 @@ endmodule
     CHECK(add->type->getBitWidth() == 2);
 }
 
+TEST_CASE("An 'and' is a sequence only if both of its operands are") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, a, b;
+    sequence s; a; endsequence
+    property p; a; endproperty
+    a1: assert property (@(posedge clk) a[*0:1] and b);
+    a2: assert property (@(posedge clk) (@(posedge clk) a[*0:1]) and b);
+    a3: assert property (@(posedge clk) s and b);
+    a4: assert property (@(posedge clk) p and b);
+    a5: assert property (@(posedge clk) (a |-> b) and b);
+    a6: assert property (@(posedge clk) (s and p) and b);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    std::vector<bool> isSequence;
+    compilation.getRoot().visit(makeVisitor([&](auto& v, const BinaryAssertionExpr& expr) {
+        if (expr.op == BinaryAssertionOperator::And)
+            isSequence.push_back(expr.isSequence());
+        v.visitDefault(expr);
+    }));
+
+    CHECK(isSequence == std::vector<bool>{true, true, true, false, false, false, false});
+}
+
 TEST_CASE("let must be declared before use with call syntax") {
     // A let shall be declared before it is used [11.12].
     auto tree = SyntaxTree::fromText(R"(
