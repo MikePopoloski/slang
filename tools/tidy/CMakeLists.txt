@@ -51,6 +51,7 @@ add_library(
   src/constraint/NoRandomSystemFunctionInConstraint.cpp
   src/constraint/DistItemsOverlap.cpp
   src/constraint/NoVoidCastOfRandomize.cpp
+  src/dpi/DpiCallInClockedBlock.cpp
   src/dpi/NoFourStateDpiArgs.cpp
   src/dpi/NoFourStateDpiReturn.cpp)
 
