@@ -459,11 +459,9 @@ void LegacyTidyConfigParser::toggleCheck(const std::string& groupName, const std
         return;
     }
 
-    auto lowerName = checkName;
-    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::tolower);
-    if (auto canonical = TidyConfigParser::unformatCheckName(name); lowerName != canonical) {
+    if (TidyConfigParser::isDeprecatedCheckName(checkName, name)) {
         reportWarning(fmt::format("Check name {0}-{1} is deprecated, use {0}-{2} instead",
-                                  groupName, checkName, canonical));
+                                  groupName, checkName, TidyConfigParser::unformatCheckName(name)));
     }
 }
 

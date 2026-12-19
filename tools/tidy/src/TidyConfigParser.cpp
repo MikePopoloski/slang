@@ -215,9 +215,9 @@ void TidyConfigParser::applyCheckRule(const TNode& node, std::string_view fullRu
         return;
     }
 
-    if (auto canonical = unformatCheckName(name); toLower(checkName) != canonical) {
+    if (isDeprecatedCheckName(checkName, name)) {
         addWarning(node, fmt::format("check name {0}-{1} is deprecated, use {0}-{2} instead",
-                                     groupName, checkName, canonical));
+                                     groupName, checkName, unformatCheckName(name)));
     }
 }
 
@@ -355,6 +355,25 @@ std::optional<fs::path> TidyConfigParser::ignoredLegacyConfigFile(const fs::path
 fs::path TidyConfigParser::convertedConfigFile(const fs::path& legacyFile) {
     // .slang-tidy has no extension, so it becomes .slang-tidy.toml.
     return fs::path(legacyFile).replace_extension(".toml");
+}
+
+bool TidyConfigParser::isDeprecatedCheckName(std::string_view checkName,
+                                             const std::string& registeredName) {
+    // Older versions only accepted acronyms spelled letter by letter, with a word for each
+    // capital letter: AlwaysFFBlocking was always-f-f-blocking.
+    std::string letterByLetter;
+    for (char ch : registeredName) {
+        if (std::isupper(static_cast<unsigned char>(ch))) {
+            if (!letterByLetter.empty())
+                letterByLetter += '-';
+            letterByLetter += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        else {
+            letterByLetter += ch;
+        }
+    }
+    auto lower = toLower(checkName);
+    return lower == letterByLetter && lower != unformatCheckName(registeredName);
 }
 
 std::string TidyConfigParser::resolveCheckName(const std::string& checkName) {

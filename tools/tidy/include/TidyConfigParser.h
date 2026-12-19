@@ -62,6 +62,7 @@ public:
     /// one provided by the user refers to, or an empty string if there's none. Names are compared
     /// ignoring case and hyphens, so acronyms can be written either as one word
     /// (always-ff-blocking) or, as in older versions, letter by letter (always-f-f-blocking).
+    /// The latter is deprecated, see isDeprecatedCheckName.
     static std::string resolveCheckName(const std::string& checkName);
 
     /// Returns the severity called name (ignored, note, warning, error or fatal), if any.
@@ -82,6 +83,11 @@ public:
     /// Returns where the TOML conversion of legacyFile should be written: .slang-tidy becomes
     /// .slang-tidy.toml and any other file gets the .toml extension.
     static std::filesystem::path convertedConfigFile(const std::filesystem::path& legacyFile);
+
+    /// Returns whether checkName, a spelling of the check registered as registeredName, is the
+    /// deprecated one that spells acronyms letter by letter (always-f-f-blocking).
+    static bool isDeprecatedCheckName(std::string_view checkName,
+                                      const std::string& registeredName);
 
     /// Searches for a config file from dir up to the root. In each directory .slang-tidy.toml
     /// is preferred over the legacy .slang-tidy.

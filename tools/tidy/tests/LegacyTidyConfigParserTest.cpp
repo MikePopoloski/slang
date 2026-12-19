@@ -312,6 +312,18 @@ TEST_CASE("LegacyTidyParser: deprecated check names with split acronyms") {
     CHECK(OS::capturedStderr.find("use style-only-ansi-port-decl instead") != std::string::npos);
 }
 
+TEST_CASE("LegacyTidyParser: check names without hyphens are not deprecated") {
+    auto guard = OS::captureOutput();
+    auto config = LegacyTidyConfigParser(std::string(R"(Checks:
+    -*,
+    style-nocasex,
+    style-alwaysffblocking)"))
+                      .getConfig();
+    CHECK(config.isCheckEnabled(slang::TidyKind::Style, "NoCaseX"));
+    CHECK(config.isCheckEnabled(slang::TidyKind::Style, "AlwaysFFBlocking"));
+    CHECK(OS::capturedStderr.empty());
+}
+
 TEST_CASE("LegacyTidyParser: an empty severity means none") {
     auto config = LegacyTidyConfigParser(std::string(R"(Checks:
     style-*=,

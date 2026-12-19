@@ -389,6 +389,19 @@ checks = [
     CHECK(contains(parser.getWarnings()[1], "use style-only-ansi-port-decl instead"));
 }
 
+TEST_CASE("TidyParser: check names without hyphens are not deprecated") {
+    auto config = parse(R"(checks = ["-*", "style-nocasex", "style-AlwaysFFBlocking"])");
+    CHECK(config.isCheckEnabled(TidyKind::Style, "NoCaseX"));
+    CHECK(config.isCheckEnabled(TidyKind::Style, "AlwaysFFBlocking"));
+
+    CHECK(TidyConfigParser::isDeprecatedCheckName("always-f-f-blocking", "AlwaysFFBlocking"));
+    CHECK(TidyConfigParser::isDeprecatedCheckName("Always-F-F-Blocking", "AlwaysFFBlocking"));
+    CHECK_FALSE(TidyConfigParser::isDeprecatedCheckName("always-ff-blocking", "AlwaysFFBlocking"));
+    CHECK_FALSE(TidyConfigParser::isDeprecatedCheckName("alwaysffblocking", "AlwaysFFBlocking"));
+    CHECK_FALSE(TidyConfigParser::isDeprecatedCheckName("no-case-x", "NoCaseX"));
+    CHECK_FALSE(TidyConfigParser::isDeprecatedCheckName("nocasex", "NoCaseX"));
+}
+
 TEST_CASE("TidyParser: checks can be a single string") {
     auto config = parse(R"(checks = "-*")");
     CHECK_FALSE(config.isCheckEnabled(TidyKind::Style, "EnforcePortSuffix"));
