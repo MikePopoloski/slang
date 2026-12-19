@@ -144,7 +144,8 @@ private:
     void addCheckRule(std::string_view target, CheckStatus status,
                       std::optional<slang::DiagnosticSeverity> severity);
 
-    /// Enables or disables all the implemented checks based on status
+    /// Enables or disables all the implemented checks based on status, and clears their
+    /// severities
     void toggleAl(CheckStatus status);
 
     /// Enables or disables all the checks implemented in the TidyKind provided based on status

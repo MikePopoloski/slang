@@ -399,6 +399,13 @@ TEST_CASE("TidyParser: checks can be a single string") {
         contains(parseError(R"(checks = 1)"), "'checks' must be a string or an array of strings"));
 }
 
+TEST_CASE("TidyParser: toggling all checks clears their severities") {
+    auto config = parse(R"(checks = ["style-no-case-x=error", "synthesis-*=fatal", "-*", "*"])");
+    CHECK(config.isCheckEnabled(TidyKind::Style, "NoCaseX"));
+    CHECK_FALSE(config.getCheckSeverity(TidyKind::Style, "NoCaseX"));
+    CHECK_FALSE(config.getCheckSeverity(TidyKind::Synthesis, "NoLatchesOnDesign"));
+}
+
 TEST_CASE("TidyParser: the applied rules are recorded in canonical form") {
     TidyConfigParser parser(std::string_view(R"(checks = [
     "-*",

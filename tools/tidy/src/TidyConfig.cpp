@@ -175,8 +175,10 @@ void TidyConfig::addCheckRule(std::string_view target, CheckStatus status,
 
 void TidyConfig::toggleAl(CheckStatus status) {
     for (auto& checkKind : checkKinds) {
-        for (auto& check : checkKind.second)
+        for (auto& check : checkKind.second) {
             check.second.status = status;
+            check.second.severity = std::nullopt;
+        }
     }
     addCheckRule("*", status, std::nullopt);
 }

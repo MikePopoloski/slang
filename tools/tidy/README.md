@@ -34,8 +34,8 @@ before the `[config]` header: every key after a table header belongs to that tab
 ### Checks
 
 `checks` is an array of rules that enable or disable a check or a group of checks. The rules are
-applied in order on top of the defaults, so a later rule overrides an earlier one. A single rule
-can also be written as a string, eg `checks = "-*"`:
+applied in order on top of the defaults, so a later rule overrides an earlier one, severity
+included. A single rule can also be written as a string, eg `checks = "-*"`:
 
 ```
 Enable a check:   "synthesis-only-assigned-on-reset"
@@ -55,7 +55,8 @@ spelling with acronyms split letter by letter used by older versions (eg
 
 Additionally, each check or group of checks can specify a severity level that
 diagnostics are reported with, eg `"synthesis-*=error"`. These levels are `ignored`, `note`,
-`warning`, `error` and `fatal`.
+`warning`, `error` and `fatal`. Rules that enable or disable all checks (`"*"` and `"-*"`)
+clear the severities set by earlier rules.
 
 ### Check configs
 
