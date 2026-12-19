@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
 
-#include "LegacyTidyConfigParser.h"
+#include "TidyConfigParser.h"
 #include "TidyTest.h"
 
 TEST_CASE("TypedefStructUnion: struct without typedef") {
@@ -77,9 +77,11 @@ endmodule
 }
 
 TEST_CASE("TypedefStructUnion: allow nested anon struct") {
-    auto config_str = std::string(R"(CheckConfigs:
-    allowNestedAnon: true)");
-    LegacyTidyConfigParser parser(config_str);
+    auto config_str = std::string(R"(
+[config]
+allowNestedAnon = true)");
+    TidyConfigParser parser(config_str);
+    CHECK(parser.getErrors().empty());
     auto config = parser.getConfig();
     auto result = runCheckTest("TypedefStructUnion", R"(
 module top;
@@ -110,9 +112,11 @@ endmodule
 }
 
 TEST_CASE("TypedefStructUnion: allow nested anon union") {
-    auto config_str = std::string(R"(CheckConfigs:
-    allowNestedAnon: true)");
-    LegacyTidyConfigParser parser(config_str);
+    auto config_str = std::string(R"(
+[config]
+allowNestedAnon = true)");
+    TidyConfigParser parser(config_str);
+    CHECK(parser.getErrors().empty());
     auto config = parser.getConfig();
     auto result = runCheckTest("TypedefStructUnion", R"(
 module top;

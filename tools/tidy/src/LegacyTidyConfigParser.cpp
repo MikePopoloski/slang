@@ -3,6 +3,7 @@
 
 #include "LegacyTidyConfigParser.h"
 
+#include "TidyConfigParser.h"
 #include "TidyFactory.h"
 #include "fmt/format.h"
 #include <fstream>
@@ -175,19 +176,11 @@ auto LegacyTidyConfigParser::getSeverity(std::string const& name)
     -> std::optional<slang::DiagnosticSeverity> {
     if (name.empty())
         return std::nullopt;
-    if (name == "ignored")
-        return slang::DiagnosticSeverity::Ignored;
-    if (name == "note")
-        return slang::DiagnosticSeverity::Note;
-    if (name == "warning")
-        return slang::DiagnosticSeverity::Warning;
-    if (name == "error")
-        return slang::DiagnosticSeverity::Error;
-    if (name == "fatal")
-        return slang::DiagnosticSeverity::Fatal;
-    reportErrorAndExit(
-        fmt::format("Invalid severity '{}', expected ignored, note, warning or error", name));
-    return std::nullopt;
+    auto severity = TidyConfigParser::parseSeverity(name);
+    if (!severity)
+        reportErrorAndExit(fmt::format(
+            "Invalid severity '{}', expected ignored, note, warning, error or fatal", name));
+    return severity;
 }
 
 void LegacyTidyConfigParser::parseChecks() {
@@ -457,7 +450,7 @@ void LegacyTidyConfigParser::toggleCheck(const std::string& groupName, const std
     auto kind = slang::tidyKindFromStr(groupName);
     if (!kind)
         reportErrorAndExit(fmt::format("Group {} does not exist", groupName));
-    auto name = resolveCheckName(checkName);
+    auto name = TidyConfigParser::resolveCheckName(checkName);
     bool found = !name.empty() && config.toggleCheck(kind.value(), name, status, severity);
 
     if (!found) {
@@ -468,7 +461,7 @@ void LegacyTidyConfigParser::toggleCheck(const std::string& groupName, const std
 
     auto lowerName = checkName;
     std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::tolower);
-    if (auto canonical = unformatCheckName(name); lowerName != canonical) {
+    if (auto canonical = TidyConfigParser::unformatCheckName(name); lowerName != canonical) {
         reportWarning(fmt::format("Check name {0}-{1} is deprecated, use {0}-{2} instead",
                                   groupName, checkName, canonical));
     }
@@ -493,26 +486,21 @@ void LegacyTidyConfigParser::parseConfigValue(bool& config, std::string&& config
 
 void LegacyTidyConfigParser::setCheckConfig(const std::string& configName,
                                             std::vector<std::string> configValues) {
-    SLANG_TRY {
-        config.visitConfig(configName, [&](auto& v) {
-            if constexpr (is_vector_v<std::remove_cvref_t<decltype(v)>>) {
-                parseConfigValue(v, std::move(configValues));
+    bool found = config.visitConfig(configName, [&](auto& v) {
+        if constexpr (is_vector_v<std::remove_cvref_t<decltype(v)>>) {
+            parseConfigValue(v, std::move(configValues));
+        }
+        else {
+            if (configValues.size() != 1) {
+                reportErrorAndExit(
+                    fmt::format("Expected one configuration value for '{}' but got {}", configName,
+                                configValues.size()));
             }
-            else {
-                if (configValues.size() != 1) {
-                    reportErrorAndExit(
-                        fmt::format("Expected one configuration value for '{}' but got {}",
-                                    configName, configValues.size()));
-                }
-                parseConfigValue(v, std::move(configValues.front()));
-            }
-        });
-    }
-    SLANG_CATCH(std::invalid_argument & exception) {
-#if __cpp_exceptions
-        reportWarning(exception.what());
-#endif
-    }
+            parseConfigValue(v, std::move(configValues.front()));
+        }
+    });
+    if (!found)
+        reportWarning(fmt::format("The check: {} does not exist", configName));
 }
 
 void LegacyTidyConfigParser::reportErrorAndExit(const std::string& str) const {
@@ -523,48 +511,7 @@ void LegacyTidyConfigParser::reportErrorAndExit(const std::string& str) const {
 }
 
 void LegacyTidyConfigParser::reportWarning(const std::string& str) const {
-    slang::OS::print(fmt::format("Warning while parsing slang-tidy config: {} "
-                                 "{}:{}\n\t{}\n",
-                                 filePath, line, col, str));
-}
-
-std::string LegacyTidyConfigParser::resolveCheckName(const std::string& checkName) {
-    auto normalize = [](const std::string& name) {
-        std::string result;
-        for (char ch : name) {
-            if (ch != '-')
-                result += static_cast<char>(::tolower(ch));
-        }
-        return result;
-    };
-
-    auto key = normalize(checkName);
-    for (const auto& name : Registry::getRegisteredChecks()) {
-        if (normalize(name) == key)
-            return name;
-    }
-    return "";
-}
-
-std::string LegacyTidyConfigParser::unformatCheckName(const std::string& name) {
-    std::string result;
-
-    for (size_t i = 0; i < name.size(); i++) {
-        char ch = name[i];
-        if (std::isupper(ch)) {
-            // Start a new word at each capital letter, except inside an acronym:
-            // AlwaysFFBlocking is always-ff-blocking and OnlyANSIPortDecl is
-            // only-ansi-port-decl.
-            bool prevUpper = i > 0 && std::isupper(name[i - 1]);
-            bool nextLower = i + 1 < name.size() && std::islower(name[i + 1]);
-            if (!result.empty() && (!prevUpper || nextLower))
-                result += '-';
-            result += static_cast<char>(std::tolower(ch));
-        }
-        else {
-            result += ch;
-        }
-    }
-
-    return result;
+    slang::OS::printE(fmt::format("Warning while parsing slang-tidy config: {} "
+                                  "{}:{}\n\t{}\n",
+                                  filePath, line, col, str));
 }

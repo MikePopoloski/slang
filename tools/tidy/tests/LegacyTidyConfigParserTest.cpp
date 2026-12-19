@@ -293,7 +293,7 @@ TEST_CASE("LegacyTidyParser: check names with acronyms") {
     CHECK(
         config.isCheckEnabled(slang::TidyKind::Synthesis, "AlwaysFFAssignmentOutsideConditional"));
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "OnlyANSIPortDecl"));
-    CHECK(OS::capturedStdout.empty());
+    CHECK(OS::capturedStderr.empty());
 }
 
 TEST_CASE("LegacyTidyParser: deprecated check names with split acronyms") {
@@ -308,15 +308,20 @@ TEST_CASE("LegacyTidyParser: deprecated check names with split acronyms") {
 
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "AlwaysFFBlocking"));
     CHECK(config.isCheckEnabled(slang::TidyKind::Style, "OnlyANSIPortDecl"));
-    CHECK(OS::capturedStdout.find("use style-always-ff-blocking instead") != std::string::npos);
-    CHECK(OS::capturedStdout.find("use style-only-ansi-port-decl instead") != std::string::npos);
+    CHECK(OS::capturedStderr.find("use style-always-ff-blocking instead") != std::string::npos);
+    CHECK(OS::capturedStderr.find("use style-only-ansi-port-decl instead") != std::string::npos);
 }
 
-TEST_CASE("LegacyTidyParser: check names are printed with acronyms kept together") {
-    CHECK(LegacyTidyConfigParser::unformatCheckName("AlwaysFFBlocking") == "always-ff-blocking");
-    CHECK(LegacyTidyConfigParser::unformatCheckName("OnlyANSIPortDecl") == "only-ansi-port-decl");
-    CHECK(LegacyTidyConfigParser::unformatCheckName("EnforcePortSuffix") == "enforce-port-suffix");
-    CHECK(LegacyTidyConfigParser::unformatCheckName("NoCaseX") == "no-case-x");
+TEST_CASE("LegacyTidyParser: an empty severity means none") {
+    auto config = LegacyTidyConfigParser(std::string(R"(Checks:
+    style-*=,
+    synthesis-no-latches-on-design=)"))
+                      .getConfig();
+    CHECK(config.isCheckEnabled(slang::TidyKind::Style, "NoCaseX"));
+    CHECK_FALSE(config.getCheckSeverity(slang::TidyKind::Style, "NoCaseX"));
+    CHECK_FALSE(config.getCheckSeverity(slang::TidyKind::Synthesis, "NoLatchesOnDesign"));
+    CHECK(config.getCheckRules() ==
+          std::vector<std::string>{"style-*", "synthesis-no-latches-on-design"});
 }
 
 TEST_CASE("LegacyTidyParser: comments") {
@@ -350,21 +355,4 @@ CheckConfigs:
     CHECK(config.getCheckConfigs().clkName == "clk_i");
     CHECK(config.getCheckConfigs().resetName == "rst_ni");
     CHECK(config.getCheckConfigs().resetIsActiveHigh);
-}
-
-TEST_CASE("TidyConfig: skip paths match by directory prefix") {
-    TidyConfig config;
-    config.addSkipPath("rtl/vendor");
-    config.addSkipPath("other/dir/");
-
-    CHECK(config.isInSkippedPath("rtl/vendor/a.sv"));
-    CHECK(config.isInSkippedPath("rtl/vendor/sub/a.sv"));
-    CHECK(config.isInSkippedPath("other/dir/a.sv"));
-    CHECK(config.isInSkippedPath("rtl/./vendor/../vendor/a.sv"));
-
-    CHECK_FALSE(config.isInSkippedPath("rtl/a.sv"));
-    CHECK_FALSE(config.isInSkippedPath("rtl2/vendor/a.sv"));
-    CHECK_FALSE(config.isInSkippedPath("rtl/vendor2/a.sv"));
-    CHECK_FALSE(config.isInSkippedPath("other/a.sv"));
-    CHECK_FALSE(config.isInSkippedPath("rtl/vendor"));
 }

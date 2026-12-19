@@ -1,6 +1,9 @@
 //------------------------------------------------------------------------------
 //! @file LegacyTidyConfigParser.h
-//! @brief Parser of the config file for the slang-tidy tool
+//! @brief Parser of the legacy (pre-TOML) config file format of the slang-tidy tool
+//!
+//! Deprecated: kept for one release so that existing .slang-tidy files keep working while
+//! they are converted to .slang-tidy.toml (see TidyConfigParser).
 //
 // SPDX-FileCopyrightText: Michael Popoloski
 // SPDX-License-Identifier: MIT
@@ -23,10 +26,6 @@ public:
     explicit LegacyTidyConfigParser(const std::string& config);
 
     [[nodiscard]] TidyConfig getConfig() const { return config; };
-
-    /// Translate from config file name format (lower case with hyphens) to the registered name
-    /// format (camel case).
-    static std::string unformatCheckName(const std::string& name);
 
 private:
     /// Reserved keywords of the tidy config parser language
@@ -116,13 +115,6 @@ private:
 
     /// Return the DiagnosticSeverity type corresponding to name.
     auto getSeverity(std::string const& name) -> std::optional<slang::DiagnosticSeverity>;
-
-    /// The name format of the checks provided by the user is this-is-my-check but the registered
-    /// names in the TidyFactory are ThisIsMyCheck. This function returns the registered name the
-    /// one provided by the user refers to, or an empty string if there's none. Names are compared
-    /// ignoring case and hyphens, so acronyms can be written either as one word
-    /// (always-ff-blocking) or, as in older versions, letter by letter (always-f-f-blocking).
-    static std::string resolveCheckName(const std::string& checkName);
 
     /// Removes the comments from a config: everything from a '#' outside a quoted value to the
     /// end of the line. The newlines are kept so line numbers in errors are unchanged.

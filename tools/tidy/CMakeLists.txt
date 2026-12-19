@@ -6,6 +6,7 @@
 add_library(
   slang_tidy_obj_lib OBJECT
   src/TidyConfig.cpp
+  src/TidyConfigParser.cpp
   src/LegacyTidyConfigParser.cpp
   src/ASTHelperVisitors.cpp
   src/synthesis/OnlyAssignedOnReset.cpp
@@ -56,6 +57,7 @@ add_library(
 
 target_include_directories(slang_tidy_obj_lib PUBLIC include)
 target_link_libraries(slang_tidy_obj_lib PUBLIC slang::slang fmt::fmt)
+target_link_libraries(slang_tidy_obj_lib PRIVATE ${tomlplusplus_target})
 
 add_executable(slang_tidy src/tidy.cpp)
 add_executable(slang::tidy ALIAS slang_tidy)
