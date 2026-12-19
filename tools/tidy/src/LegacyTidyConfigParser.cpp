@@ -484,6 +484,15 @@ void LegacyTidyConfigParser::parseConfigValue(bool& config, std::string&& config
 
 void LegacyTidyConfigParser::setCheckConfig(const std::string& configName,
                                             std::vector<std::string> configValues) {
+    // Check regexes before they are stored, as compiling an invalid one throws.
+    if (configName.ends_with("RegexString")) {
+        for (const auto& value : configValues) {
+            boost::regex re(value, boost::regex::no_except);
+            if (re.status() != 0)
+                reportErrorAndExit(fmt::format("Invalid regex '{}' for '{}'", value, configName));
+        }
+    }
+
     bool found = config.visitConfig(configName, [&](auto& v) {
         if constexpr (is_vector_v<std::remove_cvref_t<decltype(v)>>) {
             parseConfigValue(v, std::move(configValues));
