@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT
 //------------------------------------------------------------------------------
 
+#include "LegacyTidyConfigParser.h"
 #include "TidyConfigParser.h"
 #include "TidyConfigPrinter.h"
 #include "TidyFactory.h"
@@ -13,7 +14,9 @@
 #include "fmt/color.h"
 #include "fmt/format.h"
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
+#include <string_view>
 #include <unordered_set>
 
 #include "slang/analysis/AnalysisManager.h"
@@ -21,10 +24,12 @@
 #include "slang/driver/Driver.h"
 #include "slang/util/VersionInfo.h"
 
-/// Performs a search for the .slang-tidy file on the current directory. If the file is not found,
-/// tries on the parent directory until the root.
-std::optional<std::filesystem::path> project_slang_tidy_config();
 using namespace slang;
+
+/// Loads the config file at path into tidyConfig, in the TOML or the legacy format depending on
+/// its name. Returns false if the config file has errors.
+static bool loadConfigFile(const std::filesystem::path& path, bool searched, TidyConfig& tidyConfig,
+                           bool superQuiet);
 
 int main(int argc, char** argv) {
     OS::setupConsole();
@@ -151,24 +156,26 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    // Create the config class and populate it with the config file if provided
+    // Create the config class and populate it with the config file if provided, or else with
+    // the first one found from the current directory up to the root.
     TidyConfig tidyConfig;
+    std::optional<std::filesystem::path> configPath;
     if (tidyConfigFile) {
-        if (!exists(std::filesystem::path(tidyConfigFile.value()))) {
+        configPath = std::filesystem::path(tidyConfigFile.value());
+        if (!exists(*configPath)) {
             if (!superQuiet)
                 OS::printE(fmt::format("the path provided for the config file does not exist {}",
                                        tidyConfigFile.value()));
             // Exit with error if the config file cannot be found
             return 1;
         }
-        else {
-            tidyConfig =
-                TidyConfigParser(std::filesystem::path(tidyConfigFile.value())).getConfig();
-        }
     }
-    else if (auto path = project_slang_tidy_config()) {
-        tidyConfig = TidyConfigParser(path.value()).getConfig();
+    else {
+        configPath = TidyConfigParser::findConfigFile(std::filesystem::current_path());
     }
+
+    if (configPath && !loadConfigFile(*configPath, !tidyConfigFile, tidyConfig, superQuiet))
+        return 1;
 
     // Print the configuration file for the currently enabled checks.
     if (dumpConfig) {
@@ -299,20 +306,64 @@ int main(int argc, char** argv) {
     return retCode;
 }
 
-/// Searches for a .slang-tidy file from the current path until the root '/'
-std::optional<std::filesystem::path> project_slang_tidy_config() {
-    std::optional<std::filesystem::path> ret = {};
-    auto cwd = std::filesystem::current_path();
-    while (cwd != cwd.root_path()) {
-        if (exists(cwd / ".slang-tidy")) {
-            ret = cwd / ".slang-tidy";
-            break;
+/// Quotes str for the shell when it has characters the shell would interpret.
+static std::string shellQuote(const std::string& str) {
+    auto isPlain = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) ||
+               std::string_view("_-./+:=,@%").find(c) != std::string_view::npos;
+    };
+    if (!str.empty() && std::ranges::all_of(str, isPlain))
+        return str;
+#if defined(_WIN32)
+    return fmt::format("\"{}\"", str);
+#else
+    std::string result = "'";
+    for (char c : str) {
+        if (c == '\'')
+            result += "'\\''";
+        else
+            result += c;
+    }
+    return result + "'";
+#endif
+}
+
+/// Loads the config file at path into tidyConfig. searched tells whether the file was found by
+/// searching from the current directory rather than given with --config-file.
+static bool loadConfigFile(const std::filesystem::path& path, bool searched, TidyConfig& tidyConfig,
+                           bool superQuiet) {
+    if (TidyConfigParser::isLegacyConfigFile(path)) {
+        if (!superQuiet) {
+            auto tomlPath = TidyConfigParser::convertedConfigFile(path);
+            OS::printE(fmt::format(
+                "warning: {} uses the legacy slang-tidy config format, which is deprecated and "
+                "will be removed in a future release. Convert it to TOML with:\n"
+                "    slang-tidy --config-file {} --dump-config > {}\n",
+                getU8Str(path), shellQuote(getU8Str(path)), shellQuote(getU8Str(tomlPath))));
         }
-        cwd = cwd.parent_path();
+        tidyConfig = LegacyTidyConfigParser(path).getConfig();
+        return true;
     }
-    // Checks if the .slang-tidy is on the root path
-    if (!ret.has_value() && exists(std::filesystem::path("/.slang-tidy"))) {
-        ret = std::filesystem::path("/.slang-tidy");
+
+    // A failed conversion can leave an empty .slang-tidy.toml next to the legacy file, which
+    // the search would silently pick instead.
+    if (auto legacy = searched ? TidyConfigParser::ignoredLegacyConfigFile(path) : std::nullopt;
+        legacy && !superQuiet) {
+        OS::printE(fmt::format("warning: {} is ignored because {} is used instead; delete it "
+                               "once it has been converted\n",
+                               getU8Str(*legacy), getU8Str(path)));
     }
-    return ret;
+
+    TidyConfigParser parser(path);
+    if (!superQuiet) {
+        for (const auto& warning : parser.getWarnings())
+            OS::printE(fmt::format("{}\n", warning));
+    }
+    for (const auto& error : parser.getErrors())
+        OS::printE(fmt::format("{}\n", error));
+    if (!parser.getErrors().empty())
+        return false;
+
+    tidyConfig = parser.getConfig();
+    return true;
 }

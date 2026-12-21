@@ -5,10 +5,17 @@
 
 #include "TidyFactory.h"
 #include "fmt/format.h"
-#include <fstream>
+#include <algorithm>
+#include <cctype>
+#include <toml++/toml.h>
 
-#include "slang/diagnostics/Diagnostics.h"
 #include "slang/util/OS.h"
+#include "slang/util/SmallVector.h"
+#include "slang/util/String.h"
+
+namespace fs = std::filesystem;
+
+namespace {
 
 template<typename T>
 struct is_vector : std::false_type {};
@@ -19,513 +26,354 @@ struct is_vector<std::vector<T>> : std::true_type {};
 template<typename T>
 inline constexpr bool is_vector_v = is_vector<T>::value;
 
-TidyConfigParser::TidyConfigParser(const std::filesystem::path& path) {
-    parserState = ParserState::Initial;
-    filePath = path.string();
-    std::stringstream content;
-    content << std::ifstream(filePath).rdbuf();
-    fileStream.str(stripComments(content.str()));
-    line = 0;
-    col = 0;
-    parseFile();
+template<typename TNode>
+std::string formatMessage(const TNode& node, std::string_view kind, std::string_view msg) {
+    auto& source = node.source();
+    return fmt::format("{}:{}:{}: {}: {}", source.path ? *source.path : std::string("<unknown>"),
+                       source.begin.line, source.begin.column, kind, msg);
 }
 
-TidyConfigParser::TidyConfigParser(const std::string& config) {
-    parserState = ParserState::Initial;
-    filePath = "raw-string";
-    fileStream.str(stripComments(config));
-    line = 0;
-    col = 0;
-    parseFile();
+std::string_view trim(std::string_view str) {
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.front())))
+        str.remove_prefix(1);
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back())))
+        str.remove_suffix(1);
+    return str;
 }
 
-std::string TidyConfigParser::stripComments(std::string_view config) {
-    std::string result;
-    bool inComment = false;
-    bool inQuotes = false;
-    for (char c : config) {
-        if (c == '\n' || c == '\r') {
-            inComment = false;
-            inQuotes = false;
-        }
-        else if (inComment) {
-            continue;
-        }
-        else if (c == '"') {
-            inQuotes = !inQuotes;
-        }
-        else if (c == '#' && !inQuotes) {
-            inComment = true;
-            continue;
-        }
-        result += c;
-    }
+std::string toLower(std::string_view str) {
+    std::string result(str);
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return result;
 }
 
-char TidyConfigParser::nextChar() {
-    char c;
-    do {
-        fileStream >> std::noskipws >> c;
-        if (fileStream.eof())
-            return 0;
-    } while (c == ' ' || c == '\t');
-    col++;
-#if defined(_WIN32)
-    if (c == '\r' && fileStream.peek() == '\n') {
-        fileStream >> std::noskipws >> c;
-        col = 0;
-        line++;
-    }
-#elif defined(_MACOS)
-    if (c == '\r') {
-        c = '\n';
-        col = 0;
-        line++;
-    }
-#else
-    if (c == '\n') {
-        col = 0;
-        line++;
-    }
-#endif
-    return c;
-}
+} // namespace
 
-inline char TidyConfigParser::peekChar() {
-    while (fileStream.peek() == ' ' || fileStream.peek() == '\t') {
-        fileStream.get();
-    }
-    if (fileStream.eof())
-        return 0;
-#if defined(_WIN32)
-    char ret = fileStream.peek();
-    if (ret == '\r') {
-        fileStream.get();
-        if (fileStream.peek() == '\n') {
-            ret = '\n';
-        }
-        fileStream.unget();
-    }
-    return ret;
-#elif defined(_MACOS)
-    char ret = fileStream.peek();
-    if (ret == '\r')
-        ret = '\n';
-    return ret;
-#else
-    return static_cast<char>(fileStream.peek());
-#endif
-}
-
-void TidyConfigParser::parseFile() {
-    while (!fileStream.eof()) {
-        switch (parserState) {
-            case ParserState::Initial:
-                parseInitial();
-                break;
-            case ParserState::ParsingChecks:
-                parseChecks();
-                break;
-            case ParserState::ParsingCheckConfigs:
-                parseCheckConfigs();
-                break;
-        }
-    }
-}
-
-void TidyConfigParser::parseInitial() {
-    // Skip blank lines (e.g. left by comments) before a section
-    while (peekChar() == '\n')
-        nextChar();
-    if (fileStream.eof())
+TidyConfigParser::TidyConfigParser(const fs::path& path) {
+    slang::SmallVector<char> contents;
+    if (auto ec = slang::OS::readFile(path, contents)) {
+        errors.push_back(fmt::format("{}: error: cannot read the config file: {}",
+                                     slang::getU8Str(path), ec.message()));
         return;
+    }
+    // readFile adds a null terminator
+    std::string_view text(contents.data(), contents.size());
+    if (!text.empty() && text.back() == '\0')
+        text.remove_suffix(1);
+    parse(text, slang::getU8Str(path));
+}
 
-    char currentChar = peekChar();
-    if (currentChar == 0)
-        reportErrorAndExit("Unexpected end of file");
+TidyConfigParser::TidyConfigParser(std::string_view config, std::string_view sourceName) {
+    parse(config, sourceName);
+}
 
-    if (!isalpha(currentChar))
-        reportErrorAndExit(
-            fmt::format("Unexpected token with ascii_code ({}): {}", +currentChar, currentChar));
+template<typename TNode>
+void TidyConfigParser::addError(const TNode& node, std::string_view msg) {
+    errors.push_back(formatMessage(node, "error", msg));
+}
 
-    std::string str;
-    currentChar = readIf(str, isalpha);
+template<typename TNode>
+void TidyConfigParser::addWarning(const TNode& node, std::string_view msg) {
+    warnings.push_back(formatMessage(node, "warning", msg));
+}
 
-    if (currentChar != ':')
-        reportErrorAndExit(fmt::format("Expected token: ':', found: (ASCIICode: {}){}",
-                                       +currentChar, currentChar));
+void TidyConfigParser::parse(std::string_view contents, std::string_view sourceName) {
+    toml::table root;
+#if TOML_EXCEPTIONS
+    try {
+        root = toml::parse(contents, sourceName);
+    }
+    catch (const toml::parse_error& e) {
+        addError(e, e.description());
+        return;
+    }
+#else
+    auto parsed = toml::parse(contents, sourceName);
+    if (!parsed) {
+        addError(parsed.error(), parsed.error().description());
+        return;
+    }
+    root = std::move(parsed).table();
+#endif
 
-    if (auto keyword = keywords.find(str); keyword != keywords.end()) {
-        switch (keyword->second) {
-            case Keywords::ChecksKeyword:
-                parserState = ParserState::ParsingChecks;
-                break;
-            case Keywords::CheckConfigs:
-                parserState = ParserState::ParsingCheckConfigs;
-                break;
+    for (auto&& [key, node] : root) {
+        if (key != "checks" && key != "config")
+            addError(key,
+                     fmt::format("unknown key '{}', expected 'checks' or 'config'", key.str()));
+    }
+
+    if (auto checksNode = root.get("checks")) {
+        auto checks = checksNode->as_array();
+        if (auto str = checksNode->as_string()) {
+            // A single string is accepted as an array of one rule, as in [config].
+            applyCheckRule(*checksNode, str->get());
+        }
+        else if (!checks) {
+            addError(*checksNode, "'checks' must be a string or an array of strings");
+        }
+        else {
+            for (auto&& rule : *checks) {
+                if (auto str = rule.as_string())
+                    applyCheckRule(rule, str->get());
+                else
+                    addError(rule, "'checks' must be a string or an array of strings");
+            }
         }
     }
-    else {
-        reportErrorAndExit(fmt::format("Expected a keyword found: {}", str));
+
+    if (auto configNode = root.get("config")) {
+        auto table = configNode->as_table();
+        if (!table) {
+            addError(*configNode, "'config' must be a table");
+            return;
+        }
+        for (auto&& [key, value] : *table) {
+            if (key == "checks") {
+                addError(key, "'checks' is inside [config]: move it above the [config] header, "
+                              "keys after a table header belong to that table");
+                continue;
+            }
+            setCheckConfig(std::string(key.str()), value);
+        }
     }
 }
 
-auto TidyConfigParser::getSeverity(std::string const& name)
-    -> std::optional<slang::DiagnosticSeverity> {
-    if (name.empty())
-        return std::nullopt;
+template<typename TNode>
+void TidyConfigParser::applyCheckRule(const TNode& node, std::string_view fullRule) {
+    auto rule = trim(fullRule);
+
+    std::optional<slang::DiagnosticSeverity> severity;
+    if (auto eq = rule.find('='); eq != std::string_view::npos) {
+        auto severityStr = trim(rule.substr(eq + 1));
+        if (severityStr.empty()) {
+            addError(node, fmt::format("missing severity after '=' in '{}', expected ignored, "
+                                       "note, warning, error or fatal",
+                                       fullRule));
+            return;
+        }
+        severity = parseSeverity(severityStr);
+        if (!severity) {
+            addError(node, fmt::format("invalid severity '{}' in '{}', expected ignored, note, "
+                                       "warning, error or fatal",
+                                       severityStr, fullRule));
+            return;
+        }
+        rule = trim(rule.substr(0, eq));
+    }
+
+    auto status = TidyConfig::CheckStatus::ENABLED;
+    if (!rule.empty() && rule.front() == '-') {
+        status = TidyConfig::CheckStatus::DISABLED;
+        rule.remove_prefix(1);
+    }
+
+    if (rule == "*") {
+        if (severity) {
+            addError(node, fmt::format("'{}': a severity can only be set on a group or a check, "
+                                       "e.g. 'synthesis-*=error'",
+                                       fullRule));
+            return;
+        }
+        config.toggleAl(status);
+        return;
+    }
+
+    auto hyphen = rule.find('-');
+    if (rule.empty() || hyphen == std::string_view::npos || hyphen == 0) {
+        addError(node, fmt::format("invalid rule '{}', expected '*', '<group>-*' or "
+                                   "'<group>-<check>', optionally prefixed by '-' and followed "
+                                   "by '=<severity>'",
+                                   fullRule));
+        return;
+    }
+
+    auto groupName = std::string(rule.substr(0, hyphen));
+    auto checkName = std::string(rule.substr(hyphen + 1));
+    auto kind = slang::tidyKindFromStr(groupName);
+    if (!kind) {
+        addError(node, fmt::format("group '{}' does not exist", groupName));
+        return;
+    }
+
+    if (checkName == "*") {
+        config.toggleGroup(*kind, status, severity);
+        return;
+    }
+
+    if (checkName.empty()) {
+        addWarning(node, fmt::format("empty check name in group {0}, you can toggle the whole "
+                                     "group with {0}-*",
+                                     groupName));
+        return;
+    }
+
+    auto name = resolveCheckName(checkName);
+    if (name.empty() || !config.toggleCheck(*kind, name, status, severity)) {
+        addWarning(node,
+                   fmt::format("check name {} does not exist in group {}", checkName, groupName));
+        return;
+    }
+
+    if (isDeprecatedCheckName(checkName, name)) {
+        addWarning(node, fmt::format("check name {0}-{1} is deprecated, use {0}-{2} instead",
+                                     groupName, checkName, unformatCheckName(name)));
+    }
+}
+
+template<typename TNode>
+void TidyConfigParser::setCheckConfig(const std::string& name, const TNode& node) {
+    // Regexes are validated before they are stored, so an invalid one is reported here
+    // rather than thrown when the patterns are compiled.
+    auto isRegex = name.ends_with("RegexString");
+    auto checkRegex = [&](const auto& strNode, const std::string& str) {
+        if (!isRegex)
+            return true;
+        boost::regex re(str, boost::regex::no_except);
+        if (re.status() != 0) {
+            addError(strNode, fmt::format("invalid regex '{}' for '{}'", str, name));
+            return false;
+        }
+        return true;
+    };
+
+    bool found = config.visitConfig(name, [&](auto& value) {
+        using T = std::remove_cvref_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, bool>) {
+            if (auto b = node.as_boolean())
+                value = b->get();
+            else
+                addError(node, fmt::format("'{}' must be a boolean (true or false)", name));
+        }
+        else if constexpr (std::is_same_v<T, std::string>) {
+            if (auto str = node.as_string()) {
+                if (checkRegex(node, str->get()))
+                    value = str->get();
+            }
+            else {
+                addError(node, fmt::format("'{}' must be a string", name));
+            }
+        }
+        else if constexpr (is_vector_v<T>) {
+            // A single string is accepted as a list of one element.
+            if (auto str = node.as_string()) {
+                value = {str->get()};
+                return;
+            }
+            auto arr = node.as_array();
+            if (!arr) {
+                addError(node, fmt::format("'{}' must be a string or an array of strings", name));
+                return;
+            }
+            T result;
+            for (auto&& elem : *arr) {
+                if (auto str = elem.as_string()) {
+                    result.push_back(str->get());
+                }
+                else {
+                    addError(elem,
+                             fmt::format("'{}' must be a string or an array of strings", name));
+                    return;
+                }
+            }
+            value = std::move(result);
+        }
+        else {
+            static_assert(!sizeof(T), "unhandled check config type");
+        }
+    });
+
+    if (!found)
+        addWarning(node, fmt::format("unknown config '{}'", name));
+}
+
+std::optional<slang::DiagnosticSeverity> TidyConfigParser::parseSeverity(std::string_view name) {
+    using slang::DiagnosticSeverity;
     if (name == "ignored")
-        return slang::DiagnosticSeverity::Ignored;
+        return DiagnosticSeverity::Ignored;
     if (name == "note")
-        return slang::DiagnosticSeverity::Note;
+        return DiagnosticSeverity::Note;
     if (name == "warning")
-        return slang::DiagnosticSeverity::Warning;
+        return DiagnosticSeverity::Warning;
     if (name == "error")
-        return slang::DiagnosticSeverity::Error;
+        return DiagnosticSeverity::Error;
     if (name == "fatal")
-        return slang::DiagnosticSeverity::Fatal;
-    reportErrorAndExit(
-        fmt::format("Invalid severity '{}', expected ignored, note, warning or error", name));
+        return DiagnosticSeverity::Fatal;
     return std::nullopt;
 }
 
-void TidyConfigParser::parseChecks() {
-    while (!fileStream.eof()) {
-        TidyConfig::CheckStatus newCheckState = TidyConfig::CheckStatus::ENABLED;
-        bool checkGroupParsed = false;
-        bool ruleParsed = false;
-        std::string checkGroup;
-        std::string checkName;
+std::string_view TidyConfigParser::severityName(slang::DiagnosticSeverity severity) {
+    using slang::DiagnosticSeverity;
+    switch (severity) {
+        case DiagnosticSeverity::Ignored:
+            return "ignored";
+        case DiagnosticSeverity::Note:
+            return "note";
+        case DiagnosticSeverity::Warning:
+            return "warning";
+        case DiagnosticSeverity::Error:
+            return "error";
+        case DiagnosticSeverity::Fatal:
+            return "fatal";
+    }
+    SLANG_UNREACHABLE;
+}
 
-        // Get the first char
-        char currentChar = nextChar();
+bool TidyConfigParser::isLegacyConfigFile(const fs::path& path) {
+    return path.extension() != ".toml";
+}
 
-        // If it is a new line ignore it and get the following char
-        while (currentChar == '\n')
-            currentChar = nextChar();
+std::optional<fs::path> TidyConfigParser::findConfigFile(const fs::path& dir) {
+    std::error_code ec;
+    auto current = fs::absolute(dir, ec);
+    if (ec)
+        current = dir;
 
-        if (currentChar == '-')
-            newCheckState = TidyConfig::CheckStatus::DISABLED;
-        else if (isalpha(currentChar))
-            checkGroup.push_back(currentChar);
-        else if (currentChar == '*') {
-            toggleAllChecks(TidyConfig::CheckStatus::ENABLED);
-            currentChar = nextChar();
-            if (currentChar == '\n' || currentChar == 0) {
-                while (peekChar() == '\n')
-                    nextChar();
-                parserState = TidyConfigParser::ParserState::Initial;
-                return;
-            }
-            else if (currentChar == ',') {
-                currentChar = nextChar();
-                if (currentChar != '\n') {
-                    reportErrorAndExit(fmt::format("Expected new line but found: ({}){}",
-                                                   +currentChar, currentChar));
-                }
-                continue;
-            }
-            else {
-                reportErrorAndExit(
-                    fmt::format("Expected ',' but found: ({}){}", +currentChar, currentChar));
-            }
+    while (true) {
+        for (auto name : {ConfigFileName, LegacyConfigFileName}) {
+            auto candidate = current / name;
+            if (fs::is_regular_file(candidate, ec))
+                return candidate;
+        }
+        auto parent = current.parent_path();
+        if (parent == current || parent.empty())
+            return std::nullopt;
+        current = parent;
+    }
+}
+
+std::optional<fs::path> TidyConfigParser::ignoredLegacyConfigFile(const fs::path& configFile) {
+    if (configFile.filename() != ConfigFileName)
+        return std::nullopt;
+    auto legacy = configFile.parent_path() / LegacyConfigFileName;
+    std::error_code ec;
+    if (fs::is_regular_file(legacy, ec))
+        return legacy;
+    return std::nullopt;
+}
+
+fs::path TidyConfigParser::convertedConfigFile(const fs::path& legacyFile) {
+    // .slang-tidy has no extension, so it becomes .slang-tidy.toml.
+    return fs::path(legacyFile).replace_extension(".toml");
+}
+
+bool TidyConfigParser::isDeprecatedCheckName(std::string_view checkName,
+                                             const std::string& registeredName) {
+    // Older versions only accepted acronyms spelled letter by letter, with a word for each
+    // capital letter: AlwaysFFBlocking was always-f-f-blocking.
+    std::string letterByLetter;
+    for (char ch : registeredName) {
+        if (std::isupper(static_cast<unsigned char>(ch))) {
+            if (!letterByLetter.empty())
+                letterByLetter += '-';
+            letterByLetter += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
         else {
-            reportErrorAndExit(fmt::format("Expected '-' or '*' or a letter but found: ({}){}",
-                                           +currentChar, currentChar));
-        }
-
-        // Parse second char
-        currentChar = nextChar();
-
-        if (currentChar == '*') {
-            if (checkGroup.size())
-                reportErrorAndExit("Unexpected '*'");
-            ruleParsed = true;
-            toggleAllChecks(TidyConfig::CheckStatus::DISABLED);
-        }
-        else if (currentChar == '-')
-            checkGroupParsed = true;
-        else if (isalpha(currentChar))
-            checkGroup.push_back(currentChar);
-        else {
-            reportErrorAndExit(fmt::format("Expected '*' or a letter but found: ({}){}",
-                                           +currentChar, currentChar));
-        }
-
-        if (ruleParsed) {
-            currentChar = nextChar();
-            if (currentChar == '\n' || currentChar == 0) {
-                while (peekChar() == '\n')
-                    nextChar();
-                parserState = TidyConfigParser::ParserState::Initial;
-                return;
-            }
-            else if (currentChar != ',') {
-                reportErrorAndExit(
-                    fmt::format("Expected ',' but found: ({}){}", +currentChar, currentChar));
-            }
-            continue;
-        }
-
-        // Parse group name
-        while (!checkGroupParsed) {
-            currentChar = nextChar();
-            if (currentChar == '-')
-                checkGroupParsed = true;
-            else if (isalpha(currentChar))
-                checkGroup.push_back(currentChar);
-            else {
-                reportErrorAndExit(fmt::format("Expected '-' or a letter but found: ({}){}",
-                                               +currentChar, currentChar));
-            }
-        }
-
-        // Parse check name
-        std::string severity;
-        auto readSeverity = [&]() {
-            while (currentChar != '\n' && currentChar != ',' && currentChar != 0) {
-                severity += currentChar;
-                currentChar = nextChar();
-            }
-        };
-        bool checkParsed = false;
-        bool checkGroupSet = false;
-        auto toggleChecks = [&]() {
-            if (checkGroupSet) {
-                toggleAllGroupChecks(checkGroup, newCheckState, getSeverity(severity));
-                checkGroupSet = false;
-            }
-            else {
-                toggleCheck(checkGroup, checkName, newCheckState, getSeverity(severity));
-            }
-        };
-        currentChar = nextChar();
-        while (true) {
-            if (currentChar == ',') {
-                toggleChecks();
-                checkParsed = true;
-                if (nextChar() != '\n') {
-                    reportErrorAndExit(fmt::format("Expected new line but found: ({}){}",
-                                                   +currentChar, currentChar));
-                }
-                // Done.
-                break;
-            }
-            else if (currentChar == '*') {
-                if (checkName.size())
-                    reportErrorAndExit("Unexpected '*'");
-                checkGroupSet = true;
-                currentChar = nextChar();
-            }
-            else if (isalpha(currentChar) || currentChar == '-') {
-                checkName.push_back(currentChar);
-                currentChar = nextChar();
-            }
-            else if (currentChar == '=') {
-                currentChar = nextChar();
-                readSeverity();
-            }
-            else if (currentChar == '\n' || currentChar == 0) {
-                while (peekChar() == '\n')
-                    nextChar();
-                if (!checkParsed) {
-                    toggleChecks();
-                }
-                parserState = ParserState::Initial;
-                return;
-            }
-            else {
-                reportErrorAndExit(fmt::format("Unexpected ({}){}", +currentChar, currentChar));
-            }
+            letterByLetter += ch;
         }
     }
-}
-
-void TidyConfigParser::parseCheckConfigs() {
-    while (!fileStream.eof()) {
-        // Parse optional newlines
-        while (peekChar() == '\n')
-            nextChar();
-        if (fileStream.eof())
-            return;
-
-        // Parse option name
-        std::string optionName;
-        char currentChar = readIf(optionName, isalpha);
-
-        if (currentChar != ':') {
-            reportErrorAndExit(fmt::format("Expected ':' or a letter but found ({}){}",
-                                           +currentChar, currentChar));
-        }
-
-        // Parse multiple option values
-        std::vector<std::string> optionValues;
-
-        auto isRegexMeta = [](char c) {
-            return c == '.' || c == '^' || c == '$' || c == '*' || c == '+' || c == '?' ||
-                   c == '{' || c == '}' || c == '[' || c == ']' || c == '\\' || c == '|' ||
-                   c == '(' || c == ')' || c == '-';
-        };
-
-        auto isOptionValueChar = [](char c) { return isalnum(c) || c == '_'; };
-        auto isRegexOptionValueChar = [&](char c) {
-            return isalnum(c) || isRegexMeta(c) || c == '_';
-        };
-
-        if (peekChar() == '[') {
-            currentChar = nextChar(); // skip '['
-
-            do {
-                std::string optionValue;
-                currentChar = readIf(optionValue, isOptionValueChar);
-                if (!optionValue.empty())
-                    optionValues.emplace_back(optionValue);
-            } while (currentChar == ',');
-
-            if (currentChar != ']') {
-                reportErrorAndExit(
-                    fmt::format("Expected ']' but found ({}){}", +currentChar, currentChar));
-            }
-            currentChar = nextChar();
-        }
-        else if (peekChar() == '"') {
-            currentChar = nextChar(); // skip '"'
-
-            std::string optionValue;
-            currentChar = readIf(optionValue, isRegexOptionValueChar);
-            if (!optionValue.empty())
-                optionValues.emplace_back((optionValue));
-
-            if (currentChar != '"') {
-                reportErrorAndExit(
-                    fmt::format("Expected '\"' but found ({}){}", +currentChar, currentChar));
-            }
-            currentChar = nextChar();
-        }
-        else { // Parse single option value
-            std::string optionValue;
-            currentChar = readIf(optionValue, isOptionValueChar);
-            optionValues.emplace_back(optionValue);
-        }
-
-        if (currentChar == ',') {
-            setCheckConfig(optionName, optionValues);
-            if (nextChar() != '\n') {
-                reportErrorAndExit(
-                    fmt::format("Expected new line but found: ({}){}", +currentChar, currentChar));
-            }
-        }
-        else if (currentChar == '\n' || currentChar == 0) {
-            while (peekChar() == '\n')
-                nextChar();
-            setCheckConfig(optionName, optionValues);
-            parserState = ParserState::Initial;
-            return;
-        }
-        else {
-            reportErrorAndExit(fmt::format("Expected ',' new line or a letter but found ({}){}",
-                                           +currentChar, currentChar));
-        }
-    }
-}
-
-void TidyConfigParser::toggleAllChecks(TidyConfig::CheckStatus status) {
-    config.toggleAl(status);
-}
-
-void TidyConfigParser::toggleAllGroupChecks(const std::string& groupName,
-                                            TidyConfig::CheckStatus status,
-                                            std::optional<slang::DiagnosticSeverity> severity) {
-    auto kind = slang::tidyKindFromStr(groupName);
-    if (!kind)
-        reportErrorAndExit(fmt::format("Group {} does not exist", groupName));
-
-    config.toggleGroup(kind.value(), status, severity);
-}
-
-void TidyConfigParser::toggleCheck(const std::string& groupName, const std::string& checkName,
-                                   TidyConfig::CheckStatus status,
-                                   std::optional<slang::DiagnosticSeverity> severity) {
-    if (checkName.empty()) {
-        reportWarning(fmt::format(
-            "Empty check name in group {0}, you can toggle the whole group with {0}-*", groupName));
-        return;
-    }
-
-    auto kind = slang::tidyKindFromStr(groupName);
-    if (!kind)
-        reportErrorAndExit(fmt::format("Group {} does not exist", groupName));
-    auto name = resolveCheckName(checkName);
-    bool found = !name.empty() && config.toggleCheck(kind.value(), name, status, severity);
-
-    if (!found) {
-        reportWarning(
-            fmt::format("Check name {} does not exist in group {}", checkName, groupName));
-        return;
-    }
-
-    auto lowerName = checkName;
-    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), ::tolower);
-    if (auto canonical = unformatCheckName(name); lowerName != canonical) {
-        reportWarning(fmt::format("Check name {0}-{1} is deprecated, use {0}-{2} instead",
-                                  groupName, checkName, canonical));
-    }
-}
-
-void TidyConfigParser::parseConfigValue(std::string& config, std::string&& configValue) {
-    config = std::move(configValue);
-}
-
-void TidyConfigParser::parseConfigValue(bool& config, std::string&& configValue) {
-    std::transform(configValue.begin(), configValue.end(), configValue.begin(), ::tolower);
-    if (configValue == "true" || configValue == "false") {
-        config = configValue == "true";
-    }
-    else if (configValue == "1" || configValue == "0") {
-        config = configValue == "1";
-    }
-    else {
-        reportErrorAndExit(fmt::format("Expected boolean expression but got '{}'", configValue));
-    }
-}
-
-void TidyConfigParser::setCheckConfig(const std::string& configName,
-                                      std::vector<std::string> configValues) {
-    SLANG_TRY {
-        config.visitConfig(configName, [&](auto& v) {
-            if constexpr (is_vector_v<std::remove_cvref_t<decltype(v)>>) {
-                parseConfigValue(v, std::move(configValues));
-            }
-            else {
-                if (configValues.size() != 1) {
-                    reportErrorAndExit(
-                        fmt::format("Expected one configuration value for '{}' but got {}",
-                                    configName, configValues.size()));
-                }
-                parseConfigValue(v, std::move(configValues.front()));
-            }
-        });
-    }
-    SLANG_CATCH(std::invalid_argument & exception) {
-#if __cpp_exceptions
-        reportWarning(exception.what());
-#endif
-    }
-}
-
-void TidyConfigParser::reportErrorAndExit(const std::string& str) const {
-    slang::OS::printE(fmt::format("Error while parsing slang-tidy config: {} "
-                                  "{}:{}\n\t{}\n",
-                                  filePath, line, col, str));
-    exit(1);
-}
-
-void TidyConfigParser::reportWarning(const std::string& str) const {
-    slang::OS::print(fmt::format("Warning while parsing slang-tidy config: {} "
-                                 "{}:{}\n\t{}\n",
-                                 filePath, line, col, str));
+    auto lower = toLower(checkName);
+    return lower == letterByLetter && lower != unformatCheckName(registeredName);
 }
 
 std::string TidyConfigParser::resolveCheckName(const std::string& checkName) {
@@ -533,7 +381,7 @@ std::string TidyConfigParser::resolveCheckName(const std::string& checkName) {
         std::string result;
         for (char ch : name) {
             if (ch != '-')
-                result += static_cast<char>(::tolower(ch));
+                result += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
         return result;
     };
@@ -551,15 +399,16 @@ std::string TidyConfigParser::unformatCheckName(const std::string& name) {
 
     for (size_t i = 0; i < name.size(); i++) {
         char ch = name[i];
-        if (std::isupper(ch)) {
+        if (std::isupper(static_cast<unsigned char>(ch))) {
             // Start a new word at each capital letter, except inside an acronym:
             // AlwaysFFBlocking is always-ff-blocking and OnlyANSIPortDecl is
             // only-ansi-port-decl.
-            bool prevUpper = i > 0 && std::isupper(name[i - 1]);
-            bool nextLower = i + 1 < name.size() && std::islower(name[i + 1]);
+            bool prevUpper = i > 0 && std::isupper(static_cast<unsigned char>(name[i - 1]));
+            bool nextLower = i + 1 < name.size() &&
+                             std::islower(static_cast<unsigned char>(name[i + 1]));
             if (!result.empty() && (!prevUpper || nextLower))
                 result += '-';
-            result += static_cast<char>(std::tolower(ch));
+            result += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
         else {
             result += ch;

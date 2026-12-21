@@ -12,25 +12,30 @@ static TidyConfig typedefNames(std::string_view regex) {
     return config;
 }
 
-static TidyConfig typedefNamesNoSpecialized(std::string_view regex) {
-    std::string configStr = R"(Checks:
-    -style-enum-name,
-    -style-struct-name,
-    -style-union-name
-CheckConfigs:
-    typedefRegexString: ")";
-    configStr += regex;
-    configStr += "\"\n";
-    return TidyConfigParser(configStr).getConfig();
+static TidyConfig parseConfig(const std::string& configStr) {
+    TidyConfigParser parser(configStr);
+    CHECK(parser.getErrors().empty());
+    return parser.getConfig();
 }
 
-static TidyConfig typedefNamesDisable(std::string_view regex, std::string_view disabledChecks) {
-    std::string configStr = "Checks:\n    ";
-    configStr += disabledChecks;
-    configStr += "\nCheckConfigs:\n    typedefRegexString: \"";
-    configStr += regex;
-    configStr += "\"\n";
-    return TidyConfigParser(configStr).getConfig();
+static TidyConfig typedefNamesNoSpecialized(std::string_view regex) {
+    return parseConfig(fmt::format(R"(
+checks = ["-style-enum-name", "-style-struct-name", "-style-union-name"]
+
+[config]
+typedefRegexString = '{}'
+)",
+                                   regex));
+}
+
+static TidyConfig typedefNamesDisable(std::string_view regex, std::string_view disabledCheck) {
+    return parseConfig(fmt::format(R"(
+checks = ["{}"]
+
+[config]
+typedefRegexString = '{}'
+)",
+                                   disabledCheck, regex));
 }
 
 TEST_CASE("TypedefName: matching name") {

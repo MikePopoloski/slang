@@ -3,7 +3,9 @@
 
 #include "TidyConfig.h"
 
+#include "TidyConfigParser.h"
 #include "TidyFactory.h"
+#include <cctype>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -11,7 +13,6 @@ namespace fs = std::filesystem;
 TidyConfig::TidyConfig() {
     checkConfigs.clkName = "clk_i";
     checkConfigs.clkNameRegexString = "clk\\S*|clock\\S*";
-    checkConfigs.clkNameRegexPattern = boost::regex(checkConfigs.clkNameRegexString);
     checkConfigs.resetName = "rst_ni";
     checkConfigs.resetIsActiveHigh = false;
     checkConfigs.inputPortSuffix = {"_i"};
@@ -23,19 +24,13 @@ TidyConfig::TidyConfig() {
     checkConfigs.inoutPortPrefix = {""};
     checkConfigs.allowNestedAnon = false;
     checkConfigs.covergroupRegexString = "^cg_\\S*";
-    checkConfigs.covergroupRegexPattern = boost::regex(checkConfigs.covergroupRegexString);
     checkConfigs.coverpointRegexString = "^cp_\\S*";
-    checkConfigs.coverpointRegexPattern = boost::regex(checkConfigs.coverpointRegexString);
     checkConfigs.crossRegexString = "^cross_\\S*";
-    checkConfigs.crossRegexPattern = boost::regex(checkConfigs.crossRegexString);
     checkConfigs.enumRegexString = "[a-z_0-9]+_e";
-    checkConfigs.enumRegexPattern = boost::regex(checkConfigs.enumRegexString);
     checkConfigs.structRegexString = "[a-z_0-9]+_t";
-    checkConfigs.structRegexPattern = boost::regex(checkConfigs.structRegexString);
     checkConfigs.unionRegexString = "[a-z_0-9]+_t";
-    checkConfigs.unionRegexPattern = boost::regex(checkConfigs.unionRegexString);
     checkConfigs.typedefRegexString = "[a-z_0-9]+_t";
-    checkConfigs.typedefRegexPattern = boost::regex(checkConfigs.typedefRegexString);
+    compileRegexPatterns();
 
     auto styleChecks = std::unordered_map<std::string, CheckOptions>();
     styleChecks.emplace("AlwaysCombNonBlocking", CheckOptions());
@@ -102,6 +97,18 @@ TidyConfig::TidyConfig() {
     checkKinds.insert({slang::TidyKind::DPI, dpiChecks});
 }
 
+void TidyConfig::compileRegexPatterns() {
+    auto& c = checkConfigs;
+    c.clkNameRegexPattern = boost::regex(c.clkNameRegexString);
+    c.covergroupRegexPattern = boost::regex(c.covergroupRegexString);
+    c.coverpointRegexPattern = boost::regex(c.coverpointRegexString);
+    c.crossRegexPattern = boost::regex(c.crossRegexString);
+    c.enumRegexPattern = boost::regex(c.enumRegexString);
+    c.structRegexPattern = boost::regex(c.structRegexString);
+    c.unionRegexPattern = boost::regex(c.unionRegexString);
+    c.typedefRegexPattern = boost::regex(c.typedefRegexString);
+}
+
 void TidyConfig::addSkipFile(const std::string& path) {
     skipFiles.push_back(fs::path(path).filename().string());
 }
@@ -152,11 +159,29 @@ bool TidyConfig::isInSkippedPath(const fs::path& file) const {
     return false;
 }
 
+static std::string groupName(slang::TidyKind kind) {
+    std::string result(toString(kind));
+    for (auto& ch : result)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return result;
+}
+
+void TidyConfig::addCheckRule(std::string_view target, CheckStatus status,
+                              std::optional<slang::DiagnosticSeverity> severity) {
+    auto rule = fmt::format("{}{}", status == CheckStatus::DISABLED ? "-" : "", target);
+    if (severity)
+        rule += fmt::format("={}", TidyConfigParser::severityName(*severity));
+    checkRules.push_back(std::move(rule));
+}
+
 void TidyConfig::toggleAl(CheckStatus status) {
     for (auto& checkKind : checkKinds) {
-        for (auto& check : checkKind.second)
+        for (auto& check : checkKind.second) {
             check.second.status = status;
+            check.second.severity = std::nullopt;
+        }
     }
+    addCheckRule("*", status, std::nullopt);
 }
 
 void TidyConfig::toggleGroup(slang::TidyKind kind, CheckStatus status,
@@ -165,6 +190,7 @@ void TidyConfig::toggleGroup(slang::TidyKind kind, CheckStatus status,
         check.second.status = status;
         check.second.severity = severity;
     }
+    addCheckRule(fmt::format("{}-*", groupName(kind)), status, severity);
 }
 
 bool TidyConfig::toggleCheck(slang::TidyKind kind, const std::string& checkName, CheckStatus status,
@@ -180,6 +206,9 @@ bool TidyConfig::toggleCheck(slang::TidyKind kind, const std::string& checkName,
     if (checkNames.count(checkName)) {
         checkNames.at(checkName).status = status;
         checkNames.at(checkName).severity = severity;
+        addCheckRule(fmt::format("{}-{}", groupName(kind),
+                                 TidyConfigParser::unformatCheckName(checkName)),
+                     status, severity);
         return true;
     }
 

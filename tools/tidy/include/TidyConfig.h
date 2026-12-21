@@ -23,6 +23,7 @@
 
 class TidyConfig {
     friend class TidyConfigParser;
+    friend class LegacyTidyConfigParser;
 
 public:
     /// Configuration values across all checks.
@@ -92,31 +93,21 @@ public:
     // Converts a user provided skip path into the canonical form used for matching
     static std::filesystem::path canonicalizeSkipPath(const std::string& path);
 
-    /// Serialise the tidy config for printing in the config file format.
-    std::vector<std::pair<std::string, std::string>> serialise() const {
-        const auto& cfg = getCheckConfigs();
-        auto joinVec = [](const auto& vec) { return fmt::format("{}", fmt::join(vec, "|")); };
-        return {
-            {"clkName", cfg.clkName},
-            {"resetName", cfg.resetName},
-            {"clkNameRegexString", cfg.clkNameRegexString},
-            {"resetIsActiveHigh", cfg.resetIsActiveHigh ? "true" : "false"},
-            {"inputPortSuffix", joinVec(cfg.inputPortSuffix)},
-            {"outputPortSuffix", joinVec(cfg.outputPortSuffix)},
-            {"inoutPortSuffix", joinVec(cfg.inoutPortSuffix)},
-            {"moduleInstantiationPrefix", cfg.moduleInstantiationPrefix},
-            {"inputPortPrefix", joinVec(cfg.inputPortPrefix)},
-            {"outputPortPrefix", joinVec(cfg.outputPortPrefix)},
-            {"inoutPortPrefix", joinVec(cfg.inoutPortPrefix)},
-            {"allowNestedAnon", cfg.allowNestedAnon ? "true" : "false"},
-            {"covergroupRegexString", cfg.covergroupRegexString},
-            {"coverpointRegexString", cfg.coverpointRegexString},
-            {"crossRegexString", cfg.crossRegexString},
-            {"enumRegexString", cfg.enumRegexString},
-            {"structRegexString", cfg.structRegexString},
-            {"unionRegexString", cfg.unionRegexString},
-            {"typedefRegexString", cfg.typedefRegexString},
-        };
+    /// Calls visit(name, value) for each check config, in the order they are documented.
+    template<typename Visitor>
+    void forEachCheckConfig(Visitor&& visit) const {
+        forEachCheckConfigImpl(*this, visit);
+    }
+
+    /// The rules that enabled or disabled checks on top of the defaults, in the order they were
+    /// applied and in the form of the checks array of the config file, e.g. "-*" or
+    /// "style-no-case-x=error".
+    [[nodiscard]] const std::vector<std::string>& getCheckRules() const { return checkRules; }
+
+    /// Returns whether the check config called name was set by the config file, as opposed to
+    /// keeping its default value.
+    [[nodiscard]] bool isCheckConfigSet(std::string_view name) const {
+        return std::ranges::find(setCheckConfigs, name) != setCheckConfigs.end();
     }
 
 private:
@@ -143,7 +134,18 @@ private:
     // List of paths that won't be checked by slang-tidy
     std::vector<std::string> skipPaths;
 
-    /// Enables or disables all the implemented checks based on status
+    // The rules applied by toggleAl, toggleGroup and toggleCheck, see getCheckRules
+    std::vector<std::string> checkRules;
+
+    // The names of the check configs set with visitConfig
+    std::vector<std::string> setCheckConfigs;
+
+    /// Records a rule of the checks array, see getCheckRules
+    void addCheckRule(std::string_view target, CheckStatus status,
+                      std::optional<slang::DiagnosticSeverity> severity);
+
+    /// Enables or disables all the implemented checks based on status, and clears their
+    /// severities
     void toggleAl(CheckStatus status);
 
     /// Enables or disables all the checks implemented in the TidyKind provided based on status
@@ -156,94 +158,49 @@ private:
                                    CheckStatus status,
                                    std::optional<slang::DiagnosticSeverity> severity);
 
-    /// Visits the value of a check config. Will throw an invalid_argument exception
-    /// if the configName is unknown
+    /// Calls visit(value) with the check config called configName. Returns false if there is no
+    /// config with that name.
     template<typename Visitor>
-    void visitConfig(std::string const& configName, Visitor visit) {
-        if (configName == "clkName") {
-            visit(checkConfigs.clkName);
-            return;
+    bool visitConfig(std::string_view configName, Visitor&& visit) {
+        bool found = false;
+        forEachCheckConfigImpl(*this, [&](std::string_view name, auto& value) {
+            if (!found && name == configName) {
+                found = true;
+                visit(value);
+            }
+        });
+        if (found) {
+            compileRegexPatterns();
+            if (!isCheckConfigSet(configName))
+                setCheckConfigs.emplace_back(configName);
         }
-        else if (configName == "resetName") {
-            visit(checkConfigs.resetName);
-            return;
-        }
-        else if (configName == "clkNameRegexString") {
-            visit(checkConfigs.clkNameRegexString);
-            checkConfigs.clkNameRegexPattern = boost::regex(checkConfigs.clkNameRegexString);
-            return;
-        }
-        else if (configName == "resetIsActiveHigh") {
-            visit(checkConfigs.resetIsActiveHigh);
-            return;
-        }
-        else if (configName == "inputPortSuffix") {
-            visit(checkConfigs.inputPortSuffix);
-            return;
-        }
-        else if (configName == "outputPortSuffix") {
-            visit(checkConfigs.outputPortSuffix);
-            return;
-        }
-        else if (configName == "inoutPortSuffix") {
-            visit(checkConfigs.inoutPortSuffix);
-            return;
-        }
-        else if (configName == "moduleInstantiationPrefix") {
-            visit(checkConfigs.moduleInstantiationPrefix);
-            return;
-        }
-        else if (configName == "inputPortPrefix") {
-            visit(checkConfigs.inputPortPrefix);
-            return;
-        }
-        else if (configName == "outputPortPrefix") {
-            visit(checkConfigs.outputPortPrefix);
-            return;
-        }
-        else if (configName == "inoutPortPrefix") {
-            visit(checkConfigs.inoutPortPrefix);
-            return;
-        }
-        else if (configName == "allowNestedAnon") {
-            visit(checkConfigs.allowNestedAnon);
-            return;
-        }
-        else if (configName == "covergroupRegexString") {
-            visit(checkConfigs.covergroupRegexString);
-            checkConfigs.covergroupRegexPattern = boost::regex(checkConfigs.covergroupRegexString);
-            return;
-        }
-        else if (configName == "coverpointRegexString") {
-            visit(checkConfigs.coverpointRegexString);
-            checkConfigs.coverpointRegexPattern = boost::regex(checkConfigs.coverpointRegexString);
-            return;
-        }
-        else if (configName == "crossRegexString") {
-            visit(checkConfigs.crossRegexString);
-            checkConfigs.crossRegexPattern = boost::regex(checkConfigs.crossRegexString);
-            return;
-        }
-        else if (configName == "enumRegexString") {
-            visit(checkConfigs.enumRegexString);
-            checkConfigs.enumRegexPattern = boost::regex(checkConfigs.enumRegexString);
-            return;
-        }
-        else if (configName == "structRegexString") {
-            visit(checkConfigs.structRegexString);
-            checkConfigs.structRegexPattern = boost::regex(checkConfigs.structRegexString);
-            return;
-        }
-        else if (configName == "unionRegexString") {
-            visit(checkConfigs.unionRegexString);
-            checkConfigs.unionRegexPattern = boost::regex(checkConfigs.unionRegexString);
-            return;
-        }
-        else if (configName == "typedefRegexString") {
-            visit(checkConfigs.typedefRegexString);
-            checkConfigs.typedefRegexPattern = boost::regex(checkConfigs.typedefRegexString);
-            return;
-        }
-        SLANG_THROW(std::invalid_argument(fmt::format("The check: {} does not exist", configName)));
+        return found;
+    }
+
+    /// Compiles the regex patterns from their strings.
+    void compileRegexPatterns();
+
+    template<typename Self, typename Visitor>
+    static void forEachCheckConfigImpl(Self& self, Visitor&& visit) {
+        auto& c = self.checkConfigs;
+        visit("clkName", c.clkName);
+        visit("resetName", c.resetName);
+        visit("clkNameRegexString", c.clkNameRegexString);
+        visit("resetIsActiveHigh", c.resetIsActiveHigh);
+        visit("inputPortSuffix", c.inputPortSuffix);
+        visit("outputPortSuffix", c.outputPortSuffix);
+        visit("inoutPortSuffix", c.inoutPortSuffix);
+        visit("moduleInstantiationPrefix", c.moduleInstantiationPrefix);
+        visit("inputPortPrefix", c.inputPortPrefix);
+        visit("outputPortPrefix", c.outputPortPrefix);
+        visit("inoutPortPrefix", c.inoutPortPrefix);
+        visit("allowNestedAnon", c.allowNestedAnon);
+        visit("covergroupRegexString", c.covergroupRegexString);
+        visit("coverpointRegexString", c.coverpointRegexString);
+        visit("crossRegexString", c.crossRegexString);
+        visit("enumRegexString", c.enumRegexString);
+        visit("structRegexString", c.structRegexString);
+        visit("unionRegexString", c.unionRegexString);
+        visit("typedefRegexString", c.typedefRegexString);
     }
 };
