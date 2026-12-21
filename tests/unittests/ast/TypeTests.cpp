@@ -117,6 +117,24 @@ endmodule
     CHECK(diags[1].code == diag::ValueMustBeIntegral);
 }
 
+TEST_CASE("Enum initializer exceeds the constant size limit") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef enum int { A = 1 } e;
+endmodule
+)");
+
+    CompilationOptions options;
+    options.maxConstantSize = 16;
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalExceededMaxSize);
+}
+
 TEST_CASE("Enum value errors") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
