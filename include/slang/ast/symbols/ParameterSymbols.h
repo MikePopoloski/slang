@@ -72,6 +72,9 @@ public:
     bool isFromConfig() const { return isFromConf; }
     void setIsFromConfig(bool newIsFromConf) { isFromConf = newIsFromConf; }
 
+    bool isFromCommandLine() const { return isFromCmdLine; }
+    void setIsFromCommandLine(bool newIsFromCmdLine) { isFromCmdLine = newIsFromCmdLine; }
+
     bool isFromGenvar() const { return isFromGv; }
     void setIsFromGenvar(bool newIsFromGenvar) { isFromGv = newIsFromGenvar; }
 
@@ -85,6 +88,7 @@ private:
     mutable bool needsCoercion = false;
     mutable bool evaluating = false;
     bool isFromConf = false;
+    bool isFromCmdLine = false;
     bool isFromGv = false;
 };
 
