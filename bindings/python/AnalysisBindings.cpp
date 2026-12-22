@@ -223,7 +223,8 @@ void registerAnalysis(nb::module_& m, nb::module_& ast) {
         .value("ContAssignUsesLSPs", AnalysisFlags::ContAssignUsesLSPs)
         .value("AllowMultiDrivenDynamicallySizedArrays",
                AnalysisFlags::AllowMultiDrivenDynamicallySizedArrays)
-        .value("CheckInstanceDrivers", AnalysisFlags::CheckInstanceDrivers);
+        .value("CheckInstanceDrivers", AnalysisFlags::CheckInstanceDrivers)
+        .value("UnrollStaticLoopVars", AnalysisFlags::UnrollStaticLoopVars);
 
     nb::class_<AnalysisOptions>(m, "AnalysisOptions")
         .def(nb::init<>())

@@ -494,6 +494,9 @@ void Driver::addStandardArgs() {
     cmdLine.add("--max-loop-analysis-steps", options.maxLoopAnalysisSteps,
                 "Maximum number of steps that can occur during loop analysis before giving up",
                 "<steps>");
+    addAnalysisFlag(AnalysisFlags::UnrollStaticLoopVars, "--unroll-static-loop-vars",
+                    "Allow unrolling for loops whose iteration variables are static "
+                    "variables declared outside the loop during data flow analysis");
 
     cmdLine.setGroup("Compatibility");
     addAnalysisFlag(

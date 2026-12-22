@@ -192,6 +192,28 @@ protected:
     /// Called after visiting the condition of an immediate assertion.
     void leaveAssertionCondition() {}
 
+    /// Called when a loop exits, to combine the state at the end of the loop body
+    /// into the exit state. @a exitState is the state on the path that leaves the
+    /// loop without running the body (it is unreachable for a loop with no
+    /// condition or an always-true condition). @a bodyState is the state at the end
+    /// of the analyzed body. @a bodyWillExecute says whether the body is known to
+    /// run at least once. States from break statements are joined into
+    /// @a exitState afterward.
+    ///
+    /// This is called for for, while, repeat, foreach and randsequence repeat
+    /// loops. It isn't called for repeat and foreach loops known to execute
+    /// (their exit state is simply the body state) nor for do-while and forever
+    /// loops, whose bodies always run before the exit.
+    ///
+    /// The default implementation only takes the body state into account when
+    /// the body is known to run, which is correct for "must" analyses (such as
+    /// definite assignment). A "may" analysis can override this to also join in
+    /// the body state when the body might run.
+    void loopExit(TState& exitState, TState& bodyState, WillExecute bodyWillExecute) {
+        if (bodyWillExecute == WillExecute::Yes)
+            (DERIVED).meetState(exitState, bodyState);
+    }
+
     // ------------------------------------------------------------------------
     // Statement visitors
     // ------------------------------------------------------------------------
@@ -525,9 +547,7 @@ protected:
         forLoopSteps = oldForLoopSteps;
         inCheckLoopVars = savedCheckLoopVars;
 
-        if (bodyWillExecute == WillExecute::Yes)
-            (DERIVED).meetState(exitState, state);
-
+        (DERIVED).loopExit(exitState, state, bodyWillExecute);
         loopTail(std::move(exitState), std::move(oldBreakStates));
     }
 
@@ -543,10 +563,13 @@ protected:
         // If the repeat count is known to be positive we know the
         // body will execute at least once so we can keep our current
         // state; otherwise we need to join with the pre-loop state.
-        if (cv.isTrue())
+        if (cv.isTrue()) {
             loopTail(std::move(state), std::move(oldBreakStates));
-        else
+        }
+        else {
+            (DERIVED).loopExit(currState, state, cv ? WillExecute::No : WillExecute::Maybe);
             loopTail(std::move(currState), std::move(oldBreakStates));
+        }
     }
 
     void visitStmt(const ForeachLoopStatement& stmt) {
@@ -572,14 +595,20 @@ protected:
             }
         }
 
-        if (allFixed)
+        if (allFixed) {
             loopTail(std::move(state), std::move(oldBreakStates));
-        else
+        }
+        else {
+            (DERIVED).loopExit(currState, state, WillExecute::Maybe);
             loopTail(std::move(currState), std::move(oldBreakStates));
+        }
     }
 
     void visitStmt(const WhileLoopStatement& stmt) {
-        visitCondition(stmt.cond);
+        auto cv = visitCondition(stmt.cond);
+        auto bodyWillExecute = !cv           ? WillExecute::Maybe
+                               : cv.isTrue() ? WillExecute::Yes
+                                             : WillExecute::No;
 
         auto exitState = std::move(stateWhenFalse);
         setState(std::move(stateWhenTrue));
@@ -588,6 +617,7 @@ protected:
         breakStates.clear();
         visit(stmt.body);
 
+        (DERIVED).loopExit(exitState, state, bodyWillExecute);
         loopTail(std::move(exitState), std::move(oldBreakStates));
     }
 
@@ -714,6 +744,7 @@ protected:
                             auto currState = (DERIVED).copyState(state);
                             rp.item.visitExprs(DERIVED);
 
+                            (DERIVED).loopExit(currState, state, WillExecute::Maybe);
                             setState(std::move(currState));
                             break;
                         }

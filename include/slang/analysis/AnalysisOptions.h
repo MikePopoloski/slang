@@ -81,8 +81,16 @@ enum class SLANG_EXPORT AnalysisFlags {
     /// generate blocks. This differs from the unused checks, which look only
     /// at whether a driver exists anywhere in the source code.
     CheckInstanceDrivers = 1 << 10,
+
+    /// Allow for loops whose iteration variables are static variables declared
+    /// outside the loop (such as a module-level @c integer) to be unrolled
+    /// during data flow analysis. Normally only automatic iteration variables
+    /// are unrolled, since static variables could be modified elsewhere, e.g.
+    /// via hierarchical references or by called subroutines, which the analysis
+    /// does not detect.
+    UnrollStaticLoopVars = 1 << 11,
 };
-SLANG_BITMASK(AnalysisFlags, CheckInstanceDrivers)
+SLANG_BITMASK(AnalysisFlags, UnrollStaticLoopVars)
 
 /// Contains various options that can control analysis behavior.
 struct SLANG_EXPORT AnalysisOptions {

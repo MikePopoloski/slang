@@ -525,6 +525,37 @@ endmodule
     CHECK_DIAGS_EMPTY;
 }
 
+TEST_CASE("For loop unrolling with static var declared outside loop header") {
+    // Static loop variables are only unrolled when the user opts in.
+    auto& code = R"(
+module m(input logic [7:0] g, output logic [7:0] b);
+  integer i;
+  always_comb
+    for (i = 0; i < 8; i = i + 1) b[i] = g[i];
+endmodule
+)";
+
+    SECTION("Default") {
+        Compilation compilation;
+        AnalysisManager analysisManager;
+
+        auto diags = analyze(code, compilation, analysisManager);
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::InferredLatch);
+    }
+
+    SECTION("UnrollStaticLoopVars") {
+        AnalysisOptions options;
+        options.flags = AnalysisFlags::UnrollStaticLoopVars;
+
+        Compilation compilation;
+        AnalysisManager analysisManager(options);
+
+        auto diags = analyze(code, compilation, analysisManager);
+        CHECK_DIAGS_EMPTY;
+    }
+}
+
 TEST_CASE("Latch with conditions inside loop regress -- GH #1364") {
     auto& code = R"(
 module Test;
@@ -951,6 +982,160 @@ endmodule
     CHECK_DIAGS_EMPTY;
 
     CHECK(callName == "foo");
+}
+
+namespace {
+
+// A simple "may" analysis: tracks, for each variable, the set of variables
+// read by the assignments to it that may reach the current point.
+struct ReachingDefsState {
+    bool reachable = true;
+    std::map<std::string_view, std::set<std::string_view>> defs;
+};
+
+class ReachingDefsAnalysis : public AbstractFlowAnalysis<ReachingDefsAnalysis, ReachingDefsState> {
+public:
+    using Base = AbstractFlowAnalysis<ReachingDefsAnalysis, ReachingDefsState>;
+
+    bool overrideLoopExit;
+
+    ReachingDefsAnalysis(const Symbol& symbol, bool overrideLoopExit) :
+        Base(symbol, {}), overrideLoopExit(overrideLoopExit) {}
+
+    void handle(const AssignmentExpression& expr) {
+        visitExpr(expr);
+
+        auto lhs = expr.left().as_if<NamedValueExpression>();
+        auto& state = getState();
+        if (!lhs || !state.reachable)
+            return;
+
+        std::set<std::string_view> reads;
+        expr.right().visit(makeVisitor(
+            [&](auto&, const NamedValueExpression& nve) { reads.insert(nve.symbol.name); }));
+        state.defs[lhs->symbol.name] = std::move(reads);
+    }
+
+    void loopExit(ReachingDefsState& exitState, ReachingDefsState& bodyState,
+                  WillExecute bodyWillExecute) {
+        if (!overrideLoopExit) {
+            Base::loopExit(exitState, bodyState, bodyWillExecute);
+            return;
+        }
+
+        if (bodyWillExecute == WillExecute::Yes)
+            exitState = std::move(bodyState);
+        else if (bodyWillExecute == WillExecute::Maybe)
+            joinState(exitState, bodyState);
+    }
+
+    void joinState(ReachingDefsState& result, const ReachingDefsState& other) const {
+        if (!other.reachable)
+            return;
+
+        if (!result.reachable) {
+            result = other;
+            return;
+        }
+
+        for (auto& [name, reads] : other.defs)
+            result.defs[name].insert(reads.begin(), reads.end());
+    }
+
+    void meetState(ReachingDefsState& result, const ReachingDefsState& other) const {
+        if (!other.reachable) {
+            result.reachable = false;
+            return;
+        }
+
+        for (auto& [name, reads] : other.defs)
+            result.defs[name].insert(reads.begin(), reads.end());
+    }
+
+    ReachingDefsState copyState(const ReachingDefsState& state) const { return state; }
+    ReachingDefsState unreachableState() const { return {false, {}}; }
+    ReachingDefsState topState() const { return {}; }
+
+    std::set<std::string_view> getDefs(std::string_view name) { return getState().defs[name]; }
+};
+
+} // namespace
+
+TEST_CASE("Flow analysis loopExit hook") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input int n, input logic a, input logic g, input logic h);
+    logic arr[];
+    logic b;
+    always_comb begin
+        b = a;
+        for (int i = 0; i < n; i++) b = g;
+    end
+    always_comb begin
+        b = a;
+        for (int i = 0; i < 2; i++) b = g;
+    end
+    always_comb begin
+        b = a;
+        for (int i = 0; i < n; i++) begin
+            b = g;
+            if (h) break;
+            b = h;
+        end
+    end
+    always_comb begin
+        b = a;
+        while (n > 0) b = g;
+    end
+    always_comb begin
+        b = a;
+        repeat (n) b = g;
+    end
+    always_comb begin
+        b = a;
+        foreach (arr[i]) b = g;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& m = compilation.getRoot().topInstances[0]->body;
+    auto procs = m.membersOfType<ProceduralBlockSymbol>();
+
+    using Set = std::set<std::string_view>;
+    auto check = [](const ProceduralBlockSymbol& proc, bool overrideLoopExit) {
+        ReachingDefsAnalysis analysis(proc, overrideLoopExit);
+        analysis.run(proc.getBody());
+        CHECK(!analysis.bad);
+        return analysis.getDefs("b");
+    };
+
+    auto it = procs.begin();
+    auto& maybeFor = *it++;
+    auto& yesFor = *it++;
+    auto& breakFor = *it++;
+    auto& maybeWhile = *it++;
+    auto& maybeRepeat = *it++;
+    auto& maybeForeach = *it++;
+
+    // With the default (must analysis) behavior the body state is dropped
+    // when the body might not run and met into the exit state when it will.
+    CHECK(check(maybeFor, false) == Set{"a"});
+    CHECK(check(yesFor, false) == Set{"a", "g"});
+    CHECK(check(breakFor, false) == Set{"a", "g"});
+    CHECK(check(maybeWhile, false) == Set{"a"});
+    CHECK(check(maybeRepeat, false) == Set{"a"});
+    CHECK(check(maybeForeach, false) == Set{"a"});
+
+    // A may analysis can include the body state.
+    CHECK(check(maybeFor, true) == Set{"a", "g"});
+    CHECK(check(yesFor, true) == Set{"g"});
+    CHECK(check(breakFor, true) == Set{"a", "g", "h"});
+    CHECK(check(maybeWhile, true) == Set{"a", "g"});
+    CHECK(check(maybeRepeat, true) == Set{"a", "g"});
+    CHECK(check(maybeForeach, true) == Set{"a", "g"});
 }
 
 TEST_CASE("always_comb task call with delay") {

@@ -449,7 +449,10 @@ making the above example compile successfully. Such unrolling can be disabled by
 
 The limitations of this feature are as follows:
 - Only for loops are supported -- other kinds of loops are not.
-- The for loop must declare its iteration variables and must provide stop and iteration expressions.
+- The for loop must declare its iteration variables (or initialize automatic variables declared outside the loop)
+  and must provide stop and iteration expressions. Static iteration variables declared outside the loop,
+  such as a module-level `integer`, are only supported when `--unroll-static-loop-vars` is provided.
+- The loop body must not modify the iteration variables.
 - The number of iterations of all for loops in a block must be less than the limit given by `--max-loop-analysis-steps`
 
 @section slang-pragmas Pragmas

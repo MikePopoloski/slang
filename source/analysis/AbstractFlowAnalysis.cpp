@@ -102,11 +102,13 @@ FlowAnalysisBase::WillExecute FlowAnalysisBase::tryGetLoopIterValues(
         // Variables declared outside the loop, initialized by the for header's
         // initializer expressions. We can only unroll if all of them are automatic
         // variables with constant initial values (static vars may be modified
-        // hierarchically elsewhere in the design).
+        // hierarchically elsewhere in the design), unless the user has opted in
+        // to unrolling static variables as well.
         if (auto assign = init->as_if<AssignmentExpression>(); assign && !assign->isCompound()) {
             if (auto nve = assign->left().as_if<NamedValueExpression>()) {
                 if (auto var = nve->symbol.as_if<VariableSymbol>();
-                    var && var->lifetime == VariableLifetime::Automatic) {
+                    var && (var->lifetime == VariableLifetime::Automatic ||
+                            options.flags.has(AnalysisFlags::UnrollStaticLoopVars))) {
                     if (auto cv = assign->right().eval(evalContext)) {
                         iterVars.push_back({evalContext.createLocal(var, std::move(cv)), var});
                         continue;

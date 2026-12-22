@@ -590,6 +590,25 @@ loop (or loops when nested) cannot be unrolled and are analyzed in one pass inst
 Setting the limit to zero will prevent loop unrolling at all, which better matches the LRM's
 rules about assigning to lvalues with loop indices used to select subsets of a variable.
 
+`--unroll-static-loop-vars`
+
+Allow loop unrolling (see @ref loop-unroll) of for loops whose iteration variables are static
+variables declared outside of the loop, such as in the following common Verilog-2001 style:
+
+@code{.sv}
+module m(input logic [7:0] g, output logic [7:0] b);
+    integer i;
+    always_comb
+        for (i = 0; i < 8; i = i + 1) b[i] = g[i];
+endmodule
+@endcode
+
+By default such loops are not unrolled, because the static variable could be modified
+elsewhere (for example via a hierarchical reference or from within a called subroutine),
+which would make the computed iteration values incorrect. Without unrolling, the example
+above reports an inferred latch for `b`. Modifications made by such other means are not
+detected when this option is enabled, so it is up to the user to ensure they don't happen.
+
 @section compat-option Compatibility
 
 `--compat vcs|all`
