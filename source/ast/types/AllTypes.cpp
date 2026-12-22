@@ -404,12 +404,14 @@ const Type& EnumType::fromSyntax(Compilation& comp, const EnumTypeSyntax& syntax
         }
 
         ev.getValue();
-        if (!initExpr->getConstant())
+        // Failed evaluation can cache ConstantValue::Invalid on the initializer.
+        auto constant = initExpr->getConstant();
+        if (!constant || !constant->isInteger())
             return;
 
         // An enumerated name with x or z assignments assigned to an enum with no explicit data type
         // or an explicit 2-state declaration shall be a syntax error.
-        auto& value = initExpr->getConstant()->integer();
+        auto& value = constant->integer();
         if (!base->isFourState() && value.hasUnknown()) {
             context.addDiag(diag::EnumValueUnknownBits, previousRange) << value << *base;
             return;
