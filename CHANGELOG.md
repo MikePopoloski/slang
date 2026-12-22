@@ -12,6 +12,83 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Fixes
 
 
+## [v12.3] - 2026-12-22
+### Language Compatibility
+* The following were hard errors and are now diagnostics that are errors by default but can be downgraded, since other tools accept the corresponding code. Many are warnings in the compat modes:
+  * [-Wqualifier-not-first](https://sv-lang.com/warning-ref.html#qualifier-not-first): out-of-order `pure` and `extern` qualifiers on class members
+  * [-Wempty-class-params](https://sv-lang.com/warning-ref.html#empty-class-params): empty parameter assignments (`#()`) on a non-generic class
+  * [-Wgeneric-class-scope](https://sv-lang.com/warning-ref.html#generic-class-scope): referring to a generic class with `::` without parameter assignments
+  * [-Wrandomize-override-visibility](https://sv-lang.com/warning-ref.html#randomize-override-visibility): `pre_randomize` and `post_randomize` overrides that aren't public
+  * [-Wconst-no-initializer](https://sv-lang.com/warning-ref.html#const-no-initializer): `const` variables without an initializer
+  * [-Wbind-type-not-found](https://sv-lang.com/warning-ref.html#bind-type-not-found): bind type parameter overrides whose types can't be found in the source scope
+  * [-Wformat-type](https://sv-lang.com/warning-ref.html#format-type), [-Wformat-unspecified-type](https://sv-lang.com/warning-ref.html#format-unspecified-type), and [-Wformat-no-arg](https://sv-lang.com/warning-ref.html#format-no-arg): format argument type errors, which no longer invalidate the call expression. Format arguments whose types come from type parameters are no longer checked outside of elaboration tasks
+  * [-Wnonstandard-pattern-context](https://sv-lang.com/warning-ref.html#nonstandard-pattern-context): untyped assignment patterns as an operand of an equality comparison, which infer their type from the other operand
+  * [-Wnonstandard-stream-size-cast](https://sv-lang.com/warning-ref.html#nonstandard-stream-size-cast): size casts of streaming concatenations, like `16'({>>{x}})`
+  * [-Wnonstandard-null-edge](https://sv-lang.com/warning-ref.html#nonstandard-null-edge): `null` as an edge event expression, which never triggers
+  * [-Wifnone-edge-sensitive](https://sv-lang.com/warning-ref.html#ifnone-edge-sensitive): edge-sensitive `ifnone` specify paths
+  * [-Wudp-row-conflict](https://sv-lang.com/warning-ref.html#udp-row-conflict): conflicting UDP table rows, which are now also detected correctly for rows with a `-` output and a `?` or `b` current state
+  * [-Wvirtual-iface-hier-ref](https://sv-lang.com/warning-ref.html#virtual-iface-hier-ref): interfaces used as virtual interface types that contain hierarchical references to objects outside their body
+  * [-Wnonstandard-empty-assoc-pattern](https://sv-lang.com/warning-ref.html#nonstandard-empty-assoc-pattern): empty assignment patterns (`'{}`) for associative arrays, which produce an empty array
+* [-Wnested-solve-before](https://sv-lang.com/warning-ref.html#nested-solve-before) is no longer an error by default and is now only enabled by `-Wpedantic`
+* The following are now allowed:
+  * `$timeunit` and `$timeprecision` in constant expressions, and calls to void functions in constant functions
+  * Empty arguments in calls to user-defined system tasks and functions
+  * Automatic variables in intra-assignment delays of nonblocking assignments, and nonblocking event triggers (`->>`) where blocking timing controls are disallowed
+  * Recursive property instances after an implication or followed-by whose antecedent always spans at least two clock ticks, and `matched` on sequences with a different end clock
+  * In 1800-2023 mode, constraint subexpressions with operands that are neither integral nor real (such as string comparisons) if they don't involve random variables
+  * Module parameters in state-dependent specify path conditions, and non-random state variables in uniqueness constraints
+  * Assignments between unpacked arrays whose inner dimensions mix fixed and dynamic sizes, like `int[][]` to `int[2][100:1]`
+  * Real and wider index arguments to queue `insert` and `delete`, which are converted like any `integer` argument
+  * DPI functions returning enums with a small value base type, like `int`
+  * Assignments to pattern variables and to `randsequence` production value variables
+  * Checker formals bound to const casts or automatic values in immediate and deferred assertions in checker procedures, and covergroup instances in checker procedures
+  * Concatenations of interconnect nets as port connections
+  * UDP rows with all `x` inputs and a `-` output when the current state is `x`
+  * Member selects on non-name expressions of virtual interface type, such as a function call that returns a virtual interface
+  * Struct and union types declared inline as type parameter values
+  * Nested negation in 1800-2023 `` `ifdef `` expressions
+* The following now behave as the LRM specifies:
+  * A name imported through a wildcard import stays visible even if a later wildcard import provides the same name, and a wildcard import no longer collides with the implicit name of an unnamed generate block
+  * Default clocking applies to nested module and interface declarations
+  * Nested modules and programs with parameter ports that all have defaults are implicitly instantiated
+  * Subroutines declared in generate blocks take the default lifetime of their enclosing module or interface
+  * Non-ANSI `inout` ports that only specify a data type are nets
+  * Interconnect ports and nets with packed dimensions are untyped
+  * Coverpoint bin values are cast to the coverpoint's type, and coverpoint and bin names no longer hide outer identifiers in bin expressions
+  * `&&` has higher precedence than `||` in cross bins select expressions
+  * `%p` prints integral values in decimal without a size or base
+  * Parameter overrides in a config `use` clause that selects a nested config apply to that config's top cell
+  * The `SV_COV_*` coverage macros can be redefined and undefined, and the `reset` and `resetall` pragmas reset diagnostic state set by `` `pragma diagnostic `` and `lint_off` / `lint_save` comments
+  * UDP table rows are checked against whether the primitive is sequential during elaboration, so UDPs with a `.*` port list use the extern declaration's ports
+### New Features
+* Added the `--relax-array-state-conversions` option, which allows assignments between unpacked arrays whose element types differ only in four-statedness (included in the vcs and all compat modes)
+### Improvements
+* Performance improvement for sorting many diagnostics inside nested macro expansions (thanks to @vorsicht80)
+* Improved parser recovery for mixed `for` loop initializers, misplaced gate strengths, and extra delay values
+* Unknown module errors caused by a config's library restrictions now point to definitions in other libraries
+### Fixes
+* Fixed many cases of valid code being rejected, including:
+  * Classes: extern constructor prototypes using `default`, `this` in class covergroups, bit-stream casts of `this` when a base class has local members, streaming unpacks into class handles, `super.new` calls inside `begin`-`end` blocks, class members accessed from cross bin expressions, and block events on class methods named through a class handle
+  * Randomization: sized literals as `randsequence` weights
+  * Assertions and checkers: immediate assertions in concurrent assertion action blocks, empty clocking event arguments to sampled value functions, a missing semicolon before `endsequence`, bit-stream cast compatible arguments to typed formals, `$inferred_clock` defaults on event-typed formals, `matched` operands combined with operands on a different clock, checker variables in generate blocks, and `for` loop variables in checker procedures
+  * System tasks: `$fread` into unpacked structs, integral values as string arguments, `%u` and `%z` with unpacked unions, empty `$assertcontrol` arguments, `ref static` arguments in `$monitor` and members of static structs passed to `ref static` arguments, and `void'($stacktrace)`
+  * Declarations and nets: scoped type names as struct pattern keys, attributes on extern prototypes and UDP ports, extern prototypes in interface generate blocks, interconnects on primitive terminals, `[0:0]` vectored nets, packed dimensions on soft unions, struct member selects in net aliases, force and release of nets with a user-defined nettype and driving whole elements of arrays of them, string literal casts to byte arrays, queues as DPI open array actuals, and X/Z-extended values for 4-state enums
+* Fixed name lookup bugs involving later variables hidden by top-level instances of the same name and `--allow-use-before-declare` in coverpoints and crosses
+* Fixed constant evaluation and elaboration bugs: unsized literals wider than 32 bits with a leading x or z, selects of signed packed arrays losing non-standard dimension bounds, and `%m` in constants of cached instances
+* Fixed classes: sharing of generic class specializations with matching integral types, spurious type mismatches in uninstantiated generic classes, built-in methods being reported as hiding inherited interface prototypes, and spurious recursive parameter errors when comparing virtual interface types
+* Fixed preprocessor and parser bugs with directives in skipped macro definitions, back-to-back macro pastes, protected envelopes, `--directives` output (thanks to @AndrewNolte), tagged union expressions and patterns, `type(T)'(expr)` casts, `@((a) iff b)`, an infinite loop expanding macro arguments that concatenate a token with an undefined macro usage (thanks to @kjoonha), and `` `include `` names with no closing quote losing their last character (thanks to @kjoonha)
+* On Windows, file names that aren't valid UTF-8 in `` `include `` and `` `line `` directives and library map files are now reported as errors instead of causing an internal error (thanks to @kjoonha)
+* Fixed false positives from equivalence checks of type reference expressions, the duplicate timing path check, multiple driver checks for streaming `with` ranges (thanks to @hankhsu1996) and user-defined nettype arrays, `always_comb` timing checks for event-typed arguments, set coverage bin type errors on invalid coverpoints, and sequence no-match checks for `intersect` and `within` with goto and nonconsecutive repetitions (thanks to @hankhsu1996). Also fixed missed diagnostics from multiple driver checks for `for` loops with non-constant conditions
+* Fixed crashes and internal errors on comparisons of unpacked union constants and misaligned trivia (thanks to @KitaevKN), `this.P` in the type of a class property, invalid event terminals in system timing checks (thanks to @KitaevKN), and enum initializers that exceed the constant size limit (thanks to @KitaevKN)
+* Fixed driver and diagnostic option bugs: unit `-W` options not applying to included files or overriding unrelated global options (thanks to @hankhsu1996), `--diag-json` output not being written in `--parse-only` mode (thanks to @FrankOu2001), and diagnostics suppressed by path or waived counting toward the error limit (thanks to @hankhsu1996)
+* Fixed instance caching being disabled for whole subtrees when processing hierarchical assignments (thanks to @dannyoler), and `%m` in uninstantiated scopes blocking instance caching
+* Fixed DPI signature checking of imports and exports in uninstantiated scopes (thanks to @hankhsu1996)
+
+### Tools & Bindings
+#### pyslang
+* Added bindings for the `ChargeStrength` and `DriveStrength` enums, `Compilation.simulationTimeUnit`, and `SourceManager` include order settings (thanks to @hankhsu1996)
+
+
 ## [v12.2] - 2026-11-20
 ### Language Compatibility
 * Parameters and other non-signal items declared in a program can now be referenced hierarchically from outside the program (including via `defparam`); only references to nets and variables declared in a program are errors, as specified by the LRM
