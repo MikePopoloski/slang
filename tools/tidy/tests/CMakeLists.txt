@@ -52,6 +52,7 @@ add_executable(
   DistItemsOverlapTest.cpp
   NoVoidCastOfRandomizeTest.cpp
   DpiCallInClockedBlockTest.cpp
+  CovergroupNotConstructedTest.cpp
   NoFourStateDpiArgsTest.cpp
   NoFourStateDpiReturnTest.cpp)
 
