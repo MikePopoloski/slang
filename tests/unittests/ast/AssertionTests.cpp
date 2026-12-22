@@ -830,6 +830,48 @@ endmodule
     CHECK(actualReads(inner) == expansions[0]->localVars[0]);
 }
 
+TEST_CASE("Recursive property instance in a default value") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, x, y);
+    property f(property b = nexttime f()); x and b; endproperty
+    property g(a, property b = nexttime g(a)); a and b; endproperty
+    property h(property b = nexttime h()); y or b; endproperty
+
+    a1: assert property (@(posedge clk) f());
+    a2: assert property (@(posedge clk) g(x));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Assertion argument forwarded through nested argument expansions") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, a);
+    property q(property r); r; endproperty
+    property u(z); z; endproperty
+    property t(y); q(u(y)); endproperty
+
+    a1: assert property (@(posedge clk) t(a));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    // u's argument is y, written in t's body and expanded within q's argument r.
+    bool sawInvalid = false;
+    std::string reads;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto&, const InvalidExpression&) { sawInvalid = true; },
+                    [&](auto&, const NamedValueExpression& expr) { reads += expr.symbol.name; }));
+    CHECK(!sawInvalid);
+    CHECK(reads == "clka");
+}
+
 TEST_CASE("Event argument to sequence instance") {
     auto tree = SyntaxTree::fromText(R"(
 logic x,y;

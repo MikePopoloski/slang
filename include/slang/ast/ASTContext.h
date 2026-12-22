@@ -295,6 +295,9 @@ struct SLANG_EXPORT AssertionInstanceDetails {
     /// expanded now).
     const AssertionInstanceDetails* argDetails = nullptr;
 
+    /// True while binding this instance's arguments.
+    bool isBindingArgs = false;
+
     /// Indicates whether this particular instance has already been seen
     /// previously in the stack of assertion instances being expanded.
     /// Only applicable to properties, since this is illegal for sequences.

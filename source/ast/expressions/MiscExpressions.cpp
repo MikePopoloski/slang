@@ -1048,6 +1048,16 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
                 return badExpr(comp, nullptr);
             }
 
+            // A default argument that instantiates its own property would bind
+            // that same default again, and so on forever. Its arguments aren't
+            // known yet, so stop with a placeholder that has no arguments.
+            if (currInst->isBindingArgs) {
+                auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
+                return *comp.emplace<AssertionInstanceExpression>(*type, symbol, body,
+                                                                  /* isRecursiveProperty */ true,
+                                                                  range);
+            }
+
             // Properties are allowed to be recursive, but we should avoid trying
             // to expand them because that will continue forever. Instead, we want
             // to expand one time for each unique invocation of the property and when
@@ -1078,6 +1088,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
     SourceLocation outputLocalVarArgLoc;
     SmallVector<std::tuple<const AssertionPortSymbol*, ActualArg>, 4> actualArgs;
 
+    instance.isBindingArgs = true;
     for (auto formal : formalPorts) {
         const ASTContext* argCtx = &context;
         const PropertyExprSyntax* expr = nullptr;
@@ -1169,6 +1180,7 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
             outputLocalVarArgLoc = formal->location;
         }
     }
+    instance.isBindingArgs = false;
 
     // Make sure there weren't too many ordered arguments provided.
     if (orderedIndex < orderedArgs.size()) {
@@ -1425,8 +1437,9 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
     }
 
     // When looking up an argument reference from within another expanded
-    // argument, use that original location's context.
-    if (inst->argDetails)
+    // argument, use that original location's context. The argument may itself
+    // have been written inside an expanded argument, so keep following.
+    while (inst->argDetails)
         inst = inst->argDetails;
 
     // The only way to reference an assertion port should be from within
