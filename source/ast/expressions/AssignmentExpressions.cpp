@@ -1439,7 +1439,11 @@ Expression& StructuredAssignmentPatternExpression::forStruct(
                 memberSetters.emplace_back(MemberSetter{member, &expr});
             }
             else {
-                auto found = Lookup::unqualified(*context.scope, name, LookupFlags::Type);
+                bitmask<LookupFlags> flags = LookupFlags::Type;
+                if (context.flags.has(ASTFlags::BindInstantiation))
+                    flags |= LookupFlags::DisallowWildcardImport;
+
+                auto found = Lookup::unqualified(*context.scope, name, flags);
                 if (found && found->isType()) {
                     auto& expr = bindRValue(found->as<Type>(), *item->expr, nameToken.range(),
                                             context);

@@ -558,6 +558,14 @@ static bitmask<ASTFlags> getImpliedASTFlags(bitmask<DeclaredTypeFlags> flags) {
     return static_cast<ASTFlags>(result);
 }
 
+static bool isInsideBindInstantiation(const SyntaxNode* syntax) {
+    for (auto node = syntax; node && node->parent; node = node->parent) {
+        if (node->parent->kind == SyntaxKind::BindDirective)
+            return node == node->parent->as<BindDirectiveSyntax>().instantiation;
+    }
+    return false;
+}
+
 template<bool IsInitializer, typename T>
 T DeclaredType::getASTContext() const {
     bitmask<ASTFlags> astFlags = getImpliedASTFlags(flags);
@@ -579,6 +587,15 @@ T DeclaredType::getASTContext() const {
             astFlags |= ASTFlags::SpecparamInitializer;
             if (scope->asSymbol().kind == SymbolKind::SpecifyBlock)
                 astFlags |= ASTFlags::SpecifyBlock;
+            break;
+        case SymbolKind::EnumValue:
+            if (IsInitializer || flags.has(DeclaredTypeFlags::EnumValues)) {
+                if (auto inst = scope->getContainingInstance();
+                    inst && inst->flags.has(InstanceFlags::TargetedByBind) &&
+                    isInsideBindInstantiation(parent.getSyntax())) {
+                    astFlags |= ASTFlags::BindInstantiation;
+                }
+            }
             break;
         default:
             break;

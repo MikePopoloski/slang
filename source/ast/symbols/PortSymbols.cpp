@@ -921,7 +921,10 @@ public:
                           const SeparatedSyntaxList<PortConnectionSyntax>& portConnections) :
         scope(*instance.getParentScope()), instance(instance), comp(scope.getCompilation()),
         lookupLocation(LookupLocation::after(instance)),
-        context(scope, lookupLocation, ASTFlags::NonProcedural),
+        context(scope, lookupLocation,
+                ASTFlags::NonProcedural |
+                    (instance.body.flags.has(InstanceFlags::FromBind) ? ASTFlags::BindInstantiation
+                                                                      : ASTFlags::None)),
         connMap(portConnections, scope, lookupLocation) {
 
         context.setInstance(instance);
@@ -1316,7 +1319,11 @@ private:
     PortConnection* getImplicitInterface(const InterfacePortSymbol& port, SourceRange range,
                                          std::span<const AttributeSymbol* const> attributes,
                                          bool isWildcard) {
-        auto symbol = Lookup::unqualified(scope, port.name);
+        bitmask<LookupFlags> flags;
+        if (instance.body.flags.has(InstanceFlags::FromBind))
+            flags |= LookupFlags::DisallowWildcardImport | LookupFlags::DisallowUnitReferences;
+
+        auto symbol = Lookup::unqualified(scope, port.name, flags);
         if (!symbol) {
             scope.addDiag(diag::ImplicitNamedPortNotFound, range) << port.name;
             return emptyConnection(port);

@@ -701,6 +701,11 @@ ArbitrarySymbolExpression::ArbitrarySymbolExpression(const Scope& scope, const S
 Expression& ArbitrarySymbolExpression::fromSyntax(Compilation& comp, const NameSyntax& syntax,
                                                   const ASTContext& context,
                                                   bitmask<LookupFlags> extraLookupFlags) {
+    if (context.flags.has(ASTFlags::BindInstantiation)) {
+        extraLookupFlags |= LookupFlags::DisallowWildcardImport |
+                            LookupFlags::DisallowUnitReferences;
+    }
+
     LookupResult result;
     Lookup::name(syntax, context,
                  LookupFlags::ForceHierarchical | LookupFlags::NoSelectors | extraLookupFlags,

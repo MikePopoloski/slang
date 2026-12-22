@@ -395,7 +395,8 @@ const Type& EnumType::create(const EnumDeclaration& decl, const ASTContext& type
     auto& comp = decl.scope.getCompilation();
     auto& syntax = decl.syntax;
 
-    ASTContext context(decl.scope, LookupLocation::sourceOrdered);
+    ASTContext context(decl.scope, LookupLocation::sourceOrdered,
+                       typeContext.flags & ASTFlags::BindInstantiation);
     const bool hasBindingVars = copyBindingVars(context, typeContext);
 
     const Type* base;
@@ -494,7 +495,8 @@ const Type& EnumType::create(const EnumDeclaration& decl, const ASTContext& type
         // Bind the initializer expression.
         if (hasBindingVars) {
             ASTContext evContext(*enumType, LookupLocation::before(ev),
-                                 ASTFlags::StaticInitializer);
+                                 ASTFlags::StaticInitializer |
+                                     (typeContext.flags & ASTFlags::BindInstantiation));
             copyBindingVars(evContext, typeContext);
             ev.getDeclaredType()->resolveAt(evContext);
         }
@@ -1102,6 +1104,12 @@ const Type& UnpackedStructType::fromSyntax(const ASTContext& context,
             result->addMember(*field);
             fields.push_back(field);
 
+            if (context.flags.has(ASTFlags::BindInstantiation)) {
+                ASTContext fieldCtx(*result, LookupLocation::before(*field),
+                                    ASTFlags::StaticInitializer | ASTFlags::BindInstantiation);
+                field->getDeclaredType()->resolveTypeAt(fieldCtx);
+            }
+
             bitOffset += field->getType().getSelectableWidth();
             bitstreamWidth += field->getType().getBitstreamWidth();
             if (bitOffset > MaxBitWidth || bitstreamWidth > MaxBitWidth) {
@@ -1115,6 +1123,12 @@ const Type& UnpackedStructType::fromSyntax(const ASTContext& context,
     result->bitstreamWidth = bitstreamWidth;
     result->fields = fields.copy(comp);
     for (auto field : result->fields) {
+        if (context.flags.has(ASTFlags::BindInstantiation)) {
+            ASTContext initCtx(*result, LookupLocation::after(*field),
+                               ASTFlags::StaticInitializer | ASTFlags::BindInstantiation);
+            field->getDeclaredType()->resolveAt(initCtx);
+        }
+
         // [7.2.2] says a member's initializer must be a constant expression.
         // Evaluating it here checks that, and keeps the value for the
         // type's default value.
@@ -1272,6 +1286,12 @@ const Type& UnpackedUnionType::fromSyntax(const ASTContext& context,
             result->addMember(*field);
             fields.push_back(field);
 
+            if (context.flags.has(ASTFlags::BindInstantiation)) {
+                ASTContext fieldCtx(*result, LookupLocation::before(*field),
+                                    ASTFlags::StaticInitializer | ASTFlags::BindInstantiation);
+                field->getDeclaredType()->resolveTypeAt(fieldCtx);
+            }
+
             result->selectableWidth = std::max(result->selectableWidth,
                                                field->getType().getSelectableWidth());
             result->bitstreamWidth = std::max(result->bitstreamWidth,
@@ -1291,6 +1311,12 @@ const Type& UnpackedUnionType::fromSyntax(const ASTContext& context,
                 SLANG_ASSERT(!isTagged);
                 context.addDiag(diag::InvalidUnionMember, field->location) << varType;
             }
+        }
+
+        if (context.flags.has(ASTFlags::BindInstantiation)) {
+            ASTContext initCtx(*result, LookupLocation::after(*field),
+                               ASTFlags::StaticInitializer | ASTFlags::BindInstantiation);
+            field->getDeclaredType()->resolveAt(initCtx);
         }
 
         // Force resolution of the initializer right away, otherwise nothing
