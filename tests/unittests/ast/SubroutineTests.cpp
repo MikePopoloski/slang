@@ -1119,3 +1119,87 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::DPISignatureMismatch);
 }
+
+TEST_CASE("Function implicit return variable in ANSI port list") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    typedef struct packed {
+        logic [7:0] data;
+        logic [3:0] tag;
+    } s_t;
+
+    function automatic s_t fn_ansi(input logic [$bits(fn_ansi.data)-1:0] d);
+        fn_ansi = '0;
+        fn_ansi.data = d;
+    endfunction
+
+    function automatic logic [11:0] fn_vec(input logic [$bits(fn_vec)-1:0] d);
+        fn_vec = d;
+    endfunction
+
+    function automatic s_t fn_non_ansi;
+        input logic [$bits(fn_non_ansi.data)-1:0] d;
+        fn_non_ansi = '0;
+        fn_non_ansi.data = d;
+    endfunction
+endpackage
+
+class C;
+    typedef struct packed { logic [5:0] x; } c_t;
+    function c_t m_ansi(input logic [$bits(m_ansi.x)-1:0] d);
+        m_ansi.x = d;
+    endfunction
+endclass
+
+module top;
+    localparam int W1 = $bits(p::fn_ansi(8'hA5));
+    localparam int W2 = $bits(p::fn_vec(12'h123));
+    localparam int W3 = $bits(p::fn_non_ansi(8'h5A));
+    localparam p::s_t R1 = p::fn_ansi(8'hA5);
+    C c;
+    initial begin
+        c = new;
+        void'(c.m_ansi(6'h1F));
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(top.find<ParameterSymbol>("W1").getValue().integer() == 12);
+    CHECK(top.find<ParameterSymbol>("W2").getValue().integer() == 12);
+    CHECK(top.find<ParameterSymbol>("W3").getValue().integer() == 12);
+    CHECK(top.find<ParameterSymbol>("R1").getValue().integer() == 0xA50);
+}
+
+TEST_CASE("Function implicit return variable in ANSI port list -- error cases") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    function automatic logic [$bits(bad_ret)-1:0] bad_ret(input int a);
+        return a;
+    endfunction
+
+    function automatic void bad_void(input logic [$bits(bad_void)-1:0] d);
+    endfunction
+
+    function automatic int bad_dup(input int bad_dup);
+        return bad_dup;
+    endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::RecursiveDefinition);
+    CHECK(diags[1].code == diag::TooFewArguments);
+    CHECK(diags[2].code == diag::Redefinition);
+    REQUIRE(diags[2].notes.size() == 1);
+    CHECK(diags[2].notes[0].code == diag::NotePreviousDefinition);
+    CHECK(diags[2].location > diags[2].notes[0].location);
+}

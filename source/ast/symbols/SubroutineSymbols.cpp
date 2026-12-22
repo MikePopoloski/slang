@@ -187,10 +187,6 @@ std::pair<SubroutineSymbol*, bool> SubroutineSymbol::fromSyntax(
     result->setSyntax(syntax);
     result->setAttributes(parent, syntax.attributes);
 
-    SmallVector<FormalArgumentSymbol*> arguments;
-    if (proto->portList)
-        result->flags |= buildArguments(*result, parent, *proto->portList, *lifetime, arguments);
-
     if (nameToken.kind == TokenKind::NewKeyword) {
         result->flags |= MethodFlags::Constructor;
         result->declaredReturnType.setType(compilation.getVoidType());
@@ -210,6 +206,10 @@ std::pair<SubroutineSymbol*, bool> SubroutineSymbol::fromSyntax(
     else {
         result->declaredReturnType.setType(compilation.getVoidType());
     }
+
+    SmallVector<FormalArgumentSymbol*> arguments;
+    if (proto->portList)
+        result->flags |= buildArguments(*result, parent, *proto->portList, *lifetime, arguments);
 
     const Symbol* last = result->getLastMember();
     result->blocks = Statement::createAndAddBlockItems(*result, syntax.items);
