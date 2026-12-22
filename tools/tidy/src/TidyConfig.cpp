@@ -84,6 +84,7 @@ TidyConfig::TidyConfig() {
     constraintChecks.emplace("NoRandomSystemFunctionInConstraint", CheckOptions());
     constraintChecks.emplace("DistItemsOverlap", CheckOptions());
     constraintChecks.emplace("NoVoidCastOfRandomize", CheckOptions());
+    constraintChecks.emplace("NoRandomizeInConstructor", CheckOptions());
     checkKinds.insert({slang::TidyKind::Constraint, constraintChecks});
 
     auto uvmChecks = std::unordered_map<std::string, CheckOptions>();
