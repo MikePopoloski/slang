@@ -129,8 +129,7 @@ public:
     /// Reports an error if the assertion expression is not valid in a sequence.
     void requireSequence(const ASTContext& context, DiagCode code) const;
 
-    /// Determines whether the assertion expression is a sequence rather than
-    /// a property. An 'and' or 'or' is a sequence only if both of its operands are.
+    /// Returns true if the assertion expression is a sequence, as opposed to a property.
     bool isSequence() const;
 
     /// Indicates whether the expression is invalid.

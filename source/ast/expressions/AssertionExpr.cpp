@@ -289,7 +289,7 @@ void AssertionExpr::requireSequence(const ASTContext& context, DiagCode code) co
     if (isSequence())
         return;
 
-    // Report the parts that make this a property rather than the whole of it.
+    // Try to narrow the diagnostic down to the specific operand(s) that aren't sequences.
     switch (kind) {
         case AssertionExprKind::Simple: {
             auto& aie = as<SimpleAssertionExpr>().expr.as<AssertionInstanceExpression>();

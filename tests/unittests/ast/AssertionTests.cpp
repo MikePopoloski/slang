@@ -2362,7 +2362,7 @@ endmodule
     CHECK(add->type->getBitWidth() == 2);
 }
 
-TEST_CASE("An 'and' is a sequence only if both of its operands are") {
+TEST_CASE("AssertionExpr::isSequence") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     logic clk, a, b;
