@@ -53,6 +53,7 @@ add_executable(
   NoVoidCastOfRandomizeTest.cpp
   DpiCallInClockedBlockTest.cpp
   CovergroupNotConstructedTest.cpp
+  DpiFourStateToTwoStateArgTest.cpp
   NoFourStateDpiArgsTest.cpp
   NoFourStateDpiReturnTest.cpp)
 
