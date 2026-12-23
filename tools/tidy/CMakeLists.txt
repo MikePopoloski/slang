@@ -45,6 +45,7 @@ add_library(
   src/synthesis/StructFieldsInSameProcess.cpp
   src/assertion/ConcurrentAssertHasFailAction.cpp
   src/assertion/RoseFellOnMultiBitExpression.cpp
+  src/assertion/UnboundedDelayInConsequent.cpp
   src/constraint/ConditionalOperatorPrecedence.cpp
   src/uvm/UserClassDerivesFromUVMBase.cpp
   src/constraint/ArraySumOverflow.cpp

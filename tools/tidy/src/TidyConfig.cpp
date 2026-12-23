@@ -75,6 +75,7 @@ TidyConfig::TidyConfig() {
     auto assertionChecks = std::unordered_map<std::string, CheckOptions>();
     assertionChecks.emplace("ConcurrentAssertHasFailAction", CheckOptions());
     assertionChecks.emplace("RoseFellOnMultiBitExpression", CheckOptions());
+    assertionChecks.emplace("UnboundedDelayInConsequent", CheckOptions());
     checkKinds.insert({slang::TidyKind::Assertion, assertionChecks});
 
     auto constraintChecks = std::unordered_map<std::string, CheckOptions>();
