@@ -330,7 +330,10 @@ protected:
         setUnreachable();
     }
 
-    void visitStmt(const ContinueStatement&) { setUnreachable(); }
+    void visitStmt(const ContinueStatement&) {
+        continueStates.emplace_back(std::move(state));
+        setUnreachable();
+    }
 
     void visitStmt(const DisableStatement& stmt) {
         // If the target is within our currently executing
@@ -510,8 +513,7 @@ protected:
             exitState = (DERIVED).unreachableState();
         }
 
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
         setState(std::move(bodyState));
 
         auto savedCheckLoopVars = std::exchange(inCheckLoopVars, true);
@@ -523,6 +525,7 @@ protected:
                 setUnreachable();
 
             visit(stmt.body);
+            finishIteration();
             for (auto step : stmt.steps)
                 visit(*step);
         }
@@ -534,6 +537,7 @@ protected:
                     *local = std::move(iterValues[i++]);
 
                 visit(stmt.body);
+                finishIteration();
                 for (auto step : stmt.steps)
                     visit(*step);
             }
@@ -548,7 +552,7 @@ protected:
         inCheckLoopVars = savedCheckLoopVars;
 
         (DERIVED).loopExit(exitState, state, bodyWillExecute);
-        loopTail(std::move(exitState), std::move(oldBreakStates));
+        loopTail(std::move(exitState), std::move(savedJumps));
     }
 
     void visitStmt(const RepeatLoopStatement& stmt) {
@@ -556,19 +560,19 @@ protected:
         unsplit();
 
         auto currState = (DERIVED).copyState(state);
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
         visit(stmt.body);
+        finishIteration();
 
         // If the repeat count is known to be positive we know the
         // body will execute at least once so we can keep our current
         // state; otherwise we need to join with the pre-loop state.
         if (cv.isTrue()) {
-            loopTail(std::move(state), std::move(oldBreakStates));
+            loopTail(std::move(state), std::move(savedJumps));
         }
         else {
             (DERIVED).loopExit(currState, state, cv ? WillExecute::No : WillExecute::Maybe);
-            loopTail(std::move(currState), std::move(oldBreakStates));
+            loopTail(std::move(currState), std::move(savedJumps));
         }
     }
 
@@ -576,11 +580,11 @@ protected:
         visit(stmt.arrayRef);
 
         auto currState = (DERIVED).copyState(state);
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
 
         auto savedCheckLoopVars = std::exchange(inCheckLoopVars, true);
         visit(stmt.body);
+        finishIteration();
 
         if (!savedCheckLoopVars)
             checkLoopVars(stmt);
@@ -596,11 +600,11 @@ protected:
         }
 
         if (allFixed) {
-            loopTail(std::move(state), std::move(oldBreakStates));
+            loopTail(std::move(state), std::move(savedJumps));
         }
         else {
             (DERIVED).loopExit(currState, state, WillExecute::Maybe);
-            loopTail(std::move(currState), std::move(oldBreakStates));
+            loopTail(std::move(currState), std::move(savedJumps));
         }
     }
 
@@ -613,32 +617,32 @@ protected:
         auto exitState = std::move(stateWhenFalse);
         setState(std::move(stateWhenTrue));
 
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
         visit(stmt.body);
+        finishIteration();
 
         (DERIVED).loopExit(exitState, state, bodyWillExecute);
-        loopTail(std::move(exitState), std::move(oldBreakStates));
+        loopTail(std::move(exitState), std::move(savedJumps));
     }
 
     void visitStmt(const DoWhileLoopStatement& stmt) {
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
         visit(stmt.body);
+        finishIteration();
 
         visitCondition(stmt.cond);
 
-        loopTail(std::move(stateWhenFalse), std::move(oldBreakStates));
+        loopTail(std::move(stateWhenFalse), std::move(savedJumps));
     }
 
     void visitStmt(const ForeverLoopStatement& stmt) {
-        auto oldBreakStates = std::move(breakStates);
-        breakStates.clear();
+        auto savedJumps = enterLoop();
         visit(stmt.body);
+        finishIteration();
 
         // The exit state is by default unreachable but
         // if there are break statements that could change.
-        loopTail((DERIVED).unreachableState(), std::move(oldBreakStates));
+        loopTail((DERIVED).unreachableState(), std::move(savedJumps));
     }
 
     void visitStmt(const WaitStatement& stmt) {
@@ -791,8 +795,13 @@ protected:
             }
         }
 
-        // Not actually a loop but the behavior is the same.
-        loopTail(std::move(finalState), std::move(oldBreakStates));
+        // Break statements jump to the end of the randsequence. Continue
+        // statements aren't affected; they still target the enclosing loop.
+        for (auto& bs : breakStates)
+            (DERIVED).joinState(finalState, bs);
+
+        breakStates = std::move(oldBreakStates);
+        setState(std::move(finalState));
     }
 
     void visitStmt(const ImmediateAssertionStatement& stmt) {
@@ -1155,6 +1164,7 @@ private:
     bool inExpression = false;
 
     SmallVector<TState> breakStates;
+    SmallVector<TState> continueStates;
     SmallVector<TState> returnStates;
     flat_hash_map<const Symbol*, SmallVector<TState>> disableBranches;
 
@@ -1176,11 +1186,34 @@ private:
         return cv;
     }
 
-    void loopTail(TState exitState, SmallVector<TState>&& oldBreakStates) {
+    // The break and continue states of an enclosing loop,
+    // saved while analyzing a nested loop.
+    struct SavedLoopJumps {
+        SmallVector<TState> breakStates;
+        SmallVector<TState> continueStates;
+    };
+
+    SavedLoopJumps enterLoop() {
+        SavedLoopJumps saved{std::move(breakStates), std::move(continueStates)};
+        breakStates.clear();
+        continueStates.clear();
+        return saved;
+    }
+
+    // Called at the end of each iteration of a loop body; continue
+    // statements jump to this point.
+    void finishIteration() {
+        for (auto& cs : continueStates)
+            (DERIVED).joinState(state, cs);
+        continueStates.clear();
+    }
+
+    void loopTail(TState exitState, SavedLoopJumps&& saved) {
         for (auto& bs : breakStates)
             (DERIVED).joinState(exitState, bs);
 
-        breakStates = std::move(oldBreakStates);
+        breakStates = std::move(saved.breakStates);
+        continueStates = std::move(saved.continueStates);
         setState(std::move(exitState));
     }
 

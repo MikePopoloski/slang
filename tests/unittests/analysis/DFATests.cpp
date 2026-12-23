@@ -556,6 +556,66 @@ endmodule
     }
 }
 
+TEST_CASE("Continue statements in loops don't hide latches -- GH #2228") {
+    auto& code = R"(
+module m(input logic [3:0] c, input int n, output logic [3:0] x, output logic [3:0] a,
+         output logic [3:0] b, output logic [3:0] d, output logic e);
+  always_comb
+    for (int i = 0; i < 4; i++) begin
+      if (c[i]) continue;
+      x[i] = 1'b1;
+    end
+
+  // Assigned before the continue, so no latch.
+  always_comb
+    for (int i = 0; i < 4; i++) begin
+      a[i] = 1'b0;
+      if (c[i]) continue;
+      a[i] = 1'b1;
+    end
+
+  // The continue only skips iterations of the inner loop.
+  always_comb
+    for (int i = 0; i < 4; i++) begin
+      for (int j = 0; j < 2; j++) begin
+        if (c[j]) continue;
+      end
+      b[i] = 1'b1;
+    end
+
+  always_comb begin
+    automatic int k = 0;
+    do begin
+      k++;
+      if (c[0]) continue;
+      e = 1'b1;
+    end while (k < n);
+  end
+
+  always_comb
+    for (int i = 0; i < 4; i++)
+      for (int j = 0; j < 1; j++) begin
+        if (c[i]) continue;
+        d[i] = 1'b1;
+      end
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(diags[1].code == diag::InferredLatch);
+    CHECK(diags[2].code == diag::InferredLatch);
+
+    std::string result = "\n" + report(diags);
+    CHECK(result.find("'x[0]'") != std::string::npos);
+    CHECK(result.find("'e'") != std::string::npos);
+    CHECK(result.find("'d[0]'") != std::string::npos);
+}
+
 TEST_CASE("Latch with conditions inside loop regress -- GH #1364") {
     auto& code = R"(
 module Test;
