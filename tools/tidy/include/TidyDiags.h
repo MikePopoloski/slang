@@ -61,5 +61,6 @@ inline constexpr DiagCode DpiCallInClockedBlock(DiagSubsystem::Tidy, 45);
 inline constexpr DiagCode CovergroupNotConstructed(DiagSubsystem::Tidy, 46);
 inline constexpr DiagCode DpiFourStateToTwoStateArg(DiagSubsystem::Tidy, 47);
 inline constexpr DiagCode NoRandomizeInConstructor(DiagSubsystem::Tidy, 48);
+inline constexpr DiagCode CovergroupNeverSampled(DiagSubsystem::Tidy, 50);
 
 } // namespace slang::diag

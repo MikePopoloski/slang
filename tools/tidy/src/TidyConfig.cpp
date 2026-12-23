@@ -101,6 +101,7 @@ TidyConfig::TidyConfig() {
 
     auto coverageChecks = std::unordered_map<std::string, CheckOptions>();
     coverageChecks.emplace("CovergroupNotConstructed", CheckOptions());
+    coverageChecks.emplace("CovergroupNeverSampled", CheckOptions());
     checkKinds.insert({slang::TidyKind::Coverage, coverageChecks});
 }
 
