@@ -1166,16 +1166,6 @@ endmodule
               "source_column": 20,
               "members": [
                 {
-                  "name": "log_level",
-                  "kind": "FormalArgument",
-                  "source_file": "source",
-                  "source_line": 11,
-                  "source_column": 37,
-                  "type": "int",
-                  "lifetime": "Automatic",
-                  "direction": "In"
-                },
-                {
                   "name": "should_print",
                   "kind": "Variable",
                   "source_file": "source",
@@ -1184,6 +1174,16 @@ endmodule
                   "type": "logic",
                   "lifetime": "Automatic",
                   "flags": "compiler_generated"
+                },
+                {
+                  "name": "log_level",
+                  "kind": "FormalArgument",
+                  "source_file": "source",
+                  "source_line": 11,
+                  "source_column": 37,
+                  "type": "int",
+                  "lifetime": "Automatic",
+                  "direction": "In"
                 },
                 {
                   "name": "this",
