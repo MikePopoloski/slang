@@ -1550,7 +1550,11 @@ Expression* Expression::tryBindInterfaceRef(const ASTContext& context,
 
     // Try to look up that name.
     LookupResult result;
-    auto flags = isInterfacePort ? LookupFlags::IfacePortConn : LookupFlags::None;
+    bitmask<LookupFlags> bindFlags;
+    if (context.flags.has(ASTFlags::BindInstantiation))
+        bindFlags |= LookupFlags::DisallowWildcardImport | LookupFlags::DisallowUnitReferences;
+
+    auto flags = (isInterfacePort ? LookupFlags::IfacePortConn : LookupFlags::None) | bindFlags;
     Lookup::name(expr->as<NameSyntax>(), context, flags, result);
 
     DeferredSourceRange modportRange;
@@ -1565,7 +1569,7 @@ Expression* Expression::tryBindInterfaceRef(const ASTContext& context,
             if (scoped.separator.kind == TokenKind::Dot &&
                 scoped.right->kind == SyntaxKind::IdentifierName) {
                 LookupResult result2;
-                Lookup::name(*scoped.left, context, LookupFlags::None, result2);
+                Lookup::name(*scoped.left, context, bindFlags, result2);
                 arrayModportName = scoped.right->as<IdentifierNameSyntax>().identifier.valueText();
 
                 auto found = result2.found;

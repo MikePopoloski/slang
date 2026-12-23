@@ -2625,7 +2625,8 @@ struct BindTypeNameVisitor : public SyntaxVisitor<BindTypeNameVisitor> {
         constexpr auto flags = LookupFlags::Type | LookupFlags::NoUndeclaredError;
 
         LookupResult targetResult;
-        Lookup::name(syntax, targetContext, flags, targetResult);
+        Lookup::name(syntax, targetContext, flags | LookupFlags::DisallowWildcardImport,
+                     targetResult);
         if (!targetResult.found || targetResult.hasError())
             return;
 

@@ -1542,6 +1542,8 @@ const Type& Type::lookupNamedType(Compilation& compilation, const NameSyntax& sy
     bitmask<LookupFlags> flags = LookupFlags::Type;
     if (isTypedefTarget)
         flags |= LookupFlags::AllowIncompleteForwardTypedefs;
+    if (context.flags.has(ASTFlags::BindInstantiation))
+        flags |= LookupFlags::DisallowWildcardImport;
 
     LookupResult result;
     Lookup::name(syntax, context, flags, result);

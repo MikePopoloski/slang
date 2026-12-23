@@ -1730,8 +1730,12 @@ void Lookup::selectChild(const Type& virtualInterface, SourceRange range,
 
 const ClassType* Lookup::findClass(const NameSyntax& className, const ASTContext& context,
                                    std::optional<DiagCode> requireInterfaceClass) {
+    bitmask<LookupFlags> flags = LookupFlags::Type | LookupFlags::NoSelectors;
+    if (context.flags.has(ASTFlags::BindInstantiation))
+        flags |= LookupFlags::DisallowWildcardImport;
+
     LookupResult result;
-    Lookup::name(className, context, LookupFlags::Type | LookupFlags::NoSelectors, result);
+    Lookup::name(className, context, flags, result);
     result.reportDiags(context);
     if (!result.found)
         return nullptr;
@@ -2011,7 +2015,9 @@ bool Lookup::withinClassRandomize(const ASTContext& context, const NameSyntax& s
             // block it resolves to the class member instead. Arguments of the
             // randomize call can only name class members so there's no ambiguity.
             if (details.inConstraintBlock && result.found && result.found->isValue()) {
-                auto localSym = Lookup::unqualified(*context.scope, name.text);
+                auto localSym = Lookup::unqualified(*context.scope, name.text,
+                                                    flags & (LookupFlags::DisallowWildcardImport |
+                                                             LookupFlags::DisallowUnitReferences));
                 if (localSym && localSym->isValue() &&
                     (localSym != result.found || isOtherInstanceMember(*localSym))) {
                     auto& diag = result.addDiag(*context.scope, diag::RandomizeConstraintShadow,
