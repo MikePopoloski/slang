@@ -690,10 +690,18 @@ private:
                     uint32_t ioIndex = info.insertionPoint
                                            ? uint32_t(info.insertionPoint->getIndex()) + 1
                                            : 1;
-                    if (uint32_t(symbol->getIndex()) > ioIndex) {
+                    const bool ioDeclFirst = uint32_t(symbol->getIndex()) >= ioIndex;
+                    if (ioDeclFirst) {
                         val.getDeclaredType()->setOverrideIndex(symbol->getIndex());
                         val.setIndex(SymbolIndex(ioIndex));
                     }
+
+                    auto ioAttrs = AttributeSymbol::fromSyntax(info.attrs, scope,
+                                                               LookupLocation(&scope, ioIndex));
+                    if (ioDeclFirst)
+                        mergeAttributes(val, ioAttrs, comp.getAttributes(val));
+                    else
+                        mergeAttributes(val, comp.getAttributes(val), ioAttrs);
 
                     val.getDeclaredType()->mergeImplicitPort(
                         varHeader.dataType->as<ImplicitTypeSyntax>(), declLoc, decl.dimensions);
@@ -751,6 +759,26 @@ private:
 
         if ((info.direction != ArgumentDirection::Out || isNet) && decl.initializer)
             scope.addDiag(diag::DisallowedPortDefault, decl.initializer->sourceRange());
+    }
+
+    // Sets the attributes of a symbol that has two declarations. An attribute given
+    // on both of them takes the value from the later one.
+    void mergeAttributes(const ValueSymbol& symbol, std::span<const AttributeSymbol* const> first,
+                         std::span<const AttributeSymbol* const> second) {
+        SmallVector<const AttributeSymbol*> attrs(first.begin(), first.end());
+        for (auto attr : second) {
+            auto it = std::ranges::find(attrs, attr->name, &AttributeSymbol::name);
+            if (it != attrs.end()) {
+                scope.addDiag(diag::DuplicateAttribute, attr->location) << attr->name;
+                *it = attr;
+            }
+            else {
+                attrs.push_back(attr);
+            }
+        }
+
+        if (!attrs.empty())
+            comp.setAttributes(symbol, attrs.copy(comp));
     }
 
     void setInternalSymbol(ValueSymbol& symbol, const DeclaratorSyntax& decl,

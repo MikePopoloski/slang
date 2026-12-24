@@ -500,6 +500,53 @@ endmodule
     CHECK(attrs[0]->name == "blah6");
 }
 
+TEST_CASE("Attributes on non-ANSI port I/O declarations") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(a, b, c, d, e);
+    (* foo *) output [3:0] a;
+    reg [3:0] a;
+
+    reg [3:0] b;
+    localparam p = 5;
+    (* foo = p *) output [3:0] b;
+
+    (* foo *) output [3:0] c;
+    (* bar *) wire [3:0] c;
+
+    (* foo = 1, bar *) output d;
+    (* foo = 2 *) reg d;
+
+    (* foo = 1 *) reg e;
+    (* foo = 2, bar *) output e;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto check = [&](std::string_view name,
+                     std::initializer_list<std::pair<std::string_view, int>> expected) {
+        auto attrs = compilation.getAttributes(*compilation.getRoot().lookupName(name));
+        REQUIRE(attrs.size() == expected.size());
+        for (size_t i = 0; auto& [attrName, value] : expected) {
+            CHECK(attrs[i]->name == attrName);
+            CHECK(attrs[i]->getValue().integer() == value);
+            i++;
+        }
+    };
+
+    check("m.a", {{"foo", 1}});
+    check("m.b", {{"foo", 5}});
+    check("m.c", {{"foo", 1}, {"bar", 1}});
+    check("m.d", {{"foo", 2}, {"bar", 1}});
+    check("m.e", {{"foo", 2}, {"bar", 1}});
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::DuplicateAttribute);
+    CHECK(diags[1].code == diag::DuplicateAttribute);
+}
+
 TEST_CASE("Attribute diagnostics") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
