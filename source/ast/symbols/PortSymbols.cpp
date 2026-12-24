@@ -690,15 +690,14 @@ private:
                     uint32_t ioIndex = info.insertionPoint
                                            ? uint32_t(info.insertionPoint->getIndex()) + 1
                                            : 1;
-                    const bool ioDeclFirst = uint32_t(symbol->getIndex()) >= ioIndex;
-                    if (ioDeclFirst) {
+                    if (uint32_t(symbol->getIndex()) > ioIndex) {
                         val.getDeclaredType()->setOverrideIndex(symbol->getIndex());
                         val.setIndex(SymbolIndex(ioIndex));
                     }
 
                     auto ioAttrs = AttributeSymbol::fromSyntax(info.attrs, scope,
                                                                LookupLocation(&scope, ioIndex));
-                    if (ioDeclFirst)
+                    if (uint32_t(symbol->getIndex()) >= ioIndex)
                         mergeAttributes(val, ioAttrs, comp.getAttributes(val));
                     else
                         mergeAttributes(val, comp.getAttributes(val), ioAttrs);

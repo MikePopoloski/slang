@@ -547,6 +547,42 @@ endmodule
     CHECK(diags[1].code == diag::DuplicateAttribute);
 }
 
+TEST_CASE("Attribute diagnostics on non-ANSI port I/O declarations") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(a, b, c);
+    (* foo = 1 *) output a;
+    (* foo = 2 *) reg a;
+
+    (* foo = 1 *) reg b;
+    (* foo = 2 *) output b;
+
+    (* foo = p *) output c;
+    localparam p = 1;
+    reg c;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:4:8: warning: duplicate attribute definition 'foo'; taking last value [-Wdup-attr]
+    (* foo = 2 *) reg a;
+       ^
+source:7:8: warning: duplicate attribute definition 'foo'; taking last value [-Wdup-attr]
+    (* foo = 2 *) output b;
+       ^
+source:9:14: error: identifier 'p' used before its declaration
+    (* foo = p *) output c;
+             ^
+source:10:16: note: declared here
+    localparam p = 1;
+               ^
+)");
+}
+
 TEST_CASE("Attribute diagnostics") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

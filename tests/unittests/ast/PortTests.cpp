@@ -844,6 +844,22 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Non-ANSI port variable initializer can refer to the variable") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(a, b);
+    output [7:0] a;
+    reg [7:0] a = $bits(a);
+
+    output [7:0] b;
+    wire [7:0] b = {b[6:0], 1'b1};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Merged port initializer location") {
     auto tree = SyntaxTree::fromText(R"(
 module m(out, in);
