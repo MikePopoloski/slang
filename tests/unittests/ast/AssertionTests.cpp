@@ -916,6 +916,55 @@ endmodule
     CHECK(actuals(*placeholder) == "yzx");
 }
 
+TEST_CASE("Recursive property instance that never repeats its arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, input int x, y);
+    property p(a, local input int n);
+        (a > 0) |=> p(n, n - 1);
+    endproperty
+
+    a1: assert property (@(posedge clk) p(x, y));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    // Each expansion declares its own n, so the actual for a is a different
+    // variable each time and only the depth limit stops the expansion.
+    size_t expansions = 0;
+    const AssertionInstanceExpression* placeholder = nullptr;
+    compilation.getRoot().visit(
+        makeVisitor([&](auto& visitor, const AssertionInstanceExpression& expr) {
+            if (expr.isRecursiveProperty)
+                placeholder = &expr;
+            else
+                expansions++;
+            visitor.visitDefault(expr);
+        }));
+
+    CHECK(expansions == 9);
+    REQUIRE(placeholder);
+    CHECK(placeholder->arguments.size() == 2);
+}
+
+TEST_CASE("Recursive property with instances that reorder its arguments differently") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, v, w, x, y, z);
+    property p(a, b, c, d, e);
+        a and nexttime p(b, c, d, e, a) and nexttime p(b, a, c, d, e);
+    endproperty
+
+    a1: assert property (@(posedge clk) p(v, w, x, y, z));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Event argument to sequence instance") {
     auto tree = SyntaxTree::fromText(R"(
 logic x,y;

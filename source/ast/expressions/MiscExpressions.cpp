@@ -1229,12 +1229,15 @@ Expression& AssertionInstanceExpression::fromLookup(const Symbol& symbol,
 
     // A recursive instance that passes its formals on in a new order, as in
     // p(a, b, c) calling p(b, c, a), is expanded until it repeats a recursive
-    // expansion enclosing it. That ends, since each of its actuals is a formal
-    // argument or reads none.
+    // expansion enclosing it. An instance may never repeat one, since an actual
+    // can read a local variable and each expansion declares its own, so the depth
+    // is limited as well.
     instance.arguments = actualArgs.copy(comp);
     bool isPlaceholder = std::ranges::any_of(recursiveExpansions, [&](auto expansion) {
         return bad || isSameInvocation(*expansion, instance);
     });
+    if (recursiveExpansions.size() >= comp.getOptions().maxRecursivePropertyExpansion)
+        isPlaceholder = true;
 
     if (isPlaceholder) {
         auto& body = *comp.emplace<InvalidAssertionExpr>(nullptr);
