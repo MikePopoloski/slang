@@ -5475,6 +5475,62 @@ endmodule
     CHECK(m.find("g"));
 }
 
+TEST_CASE("Unbounded range bounds with non-simple common types") {
+    auto tree = SyntaxTree::fromText(R"(
+typedef enum logic [1:0] {A, B, C, D} E;
+typedef struct packed { logic a; logic b; } S;
+
+function automatic bit [2:0] f(E e);
+    f[0] = e inside {[C:$]};
+    f[1] = e inside {[$:B]};
+    case (e) inside
+        [D:$]: f[2] = 1;
+        default: f[2] = 0;
+    endcase
+endfunction
+
+function automatic bit [1:0] g(real r);
+    return {r inside {[1.5:$]}, r inside {[$:0.5]}};
+endfunction
+
+module m #(parameter P = $)(input E e, input S s, input logic [1:0][1:0] a,
+                            output logic [3:0] y);
+    always_comb begin
+        y = 0;
+        case (e) inside
+            [A:$]: y[0] = 1;
+            default:;
+        endcase
+        y[1] = s inside {[s:$]};
+        y[2] = a inside {[$:a]};
+        y[3] = e inside {[B:P]};
+    end
+
+    localparam bit [2:0] fa = f(A);
+    localparam bit [2:0] fc = f(C);
+    localparam bit [2:0] fd = f(D);
+    localparam bit [1:0] g0 = g(0.25);
+    localparam bit [1:0] g1 = g(1.0);
+    localparam bit [1:0] g2 = g(2.0);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto value = [&](std::string_view name) {
+        return m.find<ParameterSymbol>(name).getValue().integer();
+    };
+    CHECK(value("fa") == 0b010);
+    CHECK(value("fc") == 0b001);
+    CHECK(value("fd") == 0b101);
+    CHECK(value("g0") == 0b01);
+    CHECK(value("g1") == 0b00);
+    CHECK(value("g2") == 0b10);
+}
+
 TEST_CASE("Type reference cast as an equality operand") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

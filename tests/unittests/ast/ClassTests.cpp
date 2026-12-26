@@ -3930,6 +3930,34 @@ endclass
     CHECK(diags[1].code == diag::DistRealRangeWeight);
 }
 
+TEST_CASE("Dist ranges with unbounded bounds and non-simple types") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+typedef enum {A, B, C} E;
+
+class K;
+    rand E e;
+    rand int i;
+    rand real r;
+    constraint c {
+        e dist { [B:$] := 1, [$:A] :/ 2 };
+        i dist { [5:$] := 1, [5 +/- 0.5] := 1 };
+        r dist { [$:1.0] :/ 1, [2.0:$] :/ 1 };
+        r dist { [$:1.0] := 1, [2.0:$] };
+    }
+endclass
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::DistRealRangeWeight);
+    CHECK(diags[1].code == diag::DistRealRangeWeight);
+}
+
 TEST_CASE("v1800-2023: Uniqueness allows real") {
     auto options = optionsFor(LanguageVersion::v1800_2023);
     auto tree = SyntaxTree::fromText(R"(

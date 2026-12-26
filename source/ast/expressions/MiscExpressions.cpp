@@ -1822,8 +1822,7 @@ Expression& DistExpression::fromSyntax(Compilation& comp, const ExpressionOrDist
         if (auto weight = item->as<DistItemSyntax>().weight)
             di.weight = createWeight(*weight);
 
-        if (di.value.kind == ExpressionKind::ValueRange &&
-            di.value.as<ValueRangeExpression>().left().type->isFloating() &&
+        if (di.value.kind == ExpressionKind::ValueRange && pred.type->isFloating() &&
             (!di.weight || di.weight->kind != DistWeight::PerRange)) {
             auto& diag = context.addDiag(diag::DistRealRangeWeight, di.value.sourceRange);
             if (di.weight && di.weight->expr)
