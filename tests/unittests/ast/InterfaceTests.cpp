@@ -1777,3 +1777,35 @@ endmodule
     CHECK(diags[3].code == diag::CouldNotResolveHierarchicalPath);
     CHECK(diags[4].code == diag::InvalidMemberAccess);
 }
+
+TEST_CASE("Top-level iface port default instance with nested iface port typedef in modport") {
+    auto tree = SyntaxTree::fromText(R"(
+interface f_if ();
+    typedef logic [31:0] beat_data_t;
+    beat_data_t data;
+    modport monitor(input data);
+endinterface
+
+interface eb_if (
+    f_if.monitor in
+);
+    typedef in.beat_data_t beat_data_t;
+    beat_data_t d;
+    logic ack;
+    modport source(output d, input ack);
+endinterface
+
+module m (eb_if.source source);
+    localparam int W = $bits(source.d);
+endmodule
+)");
+
+    CompilationOptions options;
+    options.flags |= CompilationFlags::AllowTopLevelIfacePorts;
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& w = compilation.getRoot().lookupName<ParameterSymbol>("m.W");
+    CHECK(w.getValue().integer() == 32);
+}

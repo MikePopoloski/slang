@@ -1201,6 +1201,10 @@ void InstanceSymbol::connectDefaultIfacePorts() const {
                     inst = recurseDefaultIfaceInst(comp, ifacePort, firstInst, paramBuilder,
                                                    dims->begin(), dims->end());
 
+                    // Set the parent before looking up the modport, since that
+                    // elaborates the interface body which may need to look upward.
+                    inst->setParent(*parent);
+
                     if (firstInst) {
                         auto portRange = SourceRange{port->location,
                                                      port->location + port->name.length()};
@@ -1209,9 +1213,9 @@ void InstanceSymbol::connectDefaultIfacePorts() const {
                 }
                 else {
                     inst = &InstanceArraySymbol::createEmpty(comp, port->name, port->location);
+                    inst->setParent(*parent);
                 }
 
-                inst->setParent(*parent);
                 conns.emplace_back(
                     comp.emplace<PortConnection>(ifacePort, std::pair{inst, modport}, nullptr));
                 connectionMap->emplace(reinterpret_cast<uintptr_t>(port),
