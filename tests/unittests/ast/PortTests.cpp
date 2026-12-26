@@ -11,6 +11,7 @@
 #include "slang/ast/expressions/MiscExpressions.h"
 #include "slang/ast/expressions/OperatorExpressions.h"
 #include "slang/ast/expressions/SelectExpressions.h"
+#include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
@@ -2579,4 +2580,44 @@ module m7(.P(x), .Q(x)); input x; endmodule
     REQUIRE(diags.size() == 5);
     for (auto& diag : diags)
         CHECK(diag.code == diag::Redefinition);
+}
+
+TEST_CASE("Non-ANSI port I/O declaration attributes") {
+    auto tree = SyntaxTree::fromText(R"(
+module m (clk, a, b, c, d);
+    localparam int P = 3;
+    input clk;
+    (* foo *) output [3:0] a; reg [3:0] a;
+    reg [3:0] b; (* bar = P *) output [3:0] b;
+    (* baz *) output [3:0] c; wire [3:0] c;
+    (* qux *) output [3:0] d;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto getAttr = [&](std::string_view name) -> const AttributeSymbol* {
+        auto attrs = compilation.getAttributes(*m.findPort(name));
+        return attrs.size() == 1 ? attrs[0] : nullptr;
+    };
+
+    auto a = getAttr("a");
+    REQUIRE(a);
+    CHECK(a->name == "foo");
+
+    auto b = getAttr("b");
+    REQUIRE(b);
+    CHECK(b->name == "bar");
+    CHECK(b->getValue().integer() == 3);
+
+    auto c = getAttr("c");
+    REQUIRE(c);
+    CHECK(c->name == "baz");
+
+    auto d = getAttr("d");
+    REQUIRE(d);
+    CHECK(d->name == "qux");
 }

@@ -769,6 +769,18 @@ private:
             symbol.getDeclaredType()->setOverrideIndex(info.insertionPoint->getIndex());
     }
 
+    void setPortAttributes(const Symbol& port, const PortInfo& info) {
+        // Attributes on the I/O declaration apply to the port itself; they're
+        // evaluated at the location of the I/O declaration.
+        if (info.attrs.empty())
+            return;
+
+        LookupLocation ll = info.insertionPoint
+                                ? LookupLocation(&scope, (uint32_t)info.insertionPoint->getIndex())
+                                : LookupLocation(&scope, 0);
+        comp.setAttributes(port, AttributeSymbol::fromSyntax(info.attrs, scope, ll));
+    }
+
     Symbol& createPort(std::string_view externalName, SourceLocation externalLoc,
                        const PortReferenceSyntax& syntax) {
         auto name = syntax.name.valueText();
@@ -805,20 +817,17 @@ private:
             port->interfaceDef = info.ifaceDef;
             port->modport = info.modport;
 
-            if (info.insertionPoint) {
+            if (info.insertionPoint)
                 port->declarationIndex = info.insertionPoint->getIndex();
-                comp.setAttributes(
-                    *port, AttributeSymbol::fromSyntax(
-                               info.attrs, scope,
-                               LookupLocation(&scope, (uint32_t)info.insertionPoint->getIndex())));
-            }
 
+            setPortAttributes(*port, info);
             return *port;
         }
 
         auto port = comp.emplace<PortSymbol>(externalName, loc, /* isAnsiPort */ false);
         port->setSyntax(syntax);
         port->externalLoc = externalLoc;
+        setPortAttributes(*port, info);
 
         SLANG_ASSERT(info.internalSymbol);
         port->direction = info.direction;
