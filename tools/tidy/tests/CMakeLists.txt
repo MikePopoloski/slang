@@ -57,7 +57,8 @@ add_executable(
   DpiFourStateToTwoStateArgTest.cpp
   NoFourStateDpiArgsTest.cpp
   NoFourStateDpiReturnTest.cpp
-  NoRandomizeInConstructorTest.cpp)
+  NoRandomizeInConstructorTest.cpp
+  CovergroupNeverSampledTest.cpp)
 
 target_link_libraries(tidy_unittests PRIVATE Catch2::Catch2 slang_tidy_obj_lib)
 target_compile_definitions(tidy_unittests PRIVATE UNITTESTS)

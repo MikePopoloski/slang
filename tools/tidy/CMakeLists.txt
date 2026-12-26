@@ -58,7 +58,8 @@ add_library(
   src/dpi/DpiFourStateToTwoStateArg.cpp
   src/dpi/NoFourStateDpiArgs.cpp
   src/dpi/NoFourStateDpiReturn.cpp
-  src/constraint/NoRandomizeInConstructor.cpp)
+  src/constraint/NoRandomizeInConstructor.cpp
+  src/coverage/CovergroupNeverSampled.cpp)
 
 target_include_directories(slang_tidy_obj_lib PUBLIC include)
 target_link_libraries(slang_tidy_obj_lib PUBLIC slang::slang fmt::fmt)
