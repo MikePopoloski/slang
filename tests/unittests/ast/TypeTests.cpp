@@ -5,6 +5,8 @@
 
 #include "slang/ast/Expression.h"
 #include "slang/ast/ScriptSession.h"
+#include "slang/ast/expressions/CallExpression.h"
+#include "slang/ast/expressions/ConversionExpression.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/MemberSymbols.h"
@@ -2119,6 +2121,78 @@ import "DPI-C" function void f5(input logic [3:0] i [][2]);
     CHECK(argType("f3") == "bit[]$[0:2]");
     CHECK(argType("f4") == "logic$[][]");
     CHECK(argType("f5") == "logic[3:0]$[][0:1]");
+}
+
+TEST_CASE("DPI import open array with untyped expressions") {
+    auto tree = SyntaxTree::fromText(R"(
+import "DPI-C" function int f1(input int a[] = '{1, 2});
+import "DPI-C" function int f2(input byte a[]);
+import "DPI-C" function int f3(input int a[1:2][]);
+import "DPI-C" function int f4(input int a[][3:2]);
+
+module m;
+    int d[] = '{1};
+    int f[3:1] = '{1, 2, 3};
+    bit c = 1;
+    int r1 = f1();
+    int r2 = f1('{1, 2, 3});
+    int r3 = f1({d, 4, f});
+    int r4 = f1({});
+    int r5 = f1({<<int{f}});
+    int r6 = f1(c ? d : '{1, 2});
+    int r7 = f1(f);
+    int r8 = f2("hello");
+    int r9 = f3('{'{1, 2}, '{3, 4}});
+    int r10 = f4('{'{1, 2}, '{3, 4}, '{5, 6}});
+
+    int g[][7:6] = '{'{1, 2}, '{3, 4}};
+    int r11 = f3(g);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto argType = [&](std::string_view name) {
+        auto& var = compilation.getRoot().lookupName<VariableSymbol>("m."s + std::string(name));
+        const Expression* arg = var.getInitializer()->as<CallExpression>().arguments()[0];
+        if (arg->kind == ExpressionKind::Conversion)
+            arg = &arg->as<ConversionExpression>().operand();
+        return arg->type->toString();
+    };
+    CHECK(argType("r1") == "int$[]");
+    CHECK(argType("r2") == "int$[]");
+    CHECK(argType("r7") == "int$[3:1]");
+    CHECK(argType("r9") == "int$[1:2][]");
+    CHECK(argType("r10") == "int$[][3:2]");
+    CHECK(argType("r11") == "int$[][7:6]");
+}
+
+TEST_CASE("DPI import open array with untyped expressions errors") {
+    auto tree = SyntaxTree::fromText(R"(
+import "DPI-C" function void f1(input bit[] a[]);
+import "DPI-C" function void f2(input bit[] a);
+import "DPI-C" function void f3(inout int a[]);
+
+module m;
+    int x, y;
+    initial begin
+        f1('{1, 2});
+        f2('{1, 2});
+        f3('{x, y});
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::BadAssignmentPatternType);
+    CHECK(diags[1].code == diag::BadAssignmentPatternType);
+    CHECK(diags[2].code == diag::BadAssignmentPatternType);
 }
 
 TEST_CASE("DPI import open array errors") {

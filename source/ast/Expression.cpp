@@ -317,6 +317,37 @@ const Expression& Expression::bindLValue(Expression& lhs, const Type& rhs,
                                                 context.resetFlags(ASTFlags::OutputArg));
 }
 
+// Unpacked dimensions of DPI open array formals follow the rules for dynamic array
+// formals [7.7], so an expression that takes its type from such a formal has a dynamic
+// array in place of each one. Returns nullptr if an unsized packed dimension leaves
+// the elements without a width for the expression to take.
+static const Type* getOpenArrayValueType(const ASTContext& context, const Type& type) {
+    auto& comp = context.getCompilation();
+    auto& ct = type.getCanonicalType();
+    if (ct.kind == SymbolKind::DPIOpenArrayType) {
+        auto& oa = ct.as<DPIOpenArrayType>();
+        if (oa.isPacked)
+            return nullptr;
+
+        auto elem = getOpenArrayValueType(context, oa.elementType);
+        return elem ? comp.emplace<DynamicArrayType>(*elem) : nullptr;
+    }
+
+    if (ct.kind == SymbolKind::FixedSizeUnpackedArrayType) {
+        auto& ua = ct.as<FixedSizeUnpackedArrayType>();
+        auto elem = getOpenArrayValueType(context, ua.elementType);
+        if (!elem)
+            return nullptr;
+
+        if (elem == &ua.elementType)
+            return &type;
+
+        return &FixedSizeUnpackedArrayType::fromDim(comp, context, *elem, ua.range, {});
+    }
+
+    return &type;
+}
+
 const Expression& Expression::bindRValue(const Type& lhs, const ExpressionSyntax& rhs,
                                          SourceRange assignmentRange, const ASTContext& context,
                                          bitmask<ASTFlags> extraFlags) {
@@ -335,11 +366,19 @@ const Expression& Expression::bindRValue(const Type& lhs, const ExpressionSyntax
     if (!instance || instance->arrayPath.empty())
         extraFlags |= ASTFlags::StreamingAllowed;
 
-    Expression& expr = create(comp, rhs, ctx, extraFlags, &lhs);
+    const Type* target = getOpenArrayValueType(context, lhs);
+    if (!target)
+        target = &lhs;
+
+    Expression& expr = create(comp, rhs, ctx, extraFlags, target);
     if (!assignmentRange.start())
         assignmentRange = expr.sourceRange;
 
-    return convertAssignment(ctx, lhs, expr, assignmentRange);
+    // An array that can be passed to an open array formal keeps the type it has.
+    if (lhs.isAssignmentCompatible(*expr.type))
+        target = &lhs;
+
+    return convertAssignment(ctx, *target, expr, assignmentRange);
 }
 
 static bool canConnectToRefArg(const ASTContext& context, const Expression& expr,
