@@ -2864,8 +2864,11 @@ Expression& ValueRangeExpression::fromSyntax(Compilation& comp,
 
 bool ValueRangeExpression::propagateType(const ASTContext& context, const Type& newType,
                                          SourceRange opRange, ConversionKind) {
-    contextDetermined(context, left_, this, newType, opRange);
-    if (rangeKind == ValueRangeKind::Simple)
+    // An unbounded bound has no value to convert, and not every type that can be
+    // used in a range (enums, for example) is assignment compatible with it.
+    if (!left_->type->isUnbounded())
+        contextDetermined(context, left_, this, newType, opRange);
+    if (rangeKind == ValueRangeKind::Simple && !right_->type->isUnbounded())
         contextDetermined(context, right_, this, newType, opRange);
     return true;
 }
