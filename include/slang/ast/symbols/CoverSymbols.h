@@ -18,6 +18,13 @@
 namespace slang::ast {
 
 class FormalArgumentSymbol;
+class SubroutineSymbol;
+
+/// The built-in methods of a covergroup, coverpoint, or cross [19.8]. They aren't
+/// declared in its scope, so they aren't found by name lookup and don't conflict
+/// with members or arguments that have the same name; they're found only by
+/// selecting them from the covergroup, coverpoint, or cross.
+using CoverageMethodList = std::span<const SubroutineSymbol* const>;
 
 /// Represents a setter for a coverage option.
 class SLANG_EXPORT CoverageOptionSetter {
@@ -48,9 +55,17 @@ class SLANG_EXPORT CovergroupBodySymbol final : public Symbol, public Scope {
 public:
     std::span<const CoverageOptionSetter> options;
 
+    /// The built-in coverage methods of the covergroup, other than sample,
+    /// which is declared in the body.
+    CoverageMethodList builtInMethods;
+
     CovergroupBodySymbol(Compilation& compilation, SourceLocation loc);
 
     void serializeTo(ASTSerializer& serializer) const;
+
+    /// Finds the built-in coverage method with the given name that belongs to the given
+    /// covergroup body, coverpoint, or cross. Returns nullptr if there is none.
+    static const SubroutineSymbol* findBuiltInMethod(const Scope& scope, std::string_view name);
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::CovergroupBody; }
 
@@ -191,6 +206,9 @@ public:
     DeclaredType declaredType;
     std::span<const CoverageOptionSetter> options;
 
+    /// The built-in coverage methods of the coverpoint.
+    CoverageMethodList builtInMethods;
+
     CoverpointSymbol(Compilation& compilation, std::string_view name, SourceLocation loc);
 
     static CoverpointSymbol& fromSyntax(const Scope& scope, const syntax::CoverpointSyntax& syntax);
@@ -248,6 +266,9 @@ class SLANG_EXPORT CoverCrossSymbol final : public Symbol, public Scope {
 public:
     std::span<const CoverpointSymbol* const> targets;
     std::span<const CoverageOptionSetter> options;
+
+    /// The built-in coverage methods of the cross.
+    CoverageMethodList builtInMethods;
 
     CoverCrossSymbol(Compilation& compilation, std::string_view name, SourceLocation loc,
                      std::span<const CoverpointSymbol* const> targets);

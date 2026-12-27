@@ -838,6 +838,17 @@ bool checkVisibility(const Symbol& symbol, const Scope& scope,
     return false;
 }
 
+// Finds a member of a covergroup body, coverpoint, or cross. Its built-in methods aren't
+// declared in its scope, but they can be selected from it [19.8] when no member has the
+// same name. Bins can't be selected; they're only named in binsof expressions [19.6].
+const Symbol* findCoverMember(const Scope& scope, std::string_view name) {
+    auto member = scope.find(name);
+    if (member && member->kind != SymbolKind::CoverageBin)
+        return member;
+
+    return CovergroupBodySymbol::findBuiltInMethod(scope, name);
+}
+
 bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
                        NameComponents& name, bitmask<LookupFlags> flags, LookupResult& result,
                        const ASTContext& context) {
@@ -1006,7 +1017,10 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
             result.flags |= LookupResultFlags::WasImported;
         }
         else if (symbol->kind == SymbolKind::CovergroupType) {
-            symbol = symbol->as<CovergroupType>().getBody().find(name.text);
+            symbol = findCoverMember(symbol->as<CovergroupType>().getBody(), name.text);
+        }
+        else if (symbol->kind == SymbolKind::Coverpoint || symbol->kind == SymbolKind::CoverCross) {
+            symbol = findCoverMember(symbol->as<Scope>(), name.text);
         }
         else {
             symbol = symbol->as<Scope>().find(name.text);

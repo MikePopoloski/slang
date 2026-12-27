@@ -671,7 +671,8 @@ void registerSymbols(nb::module_& m) {
         .def_prop_ro("expression", &CoverageOptionSetter::getExpression);
 
     scopeClass<CovergroupBodySymbol, Symbol>(m, "CovergroupBodySymbol")
-        .def_ro("options", &CovergroupBodySymbol::options);
+        .def_ro("options", &CovergroupBodySymbol::options)
+        .def_ro("builtInMethods", &CovergroupBodySymbol::builtInMethods);
 
     nb::class_<CoverageBinSymbol, Symbol> coverageBinSym(m, "CoverageBinSymbol");
     coverageBinSym.def_ro("binsKind", &CoverageBinSymbol::binsKind)
@@ -708,6 +709,7 @@ void registerSymbols(nb::module_& m) {
 
     scopeClass<CoverpointSymbol, Symbol>(m, "CoverpointSymbol")
         .def_ro("options", &CoverpointSymbol::options)
+        .def_ro("builtInMethods", &CoverpointSymbol::builtInMethods)
         .def_prop_ro("type", &CoverpointSymbol::getType)
         .def_prop_ro("coverageExpr", &CoverpointSymbol::getCoverageExpr)
         .def_prop_ro("iffExpr", &CoverpointSymbol::getIffExpr);
@@ -718,6 +720,7 @@ void registerSymbols(nb::module_& m) {
     scopeClass<CoverCrossSymbol, Symbol>(m, "CoverCrossSymbol")
         .def_ro("options", &CoverCrossSymbol::options)
         .def_ro("targets", &CoverCrossSymbol::targets)
+        .def_ro("builtInMethods", &CoverCrossSymbol::builtInMethods)
         .def_prop_ro("iffExpr", &CoverCrossSymbol::getIffExpr);
 
     scopeClass<ConfigBlockSymbol, Symbol>(m, "ConfigBlockSymbol");

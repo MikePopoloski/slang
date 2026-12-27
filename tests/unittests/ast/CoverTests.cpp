@@ -1640,7 +1640,7 @@ module m;
     bit [7:0] a;
     real r;
     covergroup cg @(posedge clk);
-        cp: coverpoint a { option.weight = get_inst_coverage() > 0 ? 1 : 2; }
+        cp: coverpoint a;
     endgroup
     cg c = new;
 
@@ -1780,9 +1780,9 @@ endmodule
 source:11:48: error: no member named 'nosuch' in coverpoint 'cp'
         crs: cross cp, j { bins xb = binsof(cp.nosuch); }
                                             ~~ ^~~~~~
-source:18:18: error: 'b0' cannot be used in an expression
+source:18:23: error: no member named 'b0' in coverpoint 'cp'
         $display(c.cp.b0);
-                 ^~~~~~~
+                 ~~~~ ^~
 source:19:27: error: 'cp' cannot be used in an expression
         $display("%d", 1, c.cp);
                           ^~~~
@@ -1855,4 +1855,123 @@ endmodule
     CHECK(diags[1].code == diag::CoverOptionImmutable);
     CHECK(diags[2].code == diag::CoverOptionStructImmutable);
     CHECK(diags[3].code == diag::CoverOptionStructImmutable);
+}
+
+TEST_CASE("Covergroup members and arguments named after built-in coverage methods") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic [1:0] a;
+    real r;
+
+    covergroup cg1(bit [1:0] get_coverage) @(a);
+        cp: coverpoint a {
+            bins start[] = {[0:3]};
+            bins get_inst_coverage = {get_coverage};
+        }
+        stop: coverpoint a;
+        x: cross cp, stop { bins start = binsof(cp); }
+    endgroup
+
+    covergroup cg2 with function sample(int start, int get_inst_coverage);
+        c: coverpoint start iff (get_inst_coverage > 0);
+    endgroup
+
+    cg1 g = new(1);
+    cg2 h = new;
+
+    initial begin
+        r = cg1::get_coverage();
+        r = cg1::cp::get_coverage();
+        r = g.cp.get_inst_coverage();
+        g.stop.stop();
+        g.x.start();
+        h.start();
+        r = h.get_inst_coverage();
+        h.sample(1, 2);
+    end
+endmodule
+
+class C;
+    bit [1:0] v;
+    covergroup cg;
+        stop: coverpoint v;
+    endgroup
+    function new; cg = new; endfunction
+endclass
+
+class D extends C;
+    covergroup extends cg;
+        start: coverpoint v;
+    endgroup
+    function new; super.new(); cg = new; endfunction
+    function void f;
+        real r = cg.start.get_coverage();
+        cg.stop.stop();
+        cg.start.start();
+    endfunction
+endclass
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    auto& cg2 = m.find<CovergroupType>("cg2");
+    auto& c = cg2.getBody().find<CoverpointSymbol>("c");
+    CHECK(c.getType().isMatching(compilation.getIntType()));
+
+    auto& cg1 = m.find<CovergroupType>("cg1");
+    CHECK(cg1.getBody().find("stop")->kind == SymbolKind::Coverpoint);
+    auto& cp = cg1.getBody().find<CoverpointSymbol>("cp");
+    CHECK(cp.find("start")->kind == SymbolKind::CoverageBin);
+}
+
+TEST_CASE("Covergroup members hide built-in coverage methods of the same name") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic [1:0] a;
+    covergroup cg @(a);
+        stop: coverpoint a { bins start = {0}; }
+        x: cross stop, a { bins get_coverage = binsof(stop.start); }
+    endgroup
+
+    cg g = new;
+    initial begin
+        g.stop();
+        g.stop.start();
+        void'(g.x.get_coverage());
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ExpressionNotCallable);
+}
+
+TEST_CASE("Built-in coverage methods aren't visible to unqualified lookup") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic [1:0] a;
+    function int get_inst_coverage; return 100; endfunction
+
+    covergroup cg @(a);
+        cp: coverpoint a { option.weight = get_inst_coverage() > 50 ? 3 : 7; }
+        option.weight = stop();
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UndeclaredIdentifier);
 }

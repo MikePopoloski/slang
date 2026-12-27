@@ -1342,8 +1342,7 @@ Expression& MemberAccessExpression::fromSelector(
         }
     }
 
-    const Symbol* member = scope->find(selector.name);
-    if (!member) {
+    auto bindMissingMember = [&]() -> Expression& {
         if (auto result = tryBindSpecialMethod(comp, expr, selector, invocation, withClause,
                                                context)) {
             return *result;
@@ -1363,6 +1362,15 @@ Expression& MemberAccessExpression::fromSelector(
             diag << *expr.type;
         Lookup::addTypoCorrectionNote(diag, selector.name, *scope);
         return badExpr(comp, &expr);
+    };
+
+    // The built-in methods of a covergroup, coverpoint, or cross aren't declared in
+    // its scope, but they can be selected from it [19.8].
+    const Symbol* member = scope->find(selector.name);
+    if (!member) {
+        member = CovergroupBodySymbol::findBuiltInMethod(*scope, selector.name);
+        if (!member)
+            return bindMissingMember();
     }
 
     // The member's type might still be in the process of being resolved,
@@ -1374,6 +1382,19 @@ Expression& MemberAccessExpression::fromSelector(
         diag.addNote(diag::NoteDeclarationHere, member->location);
         return badExpr(comp, &expr);
     }
+
+    auto bindMethodCall = [&](const SubroutineSymbol& sub) -> Expression& {
+        Lookup::ensureVisible(sub, context, selector.nameRange);
+        if (!sub.flags.has(MethodFlags::Static)) {
+            // A match item may call a method, such as a covergroup's sample [19.8.1].
+            if (!context.flags.has(ASTFlags::MatchItem) && errorIfAssertion())
+                return badExpr(comp, &expr);
+
+            warnIfNotProcedural();
+        }
+        return CallExpression::fromLookup(comp, &sub, &expr, invocation, withClause, range,
+                                          context);
+    };
 
     switch (member->kind) {
         case SymbolKind::Field: {
@@ -1395,23 +1416,20 @@ Expression& MemberAccessExpression::fromSelector(
 
             return *comp.emplace<MemberAccessExpression>(prop.getType(), expr, prop, range);
         }
-        case SymbolKind::Subroutine: {
-            Lookup::ensureVisible(*member, context, selector.nameRange);
-            auto& sub = member->as<SubroutineSymbol>();
-            if (!sub.flags.has(MethodFlags::Static)) {
-                // A match item may call a method, such as a covergroup's sample [19.8.1].
-                if (!context.flags.has(ASTFlags::MatchItem) && errorIfAssertion())
-                    return badExpr(comp, &expr);
-
-                warnIfNotProcedural();
+        case SymbolKind::Subroutine:
+            return bindMethodCall(member->as<SubroutineSymbol>());
+        case SymbolKind::CoverageBin:
+            // Bins can only be selected from their coverpoint in binsof expressions [19.6].
+            // Elsewhere the name can refer to a built-in method instead.
+            if (!context.flags.has(ASTFlags::AllowCoverpoint)) {
+                if (auto method = CovergroupBodySymbol::findBuiltInMethod(*scope, selector.name))
+                    return bindMethodCall(*method);
+                return bindMissingMember();
             }
-            return CallExpression::fromLookup(comp, &sub, &expr, invocation, withClause, range,
-                                              context);
-        }
+            [[fallthrough]];
         case SymbolKind::ConstraintBlock:
         case SymbolKind::Coverpoint:
-        case SymbolKind::CoverCross:
-        case SymbolKind::CoverageBin: {
+        case SymbolKind::CoverCross: {
             warnIfNotProcedural();
             return *comp.emplace<MemberAccessExpression>(comp.getVoidType(), expr, *member, range);
         }
