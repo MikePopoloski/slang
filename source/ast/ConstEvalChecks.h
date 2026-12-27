@@ -33,7 +33,7 @@ class SubroutineSymbol;
 struct ConstFunctionViolation {
     const Expression* expr = nullptr;
     const Statement* stmt = nullptr;
-    DiagCode code;
+    DiagCode code{};
     const CallExpression* call = nullptr;
     const ConstFunctionViolation* inner = nullptr;
 };

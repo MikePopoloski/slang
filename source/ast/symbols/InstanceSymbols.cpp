@@ -63,6 +63,10 @@ public:
         instanceDepth = instanceDepth_;
     }
 
+    // Clears the reference to the parameter builder passed to reset, which
+    // must not be used after it goes out of scope.
+    void clearParams() { paramBuilder = nullptr; }
+
     // Creates instance(s) for the given syntax node.
     Symbol* create(const HierarchicalInstanceSyntax& syntax) {
         ast::detail::createImplicitNets(syntax, context, netType, flags, implicitNetNames,
@@ -709,6 +713,8 @@ void InstanceSymbol::fromSyntax(Compilation& comp, const HierarchyInstantiationS
         // can tell when they apply to only some instances of the definition.
         if (auto created = builder.numCreated - startCount; created > 1)
             definition.noteInstantiated(created - 1);
+
+        builder.clearParams();
     };
 
     // If we came here from a bind directive we need to make use

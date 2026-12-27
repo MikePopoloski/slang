@@ -453,8 +453,8 @@ Diagnostics AnalysisManager::getDiagnostics() {
             });
         }
 
-        for (auto& [_, diag] : group)
-            diagMap.add(*diag, isNew);
+        for (auto& entry : group)
+            diagMap.add(*entry.second, isNew);
     }
 
     for (auto& state : workerStates) {
