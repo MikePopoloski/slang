@@ -3320,6 +3320,28 @@ endmodule
     CHECK(root.lookupName<InstanceSymbol>("top.m2.l2").getCanonicalBody() != nullptr);
 }
 
+TEST_CASE("Hierarchical assignment into a cached interface instance") {
+    // Interface bodies are visited even when they share a cached body, so
+    // the ones on the path only need to stop sharing, not be visited again.
+    auto tree = SyntaxTree::fromText(R"(
+interface sub; wire s; endinterface
+interface ifc; sub sb(); endinterface
+module top;
+    ifc x();
+    ifc y();
+    assign top.y.sb.s = 1'b1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.y").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.y.sb").getCanonicalBody() == nullptr);
+}
+
 TEST_CASE("%m in constant evaluation prevents instance caching") {
     auto tree = SyntaxTree::fromText(R"(
 module leaf;

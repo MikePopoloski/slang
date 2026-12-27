@@ -448,6 +448,11 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
                         if (inst.getCanonicalBody() != nullptr) {
                             inst.setCanonicalBody(nullptr);
 
+                            // Some bodies, like interfaces, were already
+                            // visited and only need to stop sharing.
+                            if (isVisitedWhenCached(inst))
+                                continue;
+
                             // Only this instance must skip the cache; instances below it
                             // that are not on the path can still share a cached body.
                             forceVisit = &inst;
@@ -537,6 +542,15 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         return false;
     }
 
+    // Whether an instance body is visited even when it shares a cached body;
+    // see tryApplyFromCache.
+    bool isVisitedWhenCached(const InstanceSymbol& symbol) const {
+        auto defKind = symbol.getDefinition().definitionKind;
+        return compilation.hasFlag(CompilationFlags::DisableInstanceCaching) ||
+               defKind == DefinitionKind::Interface ||
+               (defKind == DefinitionKind::Program && isWithinInterface(symbol));
+    }
+
     bool tryApplyFromCache(const InstanceSymbol& symbol) {
         if (&symbol == forceVisit)
             return false;
@@ -599,12 +613,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // because we're very likely going to be connected to a module port and need
         // all types resolved before we freeze the compilation and move on to the
         // multithreaded analysis phase.
-        auto defKind = symbol.getDefinition().definitionKind;
-        if (compilation.hasFlag(CompilationFlags::DisableInstanceCaching) ||
-            defKind == DefinitionKind::Interface ||
-            (defKind == DefinitionKind::Program && isWithinInterface(symbol))) {
+        if (isVisitedWhenCached(symbol))
             return false;
-        }
 
         // Diagnostics in the canonical body apply to this instance as well.
         entry.canonicalBody->noteCachedReuse();
