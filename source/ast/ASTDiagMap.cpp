@@ -107,9 +107,11 @@ void ASTDiagMap::coalesceGroup(Diagnostics& results, DiagCode code,
     const bool checkDifferentArgs = !code.coalesceWithDifferingArgs();
 
     for (auto& diag : diagList) {
-        if (found && checkDifferentArgs && *found != diag) {
+        // Compare against the first diagnostic directly, since it may be in a
+        // top-level instance and never get picked as `found` below.
+        if (checkDifferentArgs && !differingArgs && &diag != &diagList.front() &&
+            diagList.front() != diag) {
             differingArgs = true;
-            break;
         }
 
         auto symbol = diag.symbol;
@@ -166,12 +168,14 @@ void ASTDiagMap::coalesceGroup(Diagnostics& results, DiagCode code,
         // Otherwise no coalescing. If we had differing arguments then set each
         // diagnostic's coalesce count to 1 (as opposed to letting it stay nullopt)
         // so that we get the instance path to it printed automatically.
+        // Paths aren't needed if all of them are at the top level.
+        const bool printPaths = differingArgs && found;
         auto it = diagList.begin();
         SLANG_ASSERT(it != diagList.end());
 
         {
             Diagnostic d = *it;
-            if (differingArgs)
+            if (printPaths)
                 d.coalesceCount = 1;
             results.emplace_back(std::move(d));
         }
@@ -179,7 +183,7 @@ void ASTDiagMap::coalesceGroup(Diagnostics& results, DiagCode code,
         for (++it; it != diagList.end(); ++it) {
             Diagnostic d = *it;
             if (checkDifferentArgs && d != results.back()) {
-                if (differingArgs)
+                if (printPaths)
                     d.coalesceCount = 1;
                 results.emplace_back(std::move(d));
             }
