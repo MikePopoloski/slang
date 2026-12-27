@@ -24,7 +24,9 @@ using namespace syntax;
 
 class FErrorFunc : public SystemSubroutine {
 public:
-    FErrorFunc() : SystemSubroutine(KnownSystemName::FError, SubroutineKind::Function) {}
+    FErrorFunc() : SystemSubroutine(KnownSystemName::FError, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return true; }
 
@@ -62,7 +64,9 @@ public:
 
 class FGetsFunc : public SystemSubroutine {
 public:
-    FGetsFunc() : SystemSubroutine(KnownSystemName::FGets, SubroutineKind::Function) {}
+    FGetsFunc() : SystemSubroutine(KnownSystemName::FGets, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return true; }
 
@@ -103,7 +107,9 @@ public:
     explicit ScanfFunc(bool isFscanf) :
         SystemSubroutine(isFscanf ? KnownSystemName::FScanf : KnownSystemName::SScanf,
                          SubroutineKind::Function),
-        isFscanf(isFscanf) {}
+        isFscanf(isFscanf) {
+        neverConstant = true;
+    }
 
     // Every argument after the format is an output, and there may be none.
     bool hasOutputArgs(const Args& args) const final { return args.size() > 2; }
@@ -181,7 +187,9 @@ static bool isValidFReadTarget(const Type& type) {
 
 class FReadFunc : public SystemSubroutine {
 public:
-    FReadFunc() : SystemSubroutine(KnownSystemName::FRead, SubroutineKind::Function) {}
+    FReadFunc() : SystemSubroutine(KnownSystemName::FRead, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return true; }
 
@@ -233,7 +241,9 @@ public:
 class RandModeFunc : public SystemSubroutine {
 public:
     RandModeFunc(KnownSystemName knownNameId) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
@@ -273,7 +283,9 @@ class DistributionFunc : public SystemSubroutine {
 public:
     DistributionFunc(KnownSystemName knownNameId, size_t minArgs, size_t maxArgs) :
         SystemSubroutine(knownNameId, SubroutineKind::Function), minArgs(minArgs),
-        maxArgs(maxArgs) {}
+        maxArgs(maxArgs) {
+        neverConstant = true;
+    }
 
     // The seed is the only output, and $random allows it to be omitted.
     bool hasOutputArgs(const Args& args) const final { return !args.empty(); }
@@ -312,7 +324,9 @@ private:
 
 class SampledFunc : public SystemSubroutine {
 public:
-    SampledFunc() : SystemSubroutine(KnownSystemName::Sampled, SubroutineKind::Function) {}
+    SampledFunc() : SystemSubroutine(KnownSystemName::Sampled, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Expression& bindArgument(size_t, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
@@ -341,7 +355,9 @@ public:
 class ValueChangeFunc : public SystemSubroutine {
 public:
     ValueChangeFunc(KnownSystemName knownNameId) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Expression& bindArgument(size_t, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
@@ -377,7 +393,9 @@ public:
 
 class PastFunc : public SystemSubroutine {
 public:
-    PastFunc() : SystemSubroutine(KnownSystemName::Past, SubroutineKind::Function) {}
+    PastFunc() : SystemSubroutine(KnownSystemName::Past, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Expression& bindArgument(size_t argIndex, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
@@ -434,7 +452,9 @@ public:
 class GlobalValueChangeFunc : public SystemSubroutine {
 public:
     GlobalValueChangeFunc(KnownSystemName knownNameId, bool isFuture) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function), isFuture(isFuture) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function), isFuture(isFuture) {
+        neverConstant = true;
+    }
 
     const Expression& bindArgument(size_t, const ASTContext& context,
                                    const ExpressionSyntax& syntax, const Args&) const final {
@@ -488,7 +508,9 @@ private:
 
 class StacktraceFunc : public SystemSubroutine {
 public:
-    StacktraceFunc() : SystemSubroutine(KnownSystemName::Stacktrace, SubroutineKind::Function) {}
+    StacktraceFunc() : SystemSubroutine(KnownSystemName::Stacktrace, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
@@ -513,8 +535,9 @@ public:
 
 class CountDriversFunc : public SystemSubroutine {
 public:
-    CountDriversFunc() :
-        SystemSubroutine(KnownSystemName::CountDrivers, SubroutineKind::Function) {}
+    CountDriversFunc() : SystemSubroutine(KnownSystemName::CountDrivers, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     // Every argument after the net is an output, and all of them are optional.
     bool hasOutputArgs(const Args& args) const final { return args.size() > 1; }
@@ -573,7 +596,9 @@ public:
 
 class GetPatternFunc : public SystemSubroutine {
 public:
-    GetPatternFunc() : SystemSubroutine(KnownSystemName::GetPattern, SubroutineKind::Function) {}
+    GetPatternFunc() : SystemSubroutine(KnownSystemName::GetPattern, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {

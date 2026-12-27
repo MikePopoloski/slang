@@ -49,6 +49,7 @@ class Symbol;
 class SystemSubroutine;
 struct AssertionInstanceDetails;
 struct ConfigRule;
+struct ConstFunctionInfo;
 struct EnumDeclaration;
 struct ResolvedConfig;
 
@@ -908,6 +909,10 @@ public:
     /// from which the call was made.
     void addConstantCall(const ConstantCallKey& key, const ConstantCallResult& result);
 
+    /// Gets the cached constant function check info for @a subroutine,
+    /// creating it if needed.
+    ConstFunctionInfo& getConstantFunctionInfo(const SubroutineSymbol& subroutine);
+
     /// @}
     /// @name Allocation functions
     /// @{
@@ -1022,10 +1027,6 @@ private:
     TypedBumpAllocator<PointerMap> pointerMapAllocator;
     TypedBumpAllocator<ConstantValue> constantAllocator;
 
-    // Memoized constant function call results; see addConstantCall.
-    struct ConstantCallCache;
-    std::unique_ptr<ConstantCallCache> constantCallCache;
-
     // Instances of all the built-in types.
     const Type* bitType;
     const Type* logicType;
@@ -1092,6 +1093,13 @@ private:
     // This is only used when creating enum types, so it lives down here.
     flat_hash_map<std::tuple<const syntax::SyntaxNode*, const Scope*>, const EnumDeclaration*>
         enumDeclarations;
+
+    // Memoized constant function call results; see addConstantCall.
+    struct ConstantCallCache;
+    std::unique_ptr<ConstantCallCache> constantCallCache;
+
+    // Cached constant function checks; see getConstantFunctionInfo.
+    flat_hash_map<const SubroutineSymbol*, ConstFunctionInfo*> constantFunctionInfos;
 
     struct SyntaxMetadata {
         const syntax::SyntaxTree* tree = nullptr;

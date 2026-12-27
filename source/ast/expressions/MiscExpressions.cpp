@@ -555,8 +555,6 @@ bool NamedValueExpression::checkConstant(EvalContext& context) const {
 
     const EvalContext::Frame& frame = context.topFrame();
     const SubroutineSymbol* subroutine = frame.subroutine;
-    if (!subroutine)
-        return true;
 
     // Constant functions have a bunch of additional restrictions. See [13.4.4]:
     // - All parameter values used within the function shall be defined before the use of
@@ -576,21 +574,22 @@ bool NamedValueExpression::checkConstant(EvalContext& context) const {
         }
     }
     else {
-        // Check whether the referenced parameter is declared prior to the invocation
-        // of the constant function. If the two locations are not in the same compilation
-        // unit, assume that it's ok. Also if the reference is via a package import
-        // that's fine too.
+        // Check that the parameter is declared before the outermost constant
+        // function call, including for references in nested calls [13.4.3]. If the
+        // two locations aren't in the same compilation unit, assume it's ok, and
+        // references through a package import are fine too.
         //
-        // For the outermost call this makes the evaluation depend on where the function
-        // was called from, which affects memoization (see CallExpression::canMemoize).
-        if (context.getCallDepth() == 1 && !symbol.getDeclaringPackage())
+        // This makes the evaluation depend on where the outermost function was
+        // called from, which affects memoization (see CallExpression::canMemoize).
+        if (!symbol.getDeclaringPackage())
             context.preventMemoization();
 
-        auto compare = symbol.isDeclaredBefore(frame.lookupLocation);
+        auto callLocation = context.outermostCallFrame()->lookupLocation;
+        auto compare = symbol.isDeclaredBefore(callLocation);
         if (!compare.value_or(true)) {
             auto scope = symbol.getParentScope();
             if (!scope || scope->asSymbol().kind != SymbolKind::Package ||
-                scope == frame.lookupLocation.getScope()) {
+                scope == callLocation.getScope()) {
 
                 auto& diag = context.addDiag(diag::ConstEvalIdUsedInCEBeforeDecl, sourceRange)
                              << symbol.name;

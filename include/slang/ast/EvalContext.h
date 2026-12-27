@@ -155,22 +155,28 @@ public:
     /// If the limit is exceeded, a diagnostic is issued and false is returned.
     [[nodiscard]] bool checkMaxValue(const ConstantValue& val, SourceRange range);
 
-    /// Returns true if the context is currently within a function call, and false if
-    /// this is a top-level expression.
-    bool inFunction() const { return !stack.empty(); }
+    /// Returns true if currently evaluating a subroutine body. A top-level
+    /// expression can still have an empty frame for its own locals, such as
+    /// a generate loop genvar.
+    bool inFunction() const { return !stack.empty() && stack.back().subroutine; }
 
     /// Indicates whether the results of evaluating expressions using this context
     /// can be cached in each expression's `constant` pointer.
     bool cacheResults() const {
-        return !inFunction() && !speculativeCallDiags && flags.has(EvalFlags::CacheResults);
+        return stack.empty() && !cachingPrevented && flags.has(EvalFlags::CacheResults);
     }
+
+    /// Prevents the result of the current top-level evaluation from being cached.
+    /// Used when a speculative evaluation gets a value that a required evaluation
+    /// would reject.
+    void preventCaching() { cachingPrevented = true; }
 
     /// If result caching is enabled, this method disables it and returns an
     /// object that when destructed will restore the previous caching mode.
     /// Otherwise does nothing.
     [[nodiscard]] auto disableCaching() {
         auto guard = ScopeGuard(
-            [this, saved = flags.has(EvalFlags::CacheResults), pushed = !inFunction()] {
+            [this, saved = flags.has(EvalFlags::CacheResults), pushed = stack.empty()] {
                 if (pushed)
                     popFrame();
 
@@ -181,7 +187,7 @@ public:
             });
 
         flags &= ~EvalFlags::CacheResults;
-        if (!inFunction())
+        if (stack.empty())
             pushEmptyFrame();
 
         return guard;
@@ -189,6 +195,15 @@ public:
 
     /// Gets the top of the call stack.
     const Frame& topFrame() const { return stack.back(); }
+
+    /// Gets the frame of the outermost subroutine call, or nullptr if there isn't one.
+    const Frame* outermostCallFrame() const {
+        for (auto& frame : stack) {
+            if (frame.subroutine)
+                return &frame;
+        }
+        return nullptr;
+    }
 
     /// If a disable statement has been evaluated, this returns a pointer to the
     /// block that should be disabled (presumed to be higher up in the stack).
@@ -267,9 +282,10 @@ private:
     bool backtraceReported = false;
     bool memoizationPrevented = false;
 
-    // Set when a speculative evaluation (one without EvalFlags::RequireConstant)
-    // issues a diagnostic from within a function call. See noteDiagIssued.
-    bool speculativeCallDiags = false;
+    // Set when the current results must not be cached, either because a
+    // speculative evaluation issued a diagnostic inside a function call
+    // (see noteDiagIssued) or because preventCaching was called.
+    bool cachingPrevented = false;
 };
 
 } // namespace slang::ast

@@ -116,7 +116,8 @@ void registerExpressions(nb::module_& m) {
         .def_prop_ro("arguments", nb::overload_cast<>(&CallExpression::arguments), byrefint)
         .def_prop_ro("isSystemCall", &CallExpression::isSystemCall)
         .def_prop_ro("subroutineName", &CallExpression::getSubroutineName)
-        .def_prop_ro("subroutineKind", &CallExpression::getSubroutineKind);
+        .def_prop_ro("subroutineKind", &CallExpression::getSubroutineKind)
+        .def_prop_ro("lookupLocation", &CallExpression::getLookupLocation);
 
     nb::class_<CallExpression::IteratorCallInfo>(callExpr, "IteratorCallInfo")
         .def_ro("iterExpr", &CallExpression::IteratorCallInfo::iterExpr, byrefint)

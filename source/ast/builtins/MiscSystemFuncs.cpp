@@ -81,7 +81,9 @@ private:
 class ValuePlusArgsFunction : public SystemSubroutine {
 public:
     ValuePlusArgsFunction() :
-        SystemSubroutine(KnownSystemName::ValuePlusArgs, SubroutineKind::Function) {}
+        SystemSubroutine(KnownSystemName::ValuePlusArgs, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return true; }
 
@@ -128,6 +130,7 @@ class ClassRandomizeFunction : public SystemSubroutine {
 public:
     ClassRandomizeFunction() :
         SystemSubroutine(KnownSystemName::Randomize, SubroutineKind::Function) {
+        neverConstant = true;
         withClauseMode = WithClauseMode::Randomize;
     }
 
@@ -230,6 +233,7 @@ class ScopeRandomizeFunction : public SystemSubroutine {
 public:
     ScopeRandomizeFunction() :
         SystemSubroutine(KnownSystemName::Randomize, SubroutineKind::Function) {
+        neverConstant = true;
         withClauseMode = WithClauseMode::Randomize;
     }
 
@@ -300,7 +304,9 @@ public:
 class GlobalClockFunction : public SystemSubroutine {
 public:
     GlobalClockFunction() :
-        SystemSubroutine(KnownSystemName::GlobalClock, SubroutineKind::Function) {}
+        SystemSubroutine(KnownSystemName::GlobalClock, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
@@ -335,7 +341,9 @@ public:
 class InferredValueFunction : public SystemSubroutine {
 public:
     InferredValueFunction(KnownSystemName knownNameId, bool isClockFunc) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function), isClockFunc(isClockFunc) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function), isClockFunc(isClockFunc) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
@@ -395,7 +403,9 @@ public:
     bool isMatched;
 
     SequenceMethod(KnownSystemName knownNameId, bool isMatched) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function), isMatched(isMatched) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function), isMatched(isMatched) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {
@@ -583,7 +593,9 @@ private:
 // converts it to the time unit of the calling module [D.10].
 class ScaleFunction : public SystemSubroutine {
 public:
-    ScaleFunction() : SystemSubroutine(KnownSystemName::Scale, SubroutineKind::Function) {}
+    ScaleFunction() : SystemSubroutine(KnownSystemName::Scale, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
                                const Expression*) const final {

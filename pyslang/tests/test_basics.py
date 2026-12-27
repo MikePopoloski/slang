@@ -13,6 +13,7 @@ from pyslang.ast import (
     DelayControl,
     DriveStrength,
     EvalContext,
+    EvalFlags,
     Lookup,
     LookupLocation,
     Scope,
@@ -297,6 +298,20 @@ endmodule
     ec.preventMemoization()
     assert ec.takeMemoizationPrevented()
     assert not ec.takeMemoizationPrevented()
+
+    assert not ec.inFunction
+    assert ec.outermostCallFrame is None
+
+    ec = EvalContext(m.body, EvalFlags.CacheResults | EvalFlags.RequireConstant)
+    assert ec.cacheResults
+    ec.preventCaching()
+    assert not ec.cacheResults
+
+    call = m.body.find("P").initializer
+    assert call.lookupLocation.scope is not None
+
+    assert compilation.getSystemSubroutine("$random").neverConstant
+    assert not compilation.getSystemSubroutine("$clog2").neverConstant
 
 
 def test_drive_and_charge_strengths():

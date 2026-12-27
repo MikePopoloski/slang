@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/statements/MiscStatements.h"
 
+#include "../ConstEvalChecks.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
@@ -187,8 +189,7 @@ Statement& ExpressionStatement::fromSyntax(Compilation& compilation,
 
 ER ExpressionStatement::evalImpl(EvalContext& context) const {
     // Skip system task invocations.
-    if (expr.kind == ExpressionKind::Call && expr.as<CallExpression>().isSystemCall() &&
-        expr.as<CallExpression>().getSubroutineKind() == SubroutineKind::Task) {
+    if (ConstEvalChecks::isIgnoredStatement(*this)) {
         context.addDiag(diag::ConstSysTaskIgnored, expr.sourceRange)
             << expr.as<CallExpression>().getSubroutineName();
         return ER::Success;

@@ -402,7 +402,7 @@ const Expression* FormalArgumentSymbol::getDefaultValue() const {
                 // const class properties), so this is a downgradable error.
                 EvalContext evalCtx(context, EvalFlags::CacheResults | EvalFlags::RequireConstant);
                 if (defaultVal->eval(evalCtx))
-                    evalCtx.reportWarnings();
+                    evalCtx.reportAllDiags();
                 else
                     context.addDiag(diag::IfaceMethodDefaultNotConst, defaultVal->sourceRange)
                         << name;

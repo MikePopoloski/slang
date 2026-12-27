@@ -27,6 +27,7 @@ public:
                            const std::vector<const Type*>& argTypes = {}) :
         SystemSubroutine(knownNameId, SubroutineKind::Function), argTypes(argTypes),
         returnType(&returnType), nameOrHierIndex(nameOrHierIndex), requiredArgs(requiredArgs) {
+        neverConstant = true;
         SLANG_ASSERT(requiredArgs <= argTypes.size());
         SLANG_ASSERT(nameOrHierIndex <= argTypes.size());
         SLANG_ASSERT(requiredArgs > nameOrHierIndex);

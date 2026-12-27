@@ -4136,6 +4136,95 @@ endmodule
     CHECK(param("p2::E").bad());
 }
 
+TEST_CASE("Call path notes for parameters declared after the call in untaken branches") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int bad = s(1);
+    localparam int W = 8;
+    function automatic int g3(); return W; endfunction
+    function automatic int g2(); return g3(); endfunction
+    function automatic int s(int a); if (a > 5) return g2(); return a; endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalIdUsedInCEBeforeDecl);
+
+    SmallVector<std::string> calls;
+    for (auto& note : diags[0].notes) {
+        if (note.code == diag::NoteInCallTo)
+            calls.push_back(std::get<std::string>(note.args[0]));
+    }
+    CHECK(calls == SmallVector<std::string>{"g3", "g2", "s(1)"});
+}
+
+TEST_CASE("Parameters in nested constant function calls are ordered against the outermost call") {
+    // Parameters used in nested calls must be declared before
+    // the outermost call [13.4.3].
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int bad1 = f();
+    localparam int bad2 = s(1);
+    localparam int W = 8;
+    function automatic int g();
+        int s = 0;
+        for (int i = 0; i < 100; i++) s += W;
+        return s;
+    endfunction
+    function automatic int f(); return g(); endfunction
+    function automatic int g2(); return W; endfunction
+    function automatic int s(int a); if (a > 5) return g2(); return a; endfunction
+    localparam int ok1 = f();
+    localparam int ok2 = s(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // Evaluate the valid calls first so that memoizing them would
+    // cause the invalid calls to be skipped.
+    auto param = [&](std::string_view path) -> const ConstantValue& {
+        return compilation.getRoot().lookupName(path)->as<ParameterSymbol>().getValue();
+    };
+    CHECK(param("m.ok1").integer() == 800);
+    CHECK(param("m.ok2").integer() == 1);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ConstEvalIdUsedInCEBeforeDecl);
+    CHECK(diags[1].code == diag::ConstEvalIdUsedInCEBeforeDecl);
+    CHECK(param("m.bad1").bad());
+
+    // The call to g2 doesn't run, so it's reported but bad2 still gets a value.
+    CHECK(param("m.bad2").integer() == 1);
+
+    // The nested call itself is before the parameter, but the outermost call isn't.
+    auto tree2 = SyntaxTree::fromText(R"(
+module n;
+    function automatic int g(); return W; endfunction
+    function automatic int f(); return g(); endfunction
+    function automatic int s(int a); if (a > 5) return g(); return a; endfunction
+    localparam int W = 8;
+    localparam int ok1 = f();
+    localparam int ok2 = s(1);
+endmodule
+)");
+
+    CompilationOptions options;
+    options.flags |= CompilationFlags::AllowUseBeforeDeclare;
+    Compilation compilation2(options);
+    compilation2.addSyntaxTree(tree2);
+    CHECK(compilation2.getAllDiagnostics().empty());
+    auto& n = compilation2.getRoot().lookupName<InstanceSymbol>("n").body;
+    CHECK(n.find<ParameterSymbol>("ok1").getValue().integer() == 8);
+    CHECK(n.find<ParameterSymbol>("ok2").getValue().integer() == 1);
+}
+
 TEST_CASE("Memoized constant function calls with aggregate arguments") {
     auto tree = SyntaxTree::fromText(R"(
 package p;

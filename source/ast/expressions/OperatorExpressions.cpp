@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/expressions/OperatorExpressions.h"
 
+#include "../ConstEvalChecks.h"
+
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Bitstream.h"
 #include "slang/ast/Compilation.h"
@@ -1468,21 +1470,28 @@ ConstantValue BinaryExpression::evalImpl(EvalContext& context) const {
     // Handle short-circuiting operators up front, as we need to avoid
     // evaluating the rhs entirely in those cases.
     if (OpInfo::isShortCircuit(op)) {
+        std::optional<bool> result;
         switch (op) {
             case BinaryOperator::LogicalOr:
                 if (cvl.isTrue())
-                    return SVInt(true);
+                    result = true;
                 break;
             case BinaryOperator::LogicalAnd:
                 if (cvl.isFalse())
-                    return SVInt(false);
+                    result = false;
                 break;
             case BinaryOperator::LogicalImplication:
                 if (cvl.isFalse())
-                    return SVInt(true);
+                    result = true;
                 break;
             default:
                 SLANG_UNREACHABLE;
+        }
+
+        if (result) {
+            // The short-circuited operand must still be a constant expression.
+            ConstEvalChecks::checkSkippedOperand(context, right());
+            return SVInt(*result);
         }
     }
 
@@ -1768,7 +1777,9 @@ bool ConditionalExpression::isEquivalentImpl(const ConditionalExpression& rhs) c
 
 ConstantValue ConditionalExpression::evalImpl(EvalContext& context) const {
     ConstantValue cp;
+    size_t numEvaluated = 0;
     for (auto& cond : conditions) {
+        numEvaluated++;
         cp = cond.expr->eval(context);
         if (cp.bad())
             return nullptr;
@@ -1781,6 +1792,14 @@ ConstantValue ConditionalExpression::evalImpl(EvalContext& context) const {
 
         if (!cp.isTrue())
             break;
+    }
+
+    // Conditions after the first false one aren't evaluated,
+    // but they must still be constant expressions.
+    for (auto& cond : conditions.subspan(numEvaluated)) {
+        ConstEvalChecks::checkSkippedOperand(context, *cond.expr);
+        if (cond.pattern)
+            ConstEvalChecks::checkSkippedOperand(context, *cond.pattern);
     }
 
     // When the conditional predicate is unknown, there are rules to combine both sides
@@ -1845,6 +1864,10 @@ ConstantValue ConditionalExpression::evalImpl(EvalContext& context) const {
 
         return type->getDefaultValue();
     }
+
+    // The other branch must still be a constant expression. Its pattern
+    // variables are allowed even though they have no values.
+    ConstEvalChecks::checkSkippedOperand(context, cp.isTrue() ? right() : left());
 
     if (cp.isTrue())
         return left().eval(context);
@@ -2447,6 +2470,10 @@ Expression& ReplicationExpression::fromSyntax(Compilation& compilation,
     };
 
     // If the multiplier isn't constant this must be a string replication.
+    // Violations in short-circuited code and untaken branches go into evalCtx,
+    // which is only reported on failure, so they're ignored here. This is more
+    // permissive than it should be (e.g. `{(1 ? 2 : f()) {"ab"}}` with a
+    // non-constant f is a vector replication, not a string one) but that's fine.
     EvalContext evalCtx(context, EvalFlags::CacheResults | EvalFlags::RequireConstant);
     if (ConstantValue leftVal = left.eval(evalCtx); !leftVal) {
         // Parameters in an uninstantiated body don't have values, so a multiplier

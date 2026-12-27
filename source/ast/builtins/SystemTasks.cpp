@@ -26,7 +26,9 @@ using namespace syntax;
 class SystemTaskBase : public SystemSubroutine {
 public:
     explicit SystemTaskBase(KnownSystemName knownNameId) :
-        SystemSubroutine(knownNameId, SubroutineKind::Task) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Task) {
+        neverConstant = true;
+    }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
                        const CallExpression::SystemCallInfo&) const final {
@@ -40,7 +42,9 @@ public:
     SimpleSystemTask(KnownSystemName knownNameId, const Type& returnType, size_t requiredArgs = 0,
                      const std::vector<const Type*>& argTypes = {}) :
         SimpleSystemSubroutine(knownNameId, SubroutineKind::Task, requiredArgs, argTypes,
-                               returnType, false) {}
+                               returnType, false) {
+        neverConstant = true;
+    }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
                        const CallExpression::SystemCallInfo&) const final {
@@ -706,7 +710,9 @@ public:
     StochasticTask(KnownSystemName knownNameId, SubroutineKind subroutineKind, size_t inputArgs,
                    size_t outputArgs) :
         SystemSubroutine(knownNameId, subroutineKind), inputArgs(inputArgs),
-        outputArgs(outputArgs) {}
+        outputArgs(outputArgs) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return outputArgs > 0; }
 

@@ -1816,3 +1816,40 @@ endconfig
     CHECK(root.lookupName<ParameterSymbol>("top.a3.W").getValue().integer() == 9);
     CHECK(root.lookupName<ParameterSymbol>("top.a4.W").getValue().integer() == 5);
 }
+
+TEST_CASE("Config parameter override rules apply to skipped operands") {
+    auto tree = SyntaxTree::fromText(R"(
+package pk;
+    function automatic int f(int x); return x + 1; endfunction
+endpackage
+
+module adder #(parameter W = 8) ();
+endmodule
+
+module top;
+    localparam int P = 4;
+    adder a1 ();
+    adder a2 ();
+endmodule
+
+config cfg;
+    design top;
+    instance top.a1 use #(.W(0 ? top.P : 3));
+    instance top.a2 use #(.W(1 || pk::f(3) > 0));
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // Hierarchical references are allowed in parameter overrides, even when
+    // skipped, but calls to user-defined functions are not.
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalConfigParamFunction);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.a1.W").getValue().integer() == 3);
+}

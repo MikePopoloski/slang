@@ -30,7 +30,7 @@ void EvalContext::reset() {
     disableRange = {};
     backtraceReported = false;
     memoizationPrevented = false;
-    speculativeCallDiags = false;
+    cachingPrevented = false;
 }
 
 ConstantValue* EvalContext::createLocal(const ValueSymbol* symbol, ConstantValue value) {
@@ -173,8 +173,8 @@ void EvalContext::noteDiagIssued() {
     // caching is the only point at which a speculative evaluation reports its
     // warnings, and a cached value would also prevent a later required
     // evaluation of the same expression from issuing those diagnostics.
-    if (!flags.has(EvalFlags::RequireConstant) && !stack.empty() && stack.back().subroutine)
-        speculativeCallDiags = true;
+    if (!flags.has(EvalFlags::RequireConstant) && inFunction())
+        cachingPrevented = true;
 }
 
 Diagnostic& EvalContext::addDiag(DiagCode code, SourceLocation location) {

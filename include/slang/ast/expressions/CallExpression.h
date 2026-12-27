@@ -78,6 +78,10 @@ public:
     /// @returns the arguments to the call.
     std::span<const Expression* const> arguments() const { return arguments_; }
 
+    /// @returns the lookup location of the call site, which constant
+    /// evaluation uses for the call.
+    LookupLocation getLookupLocation() const { return lookupLocation; }
+
     /// @returns the arguments to the call.
     std::span<const Expression*> arguments() { return arguments_; }
 
@@ -187,6 +191,8 @@ private:
     bool canMemoize(const EvalContext& context) const;
     bool evalDefaultArgs(EvalContext& context, const SubroutineSymbol& symbol,
                          std::span<ConstantValue> args) const;
+    ConstantValue evalUserCall(EvalContext& context, const SubroutineSymbol& symbol,
+                               std::span<const ConstantValue> args) const;
     ConstantValue invokeSubroutine(EvalContext& context, const SubroutineSymbol& symbol,
                                    std::span<const ConstantValue> args) const;
 

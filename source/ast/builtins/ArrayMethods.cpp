@@ -762,7 +762,9 @@ public:
 class AssocArrayTraversalMethod : public SystemSubroutine {
 public:
     explicit AssocArrayTraversalMethod(KnownSystemName knownNameId) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function) {}
+        SystemSubroutine(knownNameId, SubroutineKind::Function) {
+        neverConstant = true;
+    }
 
     bool hasOutputArgs(const Args&) const final { return true; }
 

@@ -1203,3 +1203,526 @@ endmodule
     CHECK(diags[2].notes[0].code == diag::NotePreviousDefinition);
     CHECK(diags[2].location > diags[2].notes[0].location);
 }
+
+TEST_CASE("Constant function rules apply to untaken branches") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int g = 1;
+    function int nc(int a); return a + g; endfunction
+
+    function automatic int f1(int a); if (a > 5) return a + g; return a; endfunction
+    function automatic int f2(int a); if (a > 5) return a + m.g; return a; endfunction
+    function automatic int f3(int a); if (a > 5) return nc(a); return a; endfunction
+    function automatic int f4(int a); if (a > 5) g = a; return a; endfunction
+
+    // Allowed: parameters, locals, system calls, ignored system tasks,
+    // recursion, and default values bound in the callee.
+    localparam int L = 2;
+    function automatic int fact(int n); return n <= 1 ? 1 : n * fact(n - 1); endfunction
+    function automatic int dflt(int a, int b = a + 1); return a + b; endfunction
+    function automatic int ok(int a);
+        int sum = L;
+        for (int i = 0; i < 2; i++) sum += i;
+        if (a > 5) begin
+            $display("%0d", g);
+            sum += $bits(g) + fact(a) + dflt(a);
+        end
+        return sum;
+    endfunction
+
+    localparam int p1 = f1(1);
+    localparam int p2 = f2(1);
+    localparam int p3 = f3(1);
+    localparam int p4 = f4(1);
+    localparam int p5 = ok(1);
+
+    // Calls that don't need to be constant are still evaluated where possible.
+    wire [31:0] w = f1(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[1].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[2].code == diag::ConstEvalHierarchicalName);
+    CHECK(diags[3].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+
+    // The problem in nc (reached from f3) is reported with
+    // a note for the call to nc and one for the call to f3.
+    REQUIRE(diags[0].notes.size() == 3);
+    CHECK(diags[0].notes[0].code == diag::NoteInCallTo);
+    CHECK(diags[0].notes[1].code == diag::NoteInCallTo);
+    CHECK(diags[0].notes[2].code == diag::NoteDeclarationHere);
+
+    auto& w = compilation.getRoot().lookupName<NetSymbol>("m.w");
+    CHECK(w.getInitializer()->getConstant() == nullptr);
+}
+
+TEST_CASE("Operands skipped by short-circuiting must still be constant") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic v;
+    localparam int p1 = 1 || v;
+    localparam int p2 = 0 && v;
+    localparam int p3 = 0 -> v;
+    localparam int p4 = 1 ? 2 : v;
+    localparam int p5 = 0 ? v : 2;
+    localparam int p6 = 1 || 0;
+    localparam int p7 = 0 ? 1 : 2;
+
+    // Conditions after a false one are skipped, as are branches guarded by patterns.
+    localparam int p8 = 0 &&& v ? 1 : 2;
+    localparam int p9 = 3 matches 3 ? 1 : v;
+    localparam int p10 = 3 matches .x ? x : 2;
+
+    for (genvar i = 0; i < 2 && (i < 10 || v); i++) begin : g end
+
+    // Expressions that don't need to be constant are fine.
+    wire w = 1 || v;
+    always_comb if (0 && v) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 8);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::ConstEvalNonConstVariable);
+
+    auto& p10 = compilation.getRoot().lookupName<ParameterSymbol>("m.p10");
+    CHECK(p10.getValue().integer() == 3);
+}
+
+TEST_CASE("Constant function checks of mutually recursive functions don't depend on order") {
+    // fb is checked while fa is on the stack, so fb can't be marked clean until
+    // fa is. The first wire only evaluates fa speculatively, which shouldn't hide
+    // the error from the later required call to fb.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int g;
+    function automatic int fa(int n); if (n > 100) return fb(n); if (n > 200) return g; return n; endfunction
+    function automatic int fb(int n); if (n > 1000) return fa(n); return fc(n); endfunction
+    function automatic int fc(int n); if (n > 1000) return fb(n); return n; endfunction
+    wire [31:0] w = fa(1);
+    localparam int q = fc(1);
+
+    // A clean recursive cycle is fine no matter which function is called first.
+    function automatic int ca(int n); if (n > 1) return cb(n - 1); return n; endfunction
+    function automatic int cb(int n); if (n > 1) return ca(n - 1); return cc(n); endfunction
+    function automatic int cc(int n); if (n > 1) return cb(n - 1); return n; endfunction
+    localparam int r1 = ca(5);
+    localparam int r2 = cc(1);
+    localparam int r3 = cb(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+}
+
+TEST_CASE("Constant function rules apply to default values of calls that aren't executed") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int g;
+    function automatic int inner(int a, int b = g); return a + b; endfunction
+    function automatic int outer(int a); if (a > 5) return inner(a); return a; endfunction
+    function automatic int outer2(int a); if (a > 5) return inner(a, 1); return a; endfunction
+    localparam int p1 = outer(1);
+    localparam int p2 = outer2(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    REQUIRE(diags[0].notes.size() == 3);
+    CHECK(diags[0].notes[0].code == diag::NoteInCallTo);
+    CHECK(diags[0].notes[1].code == diag::NoteInCallTo);
+}
+
+TEST_CASE("Constant function rules apply to default values of the outermost call") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int g;
+    function automatic int h(int x); if (x > 5) return g; return x; endfunction
+    function automatic int d1(int a, int b = h(a)); return a + b; endfunction
+    function automatic int d2(int a, int b = (a > 5 ? g : 0)); return a + b; endfunction
+    localparam int p1 = d1(1);
+    localparam int p2 = d2(1);
+    localparam int p3 = d2(1, 2);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[1].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+
+    auto& p3 = compilation.getRoot().lookupName<ParameterSymbol>("m.p3");
+    CHECK(p3.getValue().integer() == 3);
+}
+
+TEST_CASE("Constant function call and value rules apply to untaken branches") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    int x;
+    function int get(); return x; endfunction
+endclass
+
+module m;
+    import "DPI-C" function int dpi(int a);
+    function automatic int outArg(int a, output int b); b = a; return a; endfunction
+
+    function automatic int f1(int a); if (a > 5) return dpi(a); return a; endfunction
+    function automatic int f2(int a); int t; if (a > 5) return outArg(a, t); return a; endfunction
+    function automatic int f3(int a); if (a > 5) return $random; return a; endfunction
+    function automatic int f4(int a); C c; if (a > 5) c = null; return a; endfunction
+    function automatic int f5(int a); C c; if (a > 5) return c.get(); return a; endfunction
+    specify specparam sp = 1; endspecify
+    function automatic int f6(int a); if (a > 5) return sp; return a; endfunction
+
+    localparam int p1 = f1(1);
+    localparam int p2 = f2(1);
+    localparam int p3 = f3(1);
+    localparam int p4 = f4(1);
+    localparam int p5 = f5(1);
+    localparam int p6 = f6(1);
+    localparam int p7 = f7(1);
+    localparam int p8 = 1 || sp;
+    localparam int LATE = 3;
+    function automatic int f7(int a); if (a > 5) return LATE; return a; endfunction
+
+    // The parameter is declared before this call, and system
+    // tasks are ignored, so these are fine.
+    localparam int ok1 = f7(1);
+    function automatic int f8(int a); if (a > 5) $display("%0d", a); return a; endfunction
+    localparam int ok2 = f8(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 8);
+    CHECK(diags[0].code == diag::ConstEvalDPINotConstant);
+    CHECK(diags[1].code == diag::ConstEvalFunctionArgDirection);
+    CHECK(diags[2].code == diag::SysFuncNotConst);
+    CHECK(diags[3].code == diag::ConstEvalClassType);
+    CHECK(diags[4].code == diag::ConstEvalClassType);
+    CHECK(diags[5].code == diag::SpecparamInConstant);
+    CHECK(diags[6].code == diag::SpecparamInConstant);
+    CHECK(diags[7].code == diag::ConstEvalIdUsedInCEBeforeDecl);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.ok1").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("m.ok2").getValue().integer() == 1);
+}
+
+TEST_CASE("Constant function rules in unexecuted code: system calls, statements, caching") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    function int get(); return 1; endfunction
+endclass
+
+module m;
+    int v;
+    int g;
+    event e;
+    localparam int U[3] = '{1, 2, 3};
+
+    // Evaluated speculatively first, as the condition of a conditional
+    // operator, within an array method's 'with' clause.
+    function automatic int f1(int a); if (a > 5) return a + g; return a; endfunction
+    localparam int p1 = (U.sum() with (f1(item))) != 0 ? 1 : 2;
+
+    // Arguments of system calls that are evaluated.
+    function automatic int f2(int a); if (a > 5) return $signed(v); return a; endfunction
+    localparam int p2 = f2(1);
+    localparam bit p3 = 1'b1 || $clog2(v) != 0;
+
+    // Statements that always fail evaluation.
+    function automatic int f4(int a); if (a > 5) -> e; return a; endfunction
+    localparam int p4 = f4(1);
+    function automatic int f5(int a); if (a > 5) fork g = 1; join_none return a; endfunction
+    localparam int p5 = f5(1);
+    function automatic int f6(int a); if (a > 5) g <= 1; return a; endfunction
+    localparam int p6 = f6(1);
+
+    // A call through a class handle returned by a function.
+    function automatic C mk(); return null; endfunction
+    localparam int p7 = mk().get();
+
+    // Built-in methods can be called on local variables, unevaluated arguments
+    // aren't checked, and system tasks are ignored even where they are
+    // implemented as functions.
+    function automatic int ok(int a);
+        int q[$]; int aa[int]; int k;
+        if (a > 5) begin
+            q.shuffle();
+            void'(aa.first(k));
+            $fflush;
+            return $bits(v);
+        end
+        return a;
+    endfunction
+    localparam int ok1 = ok(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[1].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[2].code == diag::ConstEvalNonConstVariable);
+    CHECK(diags[3].code == diag::ConstEvalTimedStmtNotConst);
+    CHECK(diags[4].code == diag::ConstEvalParallelBlockNotConst);
+    CHECK(diags[5].code == diag::ConstEvalTimedStmtNotConst);
+    CHECK(diags[6].code == diag::ConstEvalClassType);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.ok1").getValue().integer() == 1);
+}
+
+TEST_CASE("Constant function rules in unexecuted code: members of locals, bodies being bound") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int q[$]; int aa[int]; } s_t;
+    function automatic int f1(int n);
+        s_t s[2]; int k;
+        if (n > 100) begin
+            void'(s[0].aa.first(k));
+            s[1].q.shuffle();
+        end
+        return n;
+    endfunction
+    localparam int P1 = f1(1);
+
+    // f's body is being bound when g(4) is evaluated, so f can't be checked
+    // then. That shouldn't cache g as clean for the call from P2.
+    int state;
+    function automatic int g(int n);
+        if (n > 100) return f(n);
+        return n;
+    endfunction
+    function automatic int f(int n);
+        int x[g(4)];
+        x[0] = state;
+        return x[0];
+    endfunction
+    localparam int P2 = g(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+}
+
+TEST_CASE("Constant function rules in unexecuted code: long call chains") {
+    std::string text = "module m;\n";
+    for (int i = 0; i < 1000; i++) {
+        text += fmt::format("function automatic int f{}(int a); if (a > 5) return f{}(a); "
+                            "return a; endfunction\n",
+                            i, i + 1);
+    }
+    text += "function automatic int f1000(int a); return a; endfunction\n";
+    text += "localparam int P = f0(1);\nendmodule\n";
+
+    Compilation compilation;
+    compilation.addSyntaxTree(SyntaxTree::fromText(text));
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Functions reached only from unexecuted code can't use the parameter being computed") {
+    // Checking f (called from g) needs P while P is being computed. That's a
+    // cycle even though the call to f never runs; other tools agree [13.4.3].
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int g(int n);
+        if (n > 100) return f(n);
+        return n;
+    endfunction
+    localparam int P = g(4);
+    typedef logic [P-1:0] t;
+    function automatic int f(int n);
+        t x;
+        x = t'(n);
+        return int'(x);
+    endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalParamCycle);
+}
+
+TEST_CASE("Constant function checks for calls bound in another scope") {
+    // The calls are checked from where the let and sequence were declared.
+    auto check = [](std::string_view decl, std::string_view use) {
+        auto tree = SyntaxTree::fromText(fmt::format(R"(
+module m(input clk, a, b);
+    int v;
+    {}
+    {}
+    function automatic int f(int n);
+        return v;
+    endfunction
+endmodule
+)",
+                                                     decl, use));
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+        return diags[0].notes;
+    };
+
+    check("let L(x) = 1 ? x : f(x);", "localparam int P = L(3);");
+
+    // The diagnostic from the sequence still says where it was expanded.
+    auto notes = check("sequence s(int n); a ##n b; endsequence",
+                       "assert property (@(posedge clk) s(1 ? 2 : f(1)));");
+    REQUIRE(!notes.empty());
+    CHECK(notes.back().code == diag::NoteWhileExpanding);
+}
+
+TEST_CASE("Replication count probe ignores violations in unexecuted code") {
+    // f isn't a constant function, so strictly the first replication should be
+    // a string replication and the second an error. The probe that decides
+    // ignores violations in the untaken branch though, so both are treated as
+    // constant replications.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int v;
+    function automatic int f(int n);
+        return v;
+    endfunction
+    localparam int P = {(1 ? 2 : f(1)) {1'b1}};
+    initial begin
+        string s;
+        s = {(1 ? 2 : f(1)) {"ab"}};
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Replication count probe with functions that need the parameter being computed") {
+    // Checking f's body needs P, which is being computed.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam int P = {(1 ? 2 : f(1)) {1'b1}};
+    function automatic int f(int n);
+        logic [P:0] x;
+        x = '0;
+        return n;
+    endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalParamCycle);
+}
+
+TEST_CASE("Replication count probe inside a recursive function") {
+    // h's body is still being bound, so it can't be checked from there;
+    // the outermost call checks it instead.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic logic [15:0] h(int n);
+        logic [15:0] y;
+        y = {(1 ? 2 : h(0)) {"a"}};
+        return y;
+    endfunction
+    localparam logic [15:0] Q = h(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Replication with a runtime count ignores functions it skips") {
+    // The count isn't constant because of n, so this is a string replication
+    // and f's body doesn't need to follow the constant function rules.
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter bit P = 1);
+    int v, n;
+    initial begin
+        string s;
+        s = {(P ? n : f(1)) {"ab"}};
+        s = {((1 ? 2 : f(1)) + n) {"ab"}};
+    end
+    function automatic int f(int k); return v; endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Constant function checks in uninstantiated generate blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter bit EN = 0);
+    int v;
+    let L(x) = 1 ? x : f(x);
+    if (EN) begin : g
+        localparam int P = L(3);
+    end
+    function automatic int f(int n); return v; endfunction
+endmodule
+
+module top;
+    m #(1) u1();
+    m #(0) u2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstEvalFunctionIdentifiersMustBeLocal);
+    CHECK(diags[0].symbol);
+    CHECK(diags[0].symbol->getHierarchicalPath() == "top.u1");
+}

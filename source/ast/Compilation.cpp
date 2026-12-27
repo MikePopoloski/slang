@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/Compilation.h"
 
+#include "ConstEvalChecks.h"
 #include "ElabVisitors.h"
 #include "builtins/Builtins.h"
 #include <fmt/format.h>
@@ -1943,6 +1944,14 @@ void Compilation::addConstantCall(const ConstantCallKey& key, const ConstantCall
     auto& cache = *constantCallCache;
     if (cache.map.size() < ConstantCallCache::MaxEntries)
         cache.map.try_emplace(ConstantCallCache::StoredKey(key), result);
+}
+
+ConstFunctionInfo& Compilation::getConstantFunctionInfo(const SubroutineSymbol& subroutine) {
+    SLANG_ASSERT(!isFrozen());
+    auto [it, inserted] = constantFunctionInfos.try_emplace(&subroutine, nullptr);
+    if (inserted)
+        it->second = emplace<ConstFunctionInfo>();
+    return *it->second;
 }
 
 static bool shouldReportUninstantiatedDiag(const DiagCode& code) {

@@ -50,6 +50,11 @@ public:
     /// is then required to be a modifiable lvalue and is treated as passed by reference.
     bool modifiesFirstArg = false;
 
+    /// True if this subroutine can never be called in a constant expression.
+    /// Used to reject calls in code that constant evaluation doesn't run, such
+    /// as an untaken if branch in a constant function.
+    bool neverConstant = false;
+
     /// Possible ways in which the subroutine may use a `with` clause.
     enum class WithClauseMode {
         /// The subroutine does not use a `with` clause.
@@ -197,13 +202,17 @@ public:
     NonConstantFunction(const std::string& name, const Type& returnType, size_t requiredArgs = 0,
                         const std::vector<const Type*>& argTypes = {}, bool isMethod = false) :
         SimpleSystemSubroutine(name, SubroutineKind::Function, requiredArgs, argTypes, returnType,
-                               isMethod) {}
+                               isMethod) {
+        neverConstant = true;
+    }
 
     NonConstantFunction(KnownSystemName knownNameId, const Type& returnType,
                         size_t requiredArgs = 0, const std::vector<const Type*>& argTypes = {},
                         bool isMethod = false) :
         SimpleSystemSubroutine(knownNameId, SubroutineKind::Function, requiredArgs, argTypes,
-                               returnType, isMethod) {}
+                               returnType, isMethod) {
+        neverConstant = true;
+    }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
                        const CallExpression::SystemCallInfo&) const final {

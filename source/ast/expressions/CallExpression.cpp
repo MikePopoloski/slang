@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/ast/expressions/CallExpression.h"
 
+#include "../ConstEvalChecks.h"
+
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Constraints.h"
 #include "slang/ast/EvalContext.h"
@@ -762,10 +764,11 @@ Expression& CallExpression::createSystemCall(
 }
 
 ConstantValue CallExpression::evalImpl(EvalContext& context) const {
-    // If thisClass() is set call eval on it to be sure an error is issued.
+    // Calls through a class handle are never constant. Evaluating the handle
+    // usually reports this, but not when the handle comes from a function call.
     if (thisClass()) {
-        auto cv = thisClass()->eval(context);
-        SLANG_ASSERT(!cv);
+        if (thisClass()->eval(context))
+            context.addDiag(diag::ConstEvalClassType, thisClass()->sourceRange);
         return nullptr;
     }
 
@@ -825,6 +828,19 @@ ConstantValue CallExpression::evalImpl(EvalContext& context) const {
     if (hasDefaults && !evalDefaultArgs(context, symbol, args))
         return nullptr;
 
+    auto result = evalUserCall(context, symbol, args);
+
+    // Evaluation only enforces the constant function rules on code that runs,
+    // so check the rest of the function now. Only outermost calls need this;
+    // it covers all callees.
+    if (result && !context.inFunction())
+        ConstEvalChecks::checkFunction(context, symbol, args, *this, lookupLocation);
+
+    return result;
+}
+
+ConstantValue CallExpression::evalUserCall(EvalContext& context, const SubroutineSymbol& symbol,
+                                           std::span<const ConstantValue> args) const {
     if (!canMemoize(context))
         return invokeSubroutine(context, symbol, args);
 
@@ -871,7 +887,7 @@ bool CallExpression::canMemoize(const EvalContext& context) const {
     // on the state of the call stack (e.g. its depth) and on the queue target or
     // lvalues of the expression being evaluated. Scripts are excluded because they
     // skip the constant function checks that the reasoning below relies on.
-    if (context.inFunction() || context.getQueueTarget() || context.getTopLValue() ||
+    if (context.getCallDepth() > 0 || context.getQueueTarget() || context.getTopLValue() ||
         context.flags.has(EvalFlags::IsScript)) {
         return false;
     }
@@ -1028,38 +1044,10 @@ bool CallExpression::checkConstant(EvalContext& context, const SubroutineSymbol&
     if (context.flags.has(EvalFlags::IsScript))
         return true;
 
-    if (subroutine.subroutineKind == SubroutineKind::Task) {
-        context.addDiag(diag::ConstEvalTaskNotConstant, range);
-        return false;
-    }
-
-    if (subroutine.flags.has(MethodFlags::DPIImport)) {
-        context.addDiag(diag::ConstEvalDPINotConstant, range);
-        return false;
-    }
-
-    if (subroutine.flags.has(MethodFlags::Virtual | MethodFlags::Pure | MethodFlags::Constructor)) {
-        context.addDiag(diag::ConstEvalMethodNotConstant, range);
-        return false;
-    }
-
-    if (subroutine.flags.has(MethodFlags::BuiltIn | MethodFlags::InterfaceExtern |
-                             MethodFlags::ModportExport | MethodFlags::ModportImport)) {
-        context.addDiag(diag::ConstEvalSubroutineNotConstant, range) << subroutine.name;
-        return false;
-    }
-
-    for (auto arg : subroutine.getArguments()) {
-        if (arg->direction != ArgumentDirection::In) {
-            context.addDiag(diag::ConstEvalFunctionArgDirection, range);
-            return false;
-        }
-    }
-
-    auto scope = subroutine.getParentScope();
-    SLANG_ASSERT(scope);
-    if (scope->asSymbol().kind == SymbolKind::GenerateBlock) {
-        context.addDiag(diag::ConstEvalFunctionInsideGenerate, range);
+    if (auto code = ConstEvalChecks::getCallRestriction(subroutine)) {
+        auto& diag = context.addDiag(code, range);
+        if (code == diag::ConstEvalSubroutineNotConstant)
+            diag << subroutine.name;
         return false;
     }
 

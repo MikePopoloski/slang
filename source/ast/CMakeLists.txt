@@ -55,6 +55,7 @@ target_sources(
           ASTSerializer.cpp
           Bitstream.cpp
           Compilation.cpp
+          ConstEvalChecks.cpp
           Constraints.cpp
           DefParamResolver.cpp
           EvalContext.cpp
