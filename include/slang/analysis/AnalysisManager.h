@@ -223,6 +223,10 @@ private:
         // (e.g. unknown modules), which may or may not drive them.
         flat_hash_set<const ast::ValueSymbol*> unknownPortConns;
 
+        // Number of diagnostics from the parallel analysis phase. These come
+        // before any issued afterward.
+        size_t numParallelDiags = 0;
+
         WorkerState(AnalysisManager& manager) : context(manager), driverAlloc(context.alloc) {}
     };
 

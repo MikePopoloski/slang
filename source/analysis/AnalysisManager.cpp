@@ -15,6 +15,8 @@
 #include "slang/analysis/DataFlowAnalysis.h"
 #include "slang/ast/ASTDiagMap.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/symbols/CheckerSymbols.h"
+#include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/text/SourceManager.h"
 
 namespace slang::analysis {
@@ -95,6 +97,9 @@ void AnalysisManager::analyze(const Compilation& compilation) {
     for (auto instance : root.topInstances)
         analyzeSymbolAsync(*instance);
     wait();
+
+    for (auto& ws : workerStates)
+        ws.numParallelDiags = ws.context.diagnostics.size();
 
     checkDefaultDisables(compilation);
 
@@ -398,15 +403,64 @@ std::optional<InstanceDriverState> AnalysisManager::getInstanceDriverState(
     return driverTracker.getInstanceState(symbol);
 }
 
+// A symbol's position in the hierarchy: its index and its ancestors' indices
+// within their scopes, root first. Instance bodies use their instance's position.
+static SmallVector<uint32_t> getHierarchyKey(const Symbol* symbol) {
+    SmallVector<uint32_t> key;
+    while (symbol) {
+        if (symbol->kind == SymbolKind::InstanceBody) {
+            if (auto inst = symbol->as<InstanceBodySymbol>().parentInstance)
+                symbol = inst;
+        }
+        else if (symbol->kind == SymbolKind::CheckerInstanceBody) {
+            if (auto inst = symbol->as<CheckerInstanceBodySymbol>().parentInstance)
+                symbol = inst;
+        }
+
+        key.push_back(uint32_t(symbol->getIndex()));
+        auto scope = symbol->getParentScope();
+        symbol = scope ? &scope->asSymbol() : nullptr;
+    }
+    std::ranges::reverse(key);
+    return key;
+}
+
 Diagnostics AnalysisManager::getDiagnostics() {
     wait();
 
-    ASTDiagMap diagMap;
+    // When diagnostics share a code and location, the first one decides which
+    // instance and expansion notes are reported. The parallel phase issues them
+    // in thread order, so sort those into hierarchy order. Diagnostics issued
+    // after the parallel phase stay at the end in their original order.
+    using Key = std::tuple<DiagCode, SourceLocation>;
+    flat_hash_map<Key, std::vector<std::pair<SmallVector<uint32_t>, const Diagnostic*>>> parallel;
     for (auto& state : workerStates) {
-        for (auto& diag : state.context.diagnostics) {
-            bool _;
-            diagMap.add(diag, _);
+        auto& diags = state.context.diagnostics;
+        for (size_t i = 0; i < state.numParallelDiags; i++)
+            parallel[{diags[i].code, diags[i].location}].emplace_back(SmallVector<uint32_t>{},
+                                                                      &diags[i]);
+    }
+
+    ASTDiagMap diagMap;
+    bool isNew;
+    for (auto& [_, group] : parallel) {
+        if (group.size() > 1) {
+            for (auto& [key, diag] : group)
+                key = getHierarchyKey(diag->symbol);
+
+            std::ranges::stable_sort(group, [](auto& a, auto& b) {
+                return std::ranges::lexicographical_compare(a.first, b.first);
+            });
         }
+
+        for (auto& [_, diag] : group)
+            diagMap.add(*diag, isNew);
+    }
+
+    for (auto& state : workerStates) {
+        auto& diags = state.context.diagnostics;
+        for (size_t i = state.numParallelDiags; i < diags.size(); i++)
+            diagMap.add(diags[i], isNew);
     }
 
     return diagMap.coalesce(sourceManager);
