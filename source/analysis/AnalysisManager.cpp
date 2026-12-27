@@ -98,10 +98,8 @@ void AnalysisManager::analyze(const Compilation& compilation) {
 
     checkDefaultDisables(compilation);
 
-    // Finalize all drivers that are applied through indirect drivers.
     auto& state = getState();
-    driverTracker.propagateIndirectDrivers(state.context, state.driverAlloc);
-    driverTracker.reportConflicts(state.context, state.driverAlloc, sourceManager);
+    driverTracker.finalize(state.context, state.driverAlloc, sourceManager);
 
     if (hasFlag(AnalysisFlags::CheckInstanceDrivers))
         checkInstanceDrivers();

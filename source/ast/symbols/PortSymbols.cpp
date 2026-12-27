@@ -1402,6 +1402,15 @@ private:
         if (!expr || expr->bad())
             return makeError();
 
+        // Code using the port can drive nets in the interface, so a connection
+        // by hierarchical name counts as a hierarchical assignment and the
+        // instances on the path need their own bodies.
+        if (expr->kind == ExpressionKind::ArbitrarySymbol && !scope.isUninstantiated()) {
+            auto& ref = expr->as<ArbitrarySymbolExpression>().hierRef;
+            if (ref.target && !ref.isViaIfacePort())
+                comp.noteHierarchicalAssignment(ref);
+        }
+
         // Pull out the expression type, which should always be a virtual interface or
         // array of such types, and decompose into dims and interface info.
         SmallVector<ConstantRange, 4> dims;

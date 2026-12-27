@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/DriverTracker.h"
 
+#include <numeric>
+
 #include "slang/analysis/AnalysisManager.h"
 #include "slang/analysis/AnalyzedProcedure.h"
 #include "slang/analysis/ValueDriver.h"
@@ -136,12 +138,30 @@ void DriverTracker::noteNonCanonicalInstance(AnalysisContext& context, DriverAll
         state.nonCanonicalInstances.push_back(&instance);
 
         // Copy these out so we can act on them outside of the concurrent visitor.
-        hierPortDrivers = state.hierPortDrivers;
+        // Before finalizing, applyInstanceSideEffects handles these.
+        if (finalizing)
+            hierPortDrivers = state.hierPortDrivers;
     };
     instanceMap.try_emplace_and_visit(canonical, updater, updater);
 
+    PendingSideEffects pending;
     for (auto& hierPortDriver : hierPortDrivers)
-        applyInstanceSideEffect(context, driverAlloc, hierPortDriver, instance);
+        applyInstanceSideEffect(context, driverAlloc, hierPortDriver, instance, pending);
+    applyPendingSideEffects(context, driverAlloc, pending, nullptr);
+}
+
+void DriverTracker::finalize(AnalysisContext& context, DriverAlloc& driverAlloc,
+                             const SourceManager* sourceManager) {
+    // Apply side effects first: some are indirect drivers that get propagated
+    // next, and conflicts can only be reported once all drivers are known. If
+    // the manager analyzes another compilation later, its side effects are
+    // applied immediately since we're already finalizing.
+    if (!finalizing) {
+        finalizing = true;
+        applyInstanceSideEffects(context, driverAlloc, sourceManager);
+    }
+    propagateIndirectDrivers(context, driverAlloc);
+    reportConflicts(context, driverAlloc, sourceManager);
 }
 
 void DriverTracker::propagateIndirectDrivers(AnalysisContext& context, DriverAlloc& driverAlloc) {
@@ -514,48 +534,70 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
     return foundProblem;
 }
 
+namespace {
+
+// Sort key for ordering drivers deterministically by source location
+// and hierarchy, regardless of the order they were found in.
+struct DriverSortKey {
+    bool indirect;
+    uint64_t bufferKey;
+    uint32_t offset;
+    std::pair<uint64_t, uint64_t> bounds;
+    DriverKind kind;
+    uint32_t flags;
+    std::string path;
+    const ValueDriver* driver;
+
+    static DriverSortKey from(const ValueDriver& driver, const SourceManager* sourceManager) {
+        auto loc = driver.getSourceRange().start();
+        uint64_t bufferKey = 0;
+        if (sourceManager) {
+            loc = sourceManager->getFullyExpandedLoc(loc);
+            bufferKey = sourceManager->getSortKey(loc.buffer());
+        }
+
+        return {driver.flags.has(DriverFlags::ViaIndirectPort),
+                bufferKey,
+                uint32_t(loc.offset()),
+                driver.getBounds(),
+                driver.kind,
+                uint32_t(driver.flags.bits()),
+                driver.containingSymbol->getHierarchicalPath(),
+                &driver};
+    }
+
+    auto tie() const { return std::tie(indirect, bufferKey, offset, bounds, kind, flags, path); }
+};
+
+} // namespace
+
 void DriverTracker::reportConflicts(AnalysisContext& context, DriverAlloc& driverAlloc,
                                     const SourceManager* sourceManager) {
-    std::vector<const ValueSymbol*> symbols;
-    conflictSymbols.visit_all([&](auto symbol) { symbols.push_back(symbol); });
-    conflictSymbols.clear();
-
-    struct SortKey {
-        bool indirect;
-        uint64_t bufferKey;
-        uint32_t offset;
-        std::pair<uint64_t, uint64_t> bounds;
-        DriverKind kind;
-        uint32_t flags;
-        std::string path;
-        const ValueDriver* driver;
-
-        auto tie() const {
-            return std::tie(indirect, bufferKey, offset, bounds, kind, flags, path);
+    // Report symbols in a deterministic order too (location, then hierarchy)
+    // since a diagnostic names the first instance that reports it.
+    std::vector<std::pair<std::tuple<uint64_t, size_t, std::string>, const ValueSymbol*>> symbols;
+    conflictSymbols.visit_all([&](const ValueSymbol* symbol) {
+        auto loc = symbol->location;
+        uint64_t bufferKey = 0;
+        if (sourceManager) {
+            loc = sourceManager->getFullyExpandedLoc(loc);
+            bufferKey = sourceManager->getSortKey(loc.buffer());
         }
-    };
+        symbols.push_back({{bufferKey, loc.offset(), symbol->getHierarchicalPath()}, symbol});
+    });
+    conflictSymbols.clear();
+    std::ranges::sort(symbols, [](auto& a, auto& b) { return a.first < b.first; });
 
-    std::vector<SortKey> keys;
-    for (auto symbol : symbols) {
+    std::vector<DriverSortKey> keys;
+    for (auto& [_, symbol] : symbols) {
         // Replay all of the drivers for this symbol in a deterministic order
         // (based on source location and hierarchy) so that the set of diagnostics
         // we report doesn't depend on the order in which they were originally added.
         // Drivers applied through ref ports and modports are added after all others
         // (see propagateIndirectDrivers) so we keep them last here as well.
         keys.clear();
-        for (auto driver : getDrivers(*symbol)) {
-            auto loc = driver->getSourceRange().start();
-            uint64_t bufferKey = 0;
-            if (sourceManager) {
-                loc = sourceManager->getFullyExpandedLoc(loc);
-                bufferKey = sourceManager->getSortKey(loc.buffer());
-            }
-
-            keys.push_back({driver->flags.has(DriverFlags::ViaIndirectPort), bufferKey,
-                            uint32_t(loc.offset()), driver->getBounds(), driver->kind,
-                            uint32_t(driver->flags.bits()),
-                            driver->containingSymbol->getHierarchicalPath(), driver});
-        }
+        for (auto driver : getDrivers(*symbol))
+            keys.push_back(DriverSortKey::from(*driver, sourceManager));
         std::ranges::sort(keys, [](auto& a, auto& b) { return a.tie() < b.tie(); });
 
         SymbolDrivers drivers;
@@ -660,6 +702,206 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
     drivers.insert(driver, driverAlloc, isRedundant);
 }
 
+// Whether two interface or ref port drivers in the same canonical body give
+// the same target, range and kind of driver in every other instance.
+static bool sameSideEffect(const InstanceDriverState::HierPortDriver& a,
+                           const InstanceDriverState::HierPortDriver& b) {
+    auto& da = *a.driver;
+    auto& db = *b.driver;
+    if (da.getBounds() != db.getBounds() || da.kind != db.kind || da.source != db.source ||
+        da.flags != db.flags || da.path.lsp->type != db.path.lsp->type) {
+        return false;
+    }
+
+    if (!a.ref || !b.ref)
+        return !a.ref && !b.ref && &da.getSymbol() == &db.getSymbol();
+
+    auto pa = a.ref->path;
+    auto pb = b.ref->path;
+    return std::ranges::equal(pa, pb, [](auto& x, auto& y) {
+        return x.symbol == y.symbol && x.selector == y.selector;
+    });
+}
+
+// A hash consistent with sameSideEffect.
+static size_t sideEffectHash(const InstanceDriverState::HierPortDriver& hpd) {
+    auto& driver = *hpd.driver;
+    auto [lo, hi] = driver.getBounds();
+    size_t seed = 0;
+    hash_combine(seed, lo, hi, driver.kind, driver.source, uint64_t(driver.flags.bits()),
+                 driver.path.lsp->type);
+    if (!hpd.ref) {
+        hash_combine(seed, &driver.getSymbol());
+        return seed;
+    }
+
+    for (auto& elem : hpd.ref->path) {
+        hash_combine(seed, elem.symbol.get(), elem.selector.index());
+        std::visit(
+            [&](auto& sel) {
+                using T = std::decay_t<decltype(sel)>;
+                if constexpr (std::is_same_v<T, std::pair<int32_t, int32_t>>)
+                    hash_combine(seed, sel.first, sel.second);
+                else
+                    hash_combine(seed, sel);
+            },
+            elem.selector);
+    }
+    return seed;
+}
+
+namespace {
+
+// A set of interface or ref port drivers, deduplicated by side effect.
+class SideEffectSet {
+public:
+    using HierPortDriver = InstanceDriverState::HierPortDriver;
+
+    // Adds the driver, returning false if one with the same side effect is already present.
+    bool add(const HierPortDriver& hpd) {
+        auto& bucket = buckets[sideEffectHash(hpd)];
+        if (std::ranges::any_of(bucket, [&](auto& other) { return sameSideEffect(other, hpd); }))
+            return false;
+
+        bucket.push_back(hpd);
+        return true;
+    }
+
+private:
+    flat_hash_map<size_t, SmallVector<HierPortDriver, 2>> buckets;
+};
+
+} // namespace
+
+// Many drivers in a body can be identical except for source location, e.g.
+// every cell in a netlist connecting to the same supply net through an
+// interface port. In other instances they all drive the same bits with the
+// same containing symbol, so only one matters for overlap checking, and
+// copying them all would cost as much as not caching the body at all. This
+// picks the first driver of each group not already in @a seen, in a
+// deterministic order so diagnostics don't depend on thread scheduling or
+// hashing. The exception is continuous drivers of a symbol checked for
+// overlaps, which conflict with each other even within one instance, so all
+// of those are picked.
+static std::vector<InstanceDriverState::HierPortDriver> chooseSideEffects(
+    std::span<const InstanceDriverState::HierPortDriver> candidates, SideEffectSet& seen,
+    const SourceManager* sourceManager) {
+    std::vector<DriverSortKey> keys;
+    keys.reserve(candidates.size());
+    for (auto& hpd : candidates)
+        keys.push_back(DriverSortKey::from(*hpd.driver, sourceManager));
+
+    std::vector<size_t> order(keys.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    std::ranges::stable_sort(order,
+                             [&](size_t a, size_t b) { return keys[a].tie() < keys[b].tie(); });
+
+    std::vector<InstanceDriverState::HierPortDriver> chosen;
+    for (auto i : order) {
+        auto& hpd = candidates[i];
+        if ((hpd.driver->kind == DriverKind::Continuous &&
+             needsOverlapCheck(hpd.driver->getSymbol())) ||
+            seen.add(hpd)) {
+            chosen.push_back(hpd);
+        }
+    }
+    return chosen;
+}
+
+// Gets the body that owns the interface port a driver goes through.
+static const InstanceBodySymbol& getPortBody(const InstanceDriverState::HierPortDriver& hpd) {
+    SLANG_ASSERT(hpd.ref);
+    auto scope = hpd.ref->path[0].symbol->getParentScope();
+    SLANG_ASSERT(scope);
+    return scope->asSymbol().as<InstanceBodySymbol>();
+}
+
+// If the interface port is connected through another interface port, adds
+// the driver as seen from the body that owns that port.
+static void addPortConnection(AnalysisContext& context,
+                              const InstanceDriverState::HierPortDriver& hpd,
+                              const InterfacePortSymbol& port,
+                              DriverTracker::PendingSideEffects& pending) {
+    auto [_, expr] = port.getConnectionAndExpr();
+    if (expr && expr->kind == ExpressionKind::ArbitrarySymbol) {
+        auto& connRef = expr->as<ArbitrarySymbolExpression>().hierRef;
+        if (connRef.isViaIfacePort()) {
+            auto next = hpd;
+            next.ref = &connRef.join(context.alloc, *hpd.ref);
+            pending[&getPortBody(next)].push_back(next);
+        }
+    }
+}
+
+void DriverTracker::applyInstanceSideEffects(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                             const SourceManager* sourceManager) {
+    std::vector<InstanceDriverState> states;
+    instanceMap.visit_all([&](auto& item) {
+        if (!item.second.hierPortDrivers.empty() && !item.second.nonCanonicalInstances.empty())
+            states.push_back(item.second);
+    });
+
+    PendingSideEffects pending;
+    for (auto& state : states) {
+        SideEffectSet seen;
+        auto chosen = chooseSideEffects(state.hierPortDrivers, seen, sourceManager);
+        for (auto inst : state.nonCanonicalInstances) {
+            for (auto& hpd : chosen)
+                applyInstanceSideEffect(context, driverAlloc, hpd, *inst, pending);
+        }
+    }
+
+    applyPendingSideEffects(context, driverAlloc, pending, sourceManager);
+}
+
+void DriverTracker::applyPendingSideEffects(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                            PendingSideEffects& pending,
+                                            const SourceManager* sourceManager) {
+    // If an instance's port is connected through an interface port of its
+    // parent body, its drivers must be registered with that body too, since
+    // other instances that share the body have no copy of this instance. This
+    // can repeat up through several levels. Each round collects all drivers
+    // for a body before choosing among them, so the result doesn't depend on
+    // the order they were found in.
+    while (!pending.empty()) {
+        PendingSideEffects current;
+        std::swap(current, pending);
+        for (auto& [body, candidates] : current) {
+            std::vector<HierPortDriver> chosen;
+            std::vector<const InstanceSymbol*> instances;
+            auto updater = [&](auto& item) {
+                // Before finalizing, arrival order depends on thread scheduling,
+                // so register them all and let applyInstanceSideEffects choose.
+                auto& state = item.second;
+                if (!finalizing) {
+                    chosen = candidates;
+                }
+                else {
+                    SideEffectSet seen;
+                    for (auto& hpd : state.hierPortDrivers)
+                        seen.add(hpd);
+
+                    chosen = chooseSideEffects(candidates, seen, sourceManager);
+                    instances = state.nonCanonicalInstances;
+                }
+                state.hierPortDrivers.insert(state.hierPortDrivers.end(), chosen.begin(),
+                                             chosen.end());
+            };
+            instanceMap.try_emplace_and_visit(body, updater, updater);
+
+            for (auto& hpd : chosen) {
+                for (auto inst : instances)
+                    applyInstanceSideEffect(context, driverAlloc, hpd, *inst, pending);
+
+                // The body's own port may also be connected through an
+                // interface port of its canonical instance's parent body.
+                addPortConnection(context, hpd, hpd.ref->path[0].symbol->as<InterfacePortSymbol>(),
+                                  pending);
+            }
+        }
+    }
+}
+
 void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                                        const HierPortDriver& hierPortDriver) {
     // Common logic to register this hier port driver with the containing instance
@@ -671,12 +913,16 @@ void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& dr
             state.hierPortDrivers.push_back(hierPortDriver);
 
             // Copy these out so we can act on them outside of the concurrent visitor.
-            nonCanonicalInstances = state.nonCanonicalInstances;
+            // Before finalizing, applyInstanceSideEffects handles these.
+            if (finalizing)
+                nonCanonicalInstances = state.nonCanonicalInstances;
         };
         instanceMap.try_emplace_and_visit(&instBody, updater, updater);
 
+        PendingSideEffects pending;
         for (auto inst : nonCanonicalInstances)
-            applyInstanceSideEffect(context, driverAlloc, hierPortDriver, *inst);
+            applyInstanceSideEffect(context, driverAlloc, hierPortDriver, *inst, pending);
+        applyPendingSideEffects(context, driverAlloc, pending, nullptr);
     };
 
     if (hierPortDriver.ref) {
@@ -686,22 +932,15 @@ void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& dr
         SLANG_ASSERT(ref.expr);
 
         auto& port = ref.path[0].symbol->as<InterfacePortSymbol>();
-        auto scope = port.getParentScope();
-        SLANG_ASSERT(scope);
-
-        auto& symbol = scope->asSymbol();
-        updateAndApply(symbol.as<InstanceBodySymbol>());
+        updateAndApply(getPortBody(hierPortDriver));
 
         // If this driver's target is through another interface port we should
         // recursively follow it to the parent connection.
-        auto [_, expr] = port.getConnectionAndExpr();
-        if (expr && expr->kind == ExpressionKind::ArbitrarySymbol) {
-            auto& connRef = expr->as<ArbitrarySymbolExpression>().hierRef;
-            if (connRef.isViaIfacePort()) {
-                HierPortDriver nextHPD = hierPortDriver;
-                nextHPD.ref = &connRef.join(context.alloc, ref);
-                noteHierPortDriver(context, driverAlloc, nextHPD);
-            }
+        PendingSideEffects next;
+        addPortConnection(context, hierPortDriver, port, next);
+        for (auto& [_, hpds] : next) {
+            for (auto& hpd : hpds)
+                noteHierPortDriver(context, driverAlloc, hpd);
         }
     }
     else {
@@ -833,7 +1072,8 @@ static const Symbol* retargetIfacePort(const HierarchicalReference& ref,
 
 void DriverTracker::applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
                                             const HierPortDriver& hierPortDriver,
-                                            const InstanceSymbol& instance) {
+                                            const InstanceSymbol& instance,
+                                            PendingSideEffects& pending) {
     auto newDriver = [&](const ValueSymbol& newTarget) {
         EvalContext evalCtx(instance);
         auto driver = ValueDriver::create(context.alloc, evalCtx, *hierPortDriver.driver,
@@ -853,6 +1093,14 @@ void DriverTracker::applyInstanceSideEffect(AnalysisContext& context, DriverAllo
                 addDriver(context, driverAlloc, elem.second, *driver, unused);
             };
             symbolDrivers.try_emplace_and_visit(&valueSym, updateFunc, updateFunc);
+        }
+
+        // If the instance's port is connected through an interface port of its
+        // parent body, the driver continues up to that body (see
+        // applyPendingSideEffects).
+        if (auto port = instance.body.findPort(ref.path[0].symbol->name);
+            port && port->kind == SymbolKind::InterfacePort) {
+            addPortConnection(context, hierPortDriver, port->as<InterfacePortSymbol>(), pending);
         }
     }
     else {

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "slang/util/ConcurrentMap.h"
+#include "slang/util/FlatMap.h"
 #include "slang/util/IntervalMap.h"
 
 namespace slang {
@@ -22,6 +23,7 @@ class Expression;
 class HierarchicalReference;
 class InstanceBodySymbol;
 class InstanceSymbol;
+class InterfacePortSymbol;
 class PortConnection;
 class PortSymbol;
 class Symbol;
@@ -105,14 +107,11 @@ public:
     void noteNonCanonicalInstance(AnalysisContext& context, DriverAlloc& driverAlloc,
                                   const ast::InstanceSymbol& instance);
 
-    /// Propagates drivers of modport ports and ref ports down to the targets of their
-    /// actual port connections.
-    void propagateIndirectDrivers(AnalysisContext& context, DriverAlloc& driverAlloc);
-
-    /// Reports diagnostics for any conflicting drivers that were found while
-    /// adding drivers. This should be called once all drivers have been added.
-    void reportConflicts(AnalysisContext& context, DriverAlloc& driverAlloc,
-                         const SourceManager* sourceManager);
+    /// Finishes driver tracking after all drivers are added: applies interface
+    /// and ref port drivers to the instances they affect and reports conflicts.
+    /// Must be called exactly once, and no drivers can be added afterward.
+    void finalize(AnalysisContext& context, DriverAlloc& driverAlloc,
+                  const SourceManager* sourceManager);
 
     /// Returns all of the tracked drivers for the given symbol.
     std::vector<const ValueDriver*> getDrivers(const ast::ValueSymbol& symbol) const;
@@ -120,6 +119,11 @@ public:
     /// Return the state tracked per canonical instance.
     std::optional<InstanceDriverState> getInstanceState(
         const ast::InstanceBodySymbol& symbol) const;
+
+    /// Interface port drivers waiting to be registered with the body
+    /// that owns the interface port, keyed by that body.
+    using PendingSideEffects = flat_hash_map<const ast::InstanceBodySymbol*,
+                                             std::vector<InstanceDriverState::HierPortDriver>>;
 
 private:
     using HierPortDriver = InstanceDriverState::HierPortDriver;
@@ -129,11 +133,18 @@ private:
     bool checkOverlaps(AnalysisContext& context, const ast::ValueSymbol& symbol,
                        const SymbolDrivers& drivers, const ValueDriver& driver, bool report,
                        bool& isRedundant);
+    void applyInstanceSideEffects(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                  const SourceManager* sourceManager);
+    void propagateIndirectDrivers(AnalysisContext& context, DriverAlloc& driverAlloc);
+    void reportConflicts(AnalysisContext& context, DriverAlloc& driverAlloc,
+                         const SourceManager* sourceManager);
     void noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                             const HierPortDriver& hierPortDriver);
+    void applyPendingSideEffects(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                 PendingSideEffects& pending, const SourceManager* sourceManager);
     void applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
                                  const HierPortDriver& hierPortDriver,
-                                 const ast::InstanceSymbol& instance);
+                                 const ast::InstanceSymbol& instance, PendingSideEffects& pending);
     void propagateIndirectDriversFor(AnalysisContext& context, DriverAlloc& driverAlloc,
                                      const ast::ValueSymbol& symbol,
                                      std::span<const ValueDriver* const> drivers);
@@ -147,6 +158,10 @@ private:
     concurrent_map<const ast::InstanceBodySymbol*, InstanceDriverState> instanceMap;
     concurrent_map<const ast::ValueSymbol*, std::vector<const ValueDriver*>> indirectDrivers;
     concurrent_set<const ast::ValueSymbol*> conflictSymbols;
+
+    // Set when finalize starts. Before that, drivers for non-canonical instances
+    // are only recorded, so the copies don't depend on thread order.
+    bool finalizing = false;
 };
 
 } // namespace slang::analysis

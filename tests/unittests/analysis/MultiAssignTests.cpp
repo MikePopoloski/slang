@@ -1977,6 +1977,40 @@ endmodule
     CHECK(analysisManager.getDrivers(sym).size() == 6);
 }
 
+TEST_CASE("Interface port drivers applied to cached instances") {
+    // Interface port drivers in a cached body are applied to every other
+    // instance, but identical ones only once per instance.
+    auto& code = R"(
+interface I;
+    logic [3:0] v;
+    wire w;
+endinterface
+
+module m(I i, input clk);
+    always_ff @(posedge clk) i.v[0] <= 1;
+    assign i.w = 1;
+    assign i.w = 0;
+endmodule
+
+module top(input clk);
+    I i();
+    m m0(i, clk), m1(i, clk), m2(i, clk), m3(i, clk);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MultipleAlwaysAssigns);
+
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    auto& iface = top.find("i")->as<InstanceSymbol>().body;
+    auto& w = iface.find("w")->as<ValueSymbol>();
+    CHECK(analysisManager.getDrivers(w).size() == 5);
+}
+
 TEST_CASE("Output port coercion is reported for every output port driver") {
     // Coercion warnings are reported for each overlapping port driver, so output
     // port drivers covering the same bits all have to be kept.
@@ -1999,6 +2033,189 @@ endmodule
     REQUIRE(diags.size() == 4);
     for (auto& diag : diags)
         CHECK(diag.code == diag::OutputPortCoercion);
+}
+
+TEST_CASE("Conflicting continuous interface port drivers in every cached instance") {
+    // Identical continuous interface port drivers conflict with each other within
+    // one instance, so all of them are applied to the other instances.
+    auto& code = R"(
+interface I;
+    logic v;
+endinterface
+
+module leaf(I p);
+    assign p.v = 1;
+    assign p.v = 0;
+endmodule
+
+module top;
+    I i1(), i2();
+    leaf l1(i1);
+    leaf l2(i2);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MultipleContAssigns);
+
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    for (auto name : {"i1", "i2"}) {
+        auto& v = top.find(name)->as<InstanceSymbol>().body.find("v")->as<ValueSymbol>();
+        CHECK(analysisManager.getDrivers(v).size() == 2);
+    }
+}
+
+TEST_CASE("Interface port drivers reach through nested cached instances") {
+    // drv's body is canonical in a1, m1.d reuses it, and m2 reuses m1's body
+    // without its own d. The drivers must still reach h.arr[1] through m2 and
+    // h.arr[2] through o2 one level up.
+    auto& code = R"(
+interface I; logic x; logic y; endinterface
+module holder; I arr[3](); endmodule
+module drv(I p, input c); assign p.x = 1; always_ff @(posedge c) p.y <= 1; endmodule
+module mid(I q, input c); drv d(q, c); endmodule
+module outer(I r, input c); mid m(r, c); endmodule
+module top(input c);
+    holder h();
+    I solo();
+    drv a1(solo, c);
+    mid m1(h.arr[0], c);
+    mid m2(h.arr[1], c);
+    outer o2(h.arr[2], c);
+    assign h.arr[1].x = 0;
+    assign h.arr[2].y = 0;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(std::ranges::count(diags, diag::MultipleContAssigns, &Diagnostic::code) == 1);
+    CHECK(std::ranges::count(diags, diag::MixedVarAssigns, &Diagnostic::code) == 1);
+
+    // Each element gets one driver of each of x and y through drv, plus the
+    // assignment in top for arr[1].x and arr[2].y.
+    auto& h = compilation.getRoot().topInstances[0]->body.find("h")->as<InstanceSymbol>().body;
+    auto& arr = h.find("arr")->as<InstanceArraySymbol>();
+    const size_t expected[3][2] = {{1, 1}, {2, 1}, {1, 2}};
+    for (size_t i = 0; i < 3; i++) {
+        auto& body = arr.elements[i]->as<InstanceSymbol>().body;
+        CHECK(analysisManager.getDrivers(body.find("x")->as<ValueSymbol>()).size() ==
+              expected[i][0]);
+        CHECK(analysisManager.getDrivers(body.find("y")->as<ValueSymbol>()).size() ==
+              expected[i][1]);
+    }
+}
+
+TEST_CASE("Interface port drivers through hierarchical connections into cached instances") {
+    // The interfaces are connected by hierarchical name, so the instances get
+    // their own bodies and each gets its own drivers.
+    auto& code = R"(
+interface ifc;
+    logic v;
+    for (genvar i = 0; i < 2; i++) begin : g
+        logic gv;
+    end
+endinterface
+
+module inner(ifc i);
+    assign i.v = 1'b1;
+    assign i.g[1].gv = 1'b1;
+endmodule
+
+module mid; ifc z(); endmodule
+
+module top;
+    mid m0();
+    mid mm();
+    inner a(m0.z);
+    inner b(mm.z);
+    inner c(mm.z);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::MultipleContAssigns);
+    CHECK(diags[1].code == diag::MultipleContAssigns);
+
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    auto& mm = top.find("mm")->as<InstanceSymbol>();
+    CHECK(mm.getCanonicalBody() == nullptr);
+
+    auto& z = mm.body.find("z")->as<InstanceSymbol>().body;
+    CHECK(analysisManager.getDrivers(z.find("v")->as<ValueSymbol>()).size() == 2);
+}
+
+TEST_CASE("An analysis manager can analyze more than one compilation") {
+    // Drivers through the interface port of a non-canonical
+    // instance are applied in both analyses.
+    auto& code = R"(
+interface I; logic a; endinterface
+module m(I i); assign i.a = 1; endmodule
+module top;
+    I i1(), i2();
+    m m1(i1);
+    m m2(i2);
+    assign i2.a = 0;
+endmodule
+)";
+
+    // The diagnostics accumulate, one for each compilation.
+    AnalysisManager am;
+    Compilation compilations[2];
+    for (size_t i = 0; i < 2; i++) {
+        auto diags = analyze(code, compilations[i], am);
+        REQUIRE(diags.size() == i + 1);
+        for (auto& diag : diags)
+            CHECK(diag.code == diag::MultipleContAssigns);
+    }
+}
+
+TEST_CASE(
+    "Drivers reaching a shared body from several cached bodies are chosen deterministically") {
+    // O's instances in top share a body, and each A in it reuses the A
+    // instantiated directly in top. The drivers reaching o2's copy from the As
+    // are all equivalent, so the first in source order is used.
+    auto& code = R"(
+interface I; logic x; endinterface
+module top(input clk);
+    I ic(), i3(), i4();
+    assign i4.x = 0;
+    A0 c0(ic, clk);
+    A1 c1(ic, clk);
+    A2 c2(ic, clk);
+    O o1(i3, clk);
+    O o2(i4, clk);
+endmodule
+module O(I p, input clk);
+    A2 a2(p, clk);
+    A1 a1(p, clk);
+    A0 a0(p, clk);
+endmodule
+module A0(I p, input clk); always_ff @(posedge clk) p.x <= 0; endmodule
+module A1(I p, input clk); always_ff @(posedge clk) p.x <= 1; endmodule
+module A2(I p, input clk); always_ff @(posedge clk) p.x <= 0; endmodule
+)";
+
+    for (int i = 0; i < 4; i++) {
+        Compilation compilation;
+        AnalysisManager analysisManager;
+
+        auto diags = analyze(code, compilation, analysisManager);
+        auto it = std::ranges::find(diags, diag::MixedVarAssigns, &Diagnostic::code);
+        REQUIRE(it != diags.end());
+        CHECK(compilation.getSourceManager()->getLineNumber(it->location) == 17);
+    }
 }
 
 TEST_CASE("Input port coercion is reported for every assignment to the port net") {
