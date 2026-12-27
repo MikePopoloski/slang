@@ -1944,3 +1944,79 @@ endmodule
     auto diags = analyze(code, compilation, analysisManager);
     CHECK(diags.empty());
 }
+
+TEST_CASE("Multi-driven checks with many drivers of the same bits") {
+    // Most of these drivers are covered by earlier equivalent ones and left out
+    // of overlap checks. The always_comb driver must still conflict with them.
+    auto& code = R"(
+module top;
+    logic [7:0] v;
+    initial begin
+        v = 0;
+        v[3:0] = 1;
+    end
+
+    always @* v[3:0] = 2;
+    always @* v[3:0] = 3;
+    always @* v[3:0] = 4;
+    always @* v[2:1] = 5;
+
+    always_comb v[1] = 1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MultipleAlwaysAssigns);
+
+    auto& top = compilation.getRoot().topInstances[0]->body;
+    auto& sym = top.find("v")->as<VariableSymbol>();
+    CHECK(analysisManager.getDrivers(sym).size() == 6);
+}
+
+TEST_CASE("Output port coercion is reported for every output port driver") {
+    // Coercion warnings are reported for each overlapping port driver, so output
+    // port drivers covering the same bits all have to be kept.
+    auto& code = R"(
+module sub(output wire o1, output wire o2);
+endmodule
+
+module top;
+    wire w;
+    sub s1(.o1(w), .o2(w));
+    sub s2(.o1(w), .o2(w));
+    assign w = 1'b1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::OutputPortCoercion);
+}
+
+TEST_CASE("Input port coercion is reported for every assignment to the port net") {
+    auto& code = R"(
+module top;
+    wire w;
+    m m(w);
+    assign m.a = 1;
+    assign m.a = 0;
+    assign m.a = 1'bz;
+endmodule
+module m(input wire a); endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK(diags.size() == 3);
+    CHECK(std::ranges::all_of(diags, [](auto& d) { return d.code == diag::InputPortCoercion; }));
+}

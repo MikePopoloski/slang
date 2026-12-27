@@ -226,8 +226,10 @@ void DriverTracker::addDrivers(AnalysisContext& context, DriverAlloc& driverAllo
 std::vector<const ValueDriver*> DriverTracker::getDrivers(const ValueSymbol& symbol) const {
     std::vector<const ValueDriver*> drivers;
     symbolDrivers.cvisit(&symbol, [&drivers](auto& item) {
-        for (auto it = item.second.begin(); it != item.second.end(); ++it)
+        auto& sd = item.second;
+        for (auto it = sd.map.begin(); it != sd.map.end(); ++it)
             drivers.push_back(*it);
+        drivers.insert(drivers.end(), sd.redundant.begin(), sd.redundant.end());
     });
     return drivers;
 }
@@ -238,6 +240,19 @@ std::optional<InstanceDriverState> DriverTracker::getInstanceState(
     std::optional<InstanceDriverState> state;
     instanceMap.cvisit(&symbol, [&state](auto& item) { state = item.second; });
     return state;
+}
+
+// Overlapping drivers are checked for static variables (automatic variables
+// can't be driven continuously), uwire nets, and user-defined nettypes with
+// no resolution function.
+static bool needsOverlapCheck(const ValueSymbol& symbol) {
+    if (symbol.kind == SymbolKind::Net) {
+        auto& netType = symbol.as<NetSymbol>().netType;
+        return netType.netKind == NetType::UWire || (netType.netKind == NetType::UserDefined &&
+                                                     netType.getResolutionFunction() == nullptr);
+    }
+    return VariableSymbol::isKind(symbol.kind) &&
+           symbol.as<VariableSymbol>().lifetime == VariableLifetime::Static;
 }
 
 static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
@@ -254,10 +269,13 @@ static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
         (!isNet && (first->isInputPort() || second->isInputPort()))) {
         auto code = diag::InputPortAssign;
         if (isNet) {
-            if (first->flags.has(DriverFlags::InputPort))
+            if (first->flags.has(DriverFlags::InputPort) ||
+                second->flags.has(DriverFlags::InputPort)) {
                 code = diag::InputPortCoercion;
-            else
+            }
+            else {
                 code = diag::OutputPortCoercion;
+            }
         }
 
         // This is a little messy; basically we want to report the correct
@@ -362,9 +380,17 @@ static bool handleOverlap(AnalysisContext& context, const ValueSymbol& symbol,
     return false;
 }
 
+void DriverTracker::SymbolDrivers::insert(const ValueDriver& driver, DriverAlloc& alloc,
+                                          bool isRedundant) {
+    if (isRedundant)
+        redundant.push_back(&driver);
+    else
+        map.insert(driver.getBounds(), &driver, alloc);
+}
+
 bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& symbol,
-                                  const SymbolDriverMap& driverMap, const ValueDriver& driver,
-                                  bool report) {
+                                  const SymbolDrivers& drivers, const ValueDriver& driver,
+                                  bool report, bool& isRedundant) {
     const bool isNet = symbol.kind == SymbolKind::Net;
     bool isUWire = false;
     bool isSingleDriverUDNT = false;
@@ -377,13 +403,7 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
                              netType->getResolutionFunction() == nullptr;
     }
 
-    // We need to check for overlap in the following cases:
-    // - static variables (automatic variables can't ever be driven continuously)
-    // - uwire nets
-    // - user-defined nets (UDNTs) with no resolution function
-    const bool checkOverlap = (VariableSymbol::isKind(symbol.kind) &&
-                               symbol.as<VariableSymbol>().lifetime == VariableLifetime::Static) ||
-                              isUWire || isSingleDriverUDNT;
+    const bool checkOverlap = needsOverlapCheck(symbol);
 
     const bool allowDupInitialDrivers = context.manager->hasFlag(
         AnalysisFlags::AllowDupInitialDrivers);
@@ -400,9 +420,29 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
                 vd.path.lsp->type->isDynamicallySizedArray());
     };
 
+    // Two drivers are equivalent if they match on everything the checks below
+    // and handleOverlap look at, ignoring containing symbol and range.
+    const bool driverIgnored = shouldIgnore(driver);
+    auto sameClass = [&](const ValueDriver& other) {
+        return other.kind == driver.kind && other.source == driver.source &&
+               other.flags == driver.flags && shouldIgnore(other) == driverIgnored;
+    };
+
+    // The new driver is redundant if its range is covered by an equivalent
+    // driver with the same containing symbol, or by two equivalent drivers with
+    // different containing symbols. Anything that later conflicts with it also
+    // conflicts with one of those, so it can stay out of the map. Port drivers
+    // are the exception: handleOverlap reports a coercion warning for each
+    // driver a port driver overlaps, so port drivers are never redundant and
+    // are also checked against the redundant drivers.
+    const auto bounds = driver.getBounds();
+    const Symbol* coveringSym = nullptr;
+    const bool canBeRedundant = !driver.isUnidirectionalPort();
+    isRedundant = false;
+
     bool foundProblem = false;
-    auto end = driverMap.end();
-    for (auto it = driverMap.find(driver.getBounds()); it != end; ++it) {
+    bool keepReporting = report;
+    auto check = [&](const ValueDriver* curr) {
         // Check whether this pair of drivers overlapping constitutes a problem.
         // The conditions for reporting a problem are:
         // - If this is for a mix of input/output and inout ports, always report.
@@ -411,8 +451,6 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
         //      - Report if a mix of continuous and procedural assignments
         //      - Report if multiple continuous assignments
         bool isProblem = false;
-        auto curr = *it;
-
         if (curr->isUnidirectionalPort() != driver.isUnidirectionalPort()) {
             isProblem = true;
         }
@@ -421,7 +459,7 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
                 isProblem = true;
             }
             else if (curr->containingSymbol != driver.containingSymbol && !shouldIgnore(*curr) &&
-                     !shouldIgnore(driver) &&
+                     !driverIgnored &&
                      (curr->isInSingleDriverProcedure() || driver.isInSingleDriverProcedure())) {
                 isProblem = true;
             }
@@ -429,13 +467,47 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
 
         if (isProblem) {
             foundProblem = true;
-            if (!report)
+            if (keepReporting) {
+                keepReporting = handleOverlap(context, symbol, curr, &driver, isNet, isUWire,
+                                              isSingleDriverUDNT, netType);
+            }
+        }
+    };
+
+    auto& driverMap = drivers.map;
+    auto end = driverMap.end();
+    for (auto it = driverMap.find(bounds); it != end; ++it) {
+        auto curr = *it;
+        auto currBounds = it.bounds();
+        if (canBeRedundant && !isRedundant && currBounds.first <= bounds.first &&
+            currBounds.second >= bounds.second && sameClass(*curr)) {
+            if (curr->containingSymbol == driver.containingSymbol ||
+                (coveringSym && coveringSym != curr->containingSymbol)) {
+                isRedundant = true;
+            }
+            else {
+                coveringSym = curr->containingSymbol;
+            }
+        }
+
+        // Nothing left to report; keep going only to see if it's redundant.
+        if (foundProblem && !keepReporting) {
+            if (isRedundant || !canBeRedundant)
+                break;
+            continue;
+        }
+
+        check(curr);
+    }
+
+    if (keepReporting && isNet && driver.isUnidirectionalPort()) {
+        for (auto curr : drivers.redundant) {
+            if (!keepReporting)
                 break;
 
-            if (!handleOverlap(context, symbol, curr, &driver, isNet, isUWire, isSingleDriverUDNT,
-                               netType)) {
-                break;
-            }
+            auto [lo, hi] = curr->getBounds();
+            if (lo <= bounds.second && bounds.first <= hi)
+                check(curr);
         }
     }
 
@@ -486,20 +558,21 @@ void DriverTracker::reportConflicts(AnalysisContext& context, DriverAlloc& drive
         }
         std::ranges::sort(keys, [](auto& a, auto& b) { return a.tie() < b.tie(); });
 
-        SymbolDriverMap driverMap;
+        SymbolDrivers drivers;
         for (auto& key : keys) {
-            checkOverlaps(context, *symbol, driverMap, *key.driver, /* report */ true);
-            driverMap.insert(key.driver->getBounds(), key.driver, driverAlloc);
+            bool isRedundant;
+            checkOverlaps(context, *symbol, drivers, *key.driver, /* report */ true, isRedundant);
+            drivers.insert(*key.driver, driverAlloc, isRedundant);
         }
-        driverMap.clear(driverAlloc);
+        drivers.map.clear(driverAlloc);
     }
 }
 
 void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
-                              SymbolDriverMap& driverMap, const ValueDriver& driver,
+                              SymbolDrivers& drivers, const ValueDriver& driver,
                               SmallVector<HierPortDriver>& hierPortDrivers) {
     auto& symbol = driver.getSymbol();
-    auto bounds = driver.getBounds();
+    auto& driverMap = drivers.map;
     auto scope = symbol.getParentScope();
     SLANG_ASSERT(scope);
 
@@ -523,7 +596,7 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
 
         // We don't do overlap detection for modports but we will still track them for downstream
         // users to query later.
-        driverMap.insert(bounds, &driver, driverAlloc);
+        drivers.insert(driver, driverAlloc);
         return;
     }
 
@@ -553,7 +626,7 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
                                                   ValuePath(valExpr, evalCtx), scope->asSymbol(),
                                                   DriverFlags::Initializer);
 
-            driverMap.insert(initDriver->getBounds(), initDriver, driverAlloc);
+            drivers.insert(*initDriver, driverAlloc);
         };
 
         switch (symbol.kind) {
@@ -572,7 +645,7 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
         }
 
         if (driverMap.empty()) {
-            driverMap.insert(bounds, &driver, driverAlloc);
+            drivers.insert(driver, driverAlloc);
             return;
         }
     }
@@ -580,10 +653,11 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
     // Only check for overlap here; the actual diagnostics are issued later by
     // reportConflicts, since the order in which drivers arrive depends on thread
     // scheduling and we want diagnostics to be deterministic.
-    if (checkOverlaps(context, symbol, driverMap, driver, /* report */ false))
+    bool isRedundant;
+    if (checkOverlaps(context, symbol, drivers, driver, /* report */ false, isRedundant))
         conflictSymbols.insert(&symbol);
 
-    driverMap.insert(bounds, &driver, driverAlloc);
+    drivers.insert(driver, driverAlloc, isRedundant);
 }
 
 void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,

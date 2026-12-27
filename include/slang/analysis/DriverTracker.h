@@ -65,6 +65,19 @@ public:
     using SymbolDriverMap = IntervalMap<uint64_t, const ValueDriver*, 5>;
     using DriverAlloc = SymbolDriverMap::allocator_type;
 
+    /// The drivers of one symbol.
+    struct SymbolDrivers {
+        /// Drivers to check new drivers against, keyed by driven bit range.
+        SymbolDriverMap map;
+
+        /// Drivers left out of @a map because equivalent drivers in it already
+        /// cover their range. Without this, many drivers of the same bits (e.g. a
+        /// supply net connected to every cell) make each overlap check linear.
+        std::vector<const ValueDriver*> redundant;
+
+        void insert(const ValueDriver& driver, DriverAlloc& alloc, bool isRedundant = false);
+    };
+
     /// Adds drivers for the given procedure to the tracker.
     void add(AnalysisContext& context, DriverAlloc& driverAlloc,
              const AnalyzedProcedure& procedure);
@@ -111,10 +124,11 @@ public:
 private:
     using HierPortDriver = InstanceDriverState::HierPortDriver;
 
-    void addDriver(AnalysisContext& context, DriverAlloc& driverAlloc, SymbolDriverMap& driverMap,
+    void addDriver(AnalysisContext& context, DriverAlloc& driverAlloc, SymbolDrivers& drivers,
                    const ValueDriver& driver, SmallVector<HierPortDriver>& hierPortDrivers);
     bool checkOverlaps(AnalysisContext& context, const ast::ValueSymbol& symbol,
-                       const SymbolDriverMap& driverMap, const ValueDriver& driver, bool report);
+                       const SymbolDrivers& drivers, const ValueDriver& driver, bool report,
+                       bool& isRedundant);
     void noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                             const HierPortDriver& hierPortDriver);
     void applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
@@ -129,7 +143,7 @@ private:
 
     void checkNetCollapsing(AnalysisContext& context, const ast::PortConnection& conn);
 
-    concurrent_map<const ast::ValueSymbol*, SymbolDriverMap> symbolDrivers;
+    concurrent_map<const ast::ValueSymbol*, SymbolDrivers> symbolDrivers;
     concurrent_map<const ast::InstanceBodySymbol*, InstanceDriverState> instanceMap;
     concurrent_map<const ast::ValueSymbol*, std::vector<const ValueDriver*>> indirectDrivers;
     concurrent_set<const ast::ValueSymbol*> conflictSymbols;
