@@ -673,18 +673,11 @@ const Symbol* Expression::getSymbolReference(bool allowPacked) const {
         }
         case ExpressionKind::ArbitrarySymbol:
             return as<ArbitrarySymbolExpression>().symbol;
-        case ExpressionKind::Conversion: {
-            auto& conv = as<ConversionExpression>();
-            if (conv.isImplicit())
-                return conv.operand().getSymbolReference(allowPacked);
+        case ExpressionKind::Conversion:
+        case ExpressionKind::Assignment:
+            if (auto& unwrapped = unwrapImplicitConversions(); &unwrapped != this)
+                return unwrapped.getSymbolReference(allowPacked);
             return nullptr;
-        }
-        case ExpressionKind::Assignment: {
-            auto& assign = as<AssignmentExpression>();
-            if (assign.isLValueArg())
-                return assign.left().getSymbolReference(allowPacked);
-            return nullptr;
-        }
         default:
             return nullptr;
     }
@@ -822,12 +815,22 @@ bool Expression::isParenthesized() const {
 
 const Expression& Expression::unwrapImplicitConversions() const {
     auto expr = this;
-    while (expr->kind == ExpressionKind::Conversion) {
-        auto& conv = expr->as<ConversionExpression>();
-        if (!conv.isImplicit())
+    while (true) {
+        if (expr->kind == ExpressionKind::Conversion) {
+            auto& conv = expr->as<ConversionExpression>();
+            if (!conv.isImplicit())
+                break;
+            expr = &conv.operand();
+        }
+        else if (expr->kind == ExpressionKind::Assignment) {
+            auto& assign = expr->as<AssignmentExpression>();
+            if (!assign.isLValueArg())
+                break;
+            expr = &assign.left();
+        }
+        else {
             break;
-
-        expr = &conv.operand();
+        }
     }
     return *expr;
 }

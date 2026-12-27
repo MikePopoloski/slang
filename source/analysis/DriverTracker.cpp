@@ -1161,17 +1161,7 @@ void DriverTracker::checkNetCollapsing(AnalysisContext& context, const PortConne
         // assignment compatible. Also direction must be input or output.
         // We need to do this dance to get at the type of the connection prior
         // to it being converted to match the type of the port.
-        auto exprType = expr->type.get();
-        if (expr->kind == ExpressionKind::Conversion) {
-            auto& conv = expr->as<ConversionExpression>();
-            if (conv.isImplicit())
-                exprType = conv.operand().type;
-        }
-        else if (expr->kind == ExpressionKind::Assignment) {
-            auto& assign = expr->as<AssignmentExpression>();
-            if (assign.isLValueArg())
-                exprType = assign.left().type;
-        }
+        auto exprType = expr->unwrapImplicitConversions().type.get();
 
         auto& type = port.getType();
         if (!type.isMatching(*exprType)) {

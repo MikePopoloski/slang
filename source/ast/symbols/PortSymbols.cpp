@@ -1692,27 +1692,16 @@ void PortSymbol::getNetTypes(SmallVectorBase<NetTypeRange>& ranges) const {
 }
 
 static bool isNetPortImpl(const Expression& expr) {
-    if (auto sym = expr.getSymbolReference(); sym && sym->kind == SymbolKind::Net)
+    auto& e = expr.unwrapImplicitConversions();
+    if (auto sym = e.getSymbolReference(); sym && sym->kind == SymbolKind::Net)
         return true;
 
-    if (expr.kind == ExpressionKind::Concatenation) {
-        for (auto op : expr.as<ConcatenationExpression>().operands()) {
+    if (e.kind == ExpressionKind::Concatenation) {
+        for (auto op : e.as<ConcatenationExpression>().operands()) {
             if (!isNetPortImpl(*op))
                 return false;
         }
         return true;
-    }
-
-    if (expr.kind == ExpressionKind::Conversion) {
-        auto& conv = expr.as<ConversionExpression>();
-        if (conv.isImplicit())
-            return isNetPortImpl(conv.operand());
-    }
-
-    if (expr.kind == ExpressionKind::Assignment) {
-        auto& assign = expr.as<AssignmentExpression>();
-        if (assign.isLValueArg())
-            return isNetPortImpl(assign.left());
     }
 
     return false;

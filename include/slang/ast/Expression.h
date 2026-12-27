@@ -333,8 +333,10 @@ public:
     /// and otherwise false.
     bool isParenthesized() const;
 
-    /// If this expression is an implicit conversion, recursively unwraps to the
-    /// target operand. Otherwise returns `*this`.
+    /// Recursively unwraps implicit conversions and the implicit assignments of
+    /// output and inout arguments and port connections (see
+    /// @a AssignmentExpression::isLValueArg). Returns `*this` if there's nothing
+    /// to unwrap.
     const Expression& unwrapImplicitConversions() const;
 
     /// @brief Casts this expression to the given concrete derived type.
