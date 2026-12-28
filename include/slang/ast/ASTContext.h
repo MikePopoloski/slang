@@ -7,7 +7,9 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include <span>
 #include <tuple>
+#include <variant>
 
 #include "slang/ast/EvaluatedDimension.h"
 #include "slang/ast/Lookup.h"
@@ -20,12 +22,15 @@
 
 namespace slang::ast {
 
+class AssertionExpr;
+class AssertionPortSymbol;
 class Expression;
 class InstanceSymbolBase;
 class ProceduralBlockSymbol;
 class Statement;
 class SubroutineSymbol;
 class TempVarSymbol;
+class TimingControl;
 class Type;
 class ValueSymbol;
 class VariableSymbol;
@@ -297,6 +302,13 @@ struct SLANG_EXPORT AssertionInstanceDetails {
 
     /// True while binding this instance's arguments.
     bool isBindingArgs = false;
+
+    /// The actual arguments bound to the formal arguments of the instance,
+    /// used to tell whether a recursive instance repeats an enclosing one.
+    std::span<const std::tuple<
+        const AssertionPortSymbol*,
+        std::variant<const Expression*, const AssertionExpr*, const TimingControl*>>>
+        arguments;
 
     /// Indicates whether this particular instance has already been seen
     /// previously in the stack of assertion instances being expanded.
