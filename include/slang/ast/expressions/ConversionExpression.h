@@ -49,6 +49,9 @@ public:
                                   const syntax::SignedCastExpressionSyntax& syntax,
                                   const ASTContext& context);
 
+    static Expression& makeExplicit(const ASTContext& context, const Type& targetType,
+                                    Expression& expr, SourceRange sourceRange, SourceRange opRange);
+
     static Expression& makeImplicit(const ASTContext& context, const Type& targetType,
                                     ConversionKind conversionKind, Expression& expr,
                                     const Expression* parentExpr, SourceRange opRange);
