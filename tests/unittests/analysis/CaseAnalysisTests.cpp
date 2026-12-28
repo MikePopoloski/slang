@@ -66,14 +66,21 @@ TEST_CASE("Case Dag Overlapping Clauses") {
 }
 
 TEST_CASE("Case Dag coverage search charges for active wildcard clauses") {
-    std::vector<SVInt> clauses(64, SVInt::fromString("4'b?1??"));
-    clauses.emplace_back(SVInt::fromString("4'b?0??"));
+    std::vector<SVInt> clauses(64, SVInt::fromString("16'b????_????_????_??1?"));
+    clauses.emplace_back(SVInt::fromString("16'b????_????_????_??0?"));
 
-    // The DAG has few nodes but many active clauses per node.
-    CHECK_FALSE(CaseDecisionDag::checkCoverage(clauses, 4, true, 100).has_value());
-    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, true, 2048) == true);
+    // The limit allows for setup and visiting each node, but not for filtering
+    // all 65 clauses at each of the first 15 levels.
+    CHECK_FALSE(CaseDecisionDag::checkCoverage(clauses, 16, true, 175).has_value());
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 16, true, 2048) == true);
     clauses.pop_back();
-    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, true, 2048) == false);
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 16, true, 2048) == false);
+}
+
+TEST_CASE("Case Dag coverage respects the wildcard mode in trailing bits") {
+    std::vector<SVInt> clauses{SVInt::fromString("4'b0?x?"), SVInt::fromString("4'b1???")};
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, true, 100) == true);
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, false, 100) == false);
 }
 
 TEST_CASE("Case Dag Empty Cases") {
@@ -543,6 +550,36 @@ endmodule
     CHECK(std::get<std::string>(diags[0].args[0]) == "i");
     CHECK(std::get<std::string>(diags[1].args[0]) == "j");
     CHECK(std::get<std::string>(diags[2].args[0]) == "k");
+}
+
+TEST_CASE("Case inside covers a decoder with specialized opcodes at the default step limit") {
+    std::string code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside ";
+    for (int i = 0; i < 16; i++)
+        code += fmt::format("32'b{:07b}_?????_?????_???_?????_0000011: q = {}; ", i, i);
+    for (int i = 0; i < 128; i++)
+        code += fmt::format("32'b???????_?????_?????_???_?????_{:07b}: q = {}; ", i, i + 16);
+    code += "endcase endmodule";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK_DIAGS_EMPTY;
+}
+
+TEST_CASE("Case inside covers a priority encoder at the default step limit") {
+    std::string code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside ";
+    for (size_t i = 0; i < 32; i++) {
+        code += fmt::format("32'b{}1{}: q = {}; ", std::string(31 - i, '?'), std::string(i, '?'),
+                            i);
+    }
+    code += "'0: q = -1; endcase endmodule";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK_DIAGS_EMPTY;
 }
 
 TEST_CASE("Case inside merges ranges before expanding wildcard patterns") {

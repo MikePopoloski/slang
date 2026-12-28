@@ -569,10 +569,11 @@ endmodule
 
 -Wcase-too-complex
 @options --max-case-analysis-steps=1024
-Determining whether a list of wildcard case clauses fully cover the entire input space
-is, in general, NP-complete, so there is a limit to prevent exponential explosion in
-analysis time. In practice case statements written by humans will rarely, if ever,
-exhibit this kind of behavior.
+Checking whether a 'casex', 'casez', or 'case inside' statement covers every input
+can take exponential time. For 'case inside', the step limit also includes processing
+constant items and expanding ranges into wildcard patterns. If the limit is reached,
+slang assumes coverage is incomplete. Increase '--max-case-analysis-steps' to allow
+more time for the analysis.
 ```
 module m;
     logic [51:0] a;

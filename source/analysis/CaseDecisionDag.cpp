@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/CaseDecisionDag.h"
 
+#include <algorithm>
 #include <numeric>
 
 namespace slang::analysis {
@@ -40,6 +41,28 @@ std::optional<bool> CaseDecisionDag::analyze(std::span<const SVInt> clauses, uin
         SLANG_ASSERT(clause.getBitWidth() == bitWidth);
 #endif
 
+    auto isWildcard = [wildcardX](logic_t bit) {
+        return exactlyEqual(bit, logic_t::z) || (wildcardX && exactlyEqual(bit, logic_t::x));
+    };
+
+    // We visit bits from most to least significant. Once a clause matches
+    // through its last constrained bit, it covers every path below that node.
+    uint32_t stepsLeft = maxSteps;
+    std::vector<uint32_t> prefixLengths;
+    if (coverageOnly) {
+        prefixLengths.reserve(clauses.size());
+        for (auto& clause : clauses) {
+            if (clause.getNumWords() > stepsLeft)
+                return std::nullopt;
+            stepsLeft -= clause.getNumWords();
+
+            uint32_t trailing = 0;
+            while (trailing < bitWidth && isWildcard(clause[int32_t(trailing)]))
+                trailing++;
+            prefixLengths.push_back(bitWidth - trailing);
+        }
+    }
+
     struct StackFrame {
         uint32_t level;
         SVInt curPath;
@@ -53,7 +76,6 @@ std::optional<bool> CaseDecisionDag::analyze(std::span<const SVInt> clauses, uin
     using MemoKey = std::pair<uint32_t, std::vector<ClauseIndex>>;
     flat_hash_set<MemoKey> visitedKeys;
     flat_hash_set<ClauseIndex> usedIndices;
-    uint32_t stepsLeft = maxSteps;
 
     while (!stack.empty()) {
         if (stepsLeft <= 1)
@@ -69,10 +91,16 @@ std::optional<bool> CaseDecisionDag::analyze(std::span<const SVInt> clauses, uin
             if (frame.level == bitWidth)
                 continue;
 
-            // Bound both the filtering work and the size of the memo table.
-            if (frame.activeIndices.size() > stepsLeft)
+            // Charge an extra step per 64 active indices. This bounds filtering
+            // and memo storage without charging a full step for each bit test.
+            const auto cost = uint32_t(frame.activeIndices.size() / 64);
+            if (cost > stepsLeft)
                 return std::nullopt;
-            stepsLeft -= uint32_t(frame.activeIndices.size());
+            stepsLeft -= cost;
+
+            if (std::ranges::any_of(frame.activeIndices,
+                                    [&](auto i) { return prefixLengths[i] <= frame.level; }))
+                continue;
         }
 
         // Check whether we've already observed a substructure identical
@@ -108,7 +136,7 @@ std::optional<bool> CaseDecisionDag::analyze(std::span<const SVInt> clauses, uin
                 falseIndices.push_back(index);
             else if (exactlyEqual(p, logic_t(1)))
                 trueIndices.push_back(index);
-            else if (exactlyEqual(p, logic_t::z) || (wildcardX && exactlyEqual(p, logic_t::x))) {
+            else if (isWildcard(p)) {
                 // If we have a wildcard, we need to check both branches.
                 falseIndices.push_back(index);
                 trueIndices.push_back(index);
