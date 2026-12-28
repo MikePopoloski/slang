@@ -789,6 +789,24 @@ static std::tuple<const SequenceExprSyntax*, const ExpressionSyntax*> decomposeP
     return {seqExpr, regExpr};
 }
 
+Expression& AssertionInstanceExpression::bindTypedArg(const ExpressionSyntax& syntax,
+                                                      const AssertionPortSymbol& formal,
+                                                      const ASTContext& context,
+                                                      SourceRange range) {
+    auto* expr = &create(context.getCompilation(), syntax, context, context.flags);
+    auto& type = formal.declaredType.getType();
+
+    // [11.12] Cast typed let arguments before substitution, even for matching types.
+    // Use the same width during argument checking so diagnostics see the right operands.
+    if (!expr->bad() && formal.getParentScope()->asSymbol().kind == SymbolKind::LetDecl &&
+        type.isNumeric() && expr->type->isNumeric() && !context.flags.has(ASTFlags::LValue)) {
+        return ConversionExpression::makeExplicit(context, type, *expr, range, range);
+    }
+
+    selfDetermined(context, expr);
+    return *expr;
+}
+
 bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& propExpr,
                                                     const AssertionPortSymbol& formal,
                                                     const ASTContext& context, ActualArg& result,
@@ -871,7 +889,7 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
         return false;
     }
 
-    auto& bound = Expression::bind(*regExpr, ctx);
+    auto& bound = bindTypedArg(*regExpr, formal, ctx, regExpr->sourceRange());
     if (bound.bad())
         return false;
 
@@ -1616,7 +1634,7 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
             if (!regExpr)
                 return badExpr(comp, nullptr);
 
-            auto& expr = selfDetermined(comp, *regExpr, argCtx, argCtx.flags);
+            auto& expr = bindTypedArg(*regExpr, formal, argCtx, range);
             CheckerArgVisitor(instanceCtx, formal, expr, range);
             expr.sourceRange = range;
 
