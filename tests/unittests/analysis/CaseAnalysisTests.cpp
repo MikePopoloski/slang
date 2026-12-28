@@ -3,6 +3,7 @@
 
 #include "AnalysisTests.h"
 #include "Test.h"
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "slang/analysis/CaseDecisionDag.h"
@@ -552,34 +553,47 @@ endmodule
     CHECK(std::get<std::string>(diags[2].args[0]) == "k");
 }
 
-TEST_CASE("Case inside covers a decoder with specialized opcodes at the default step limit") {
-    std::string code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside ";
-    for (int i = 0; i < 16; i++)
-        code += fmt::format("32'b{:07b}_?????_?????_???_?????_0000011: q = {}; ", i, i);
-    for (int i = 0; i < 128; i++)
-        code += fmt::format("32'b???????_?????_?????_???_?????_{:07b}: q = {}; ", i, i + 16);
-    code += "endcase endmodule";
-
+static void checkCaseInsideCoverage(const std::string& items, bool complete) {
+    auto code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside " +
+                items + "endcase endmodule";
     Compilation compilation;
     AnalysisManager analysisManager;
 
     auto diags = analyze(code, compilation, analysisManager);
-    CHECK_DIAGS_EMPTY;
+    if (complete) {
+        CHECK_DIAGS_EMPTY;
+    }
+    else {
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::InferredLatch);
+        CHECK(std::get<std::string>(diags[0].args[0]) == "q");
+    }
+}
+
+TEST_CASE("Case inside covers a decoder with specialized opcodes at the default step limit") {
+    const bool complete = GENERATE(true, false);
+    std::string items;
+    for (int i = 0; i < 16; i++)
+        items += fmt::format("32'b{:07b}_?????_?????_???_?????_0000011: q = {}; ", i, i);
+    for (int i = 0; i < 128; i++) {
+        if (!complete && i == 3)
+            continue;
+        items += fmt::format("32'b???????_?????_?????_???_?????_{:07b}: q = {}; ", i, i + 16);
+    }
+    checkCaseInsideCoverage(items, complete);
 }
 
 TEST_CASE("Case inside covers a priority encoder at the default step limit") {
-    std::string code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside ";
+    const bool complete = GENERATE(true, false);
+    std::string items;
     for (size_t i = 0; i < 32; i++) {
-        code += fmt::format("32'b{}1{}: q = {}; ", std::string(31 - i, '?'), std::string(i, '?'),
-                            i);
+        if (!complete && i == 15)
+            continue;
+        items += fmt::format("32'b{}1{}: q = {}; ", std::string(31 - i, '?'), std::string(i, '?'),
+                             i);
     }
-    code += "'0: q = -1; endcase endmodule";
-
-    Compilation compilation;
-    AnalysisManager analysisManager;
-
-    auto diags = analyze(code, compilation, analysisManager);
-    CHECK_DIAGS_EMPTY;
+    items += "'0: q = -1; ";
+    checkCaseInsideCoverage(items, complete);
 }
 
 TEST_CASE("Case inside merges ranges before expanding wildcard patterns") {
