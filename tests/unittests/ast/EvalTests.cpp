@@ -3478,7 +3478,8 @@ typedef struct packed {
 } outer_t;
 )");
     session.eval("outer_t out_pkt = '{default: '{default: 4'hD}};");
-    session.eval("outer_t mixed_pkt = '{hi: '{x: 4'h4, default: 4'hC}, default: '{default: 4'hD}};");
+    session.eval(
+        "outer_t mixed_pkt = '{hi: '{x: 4'h4, default: 4'hC}, default: '{default: 4'hD}};");
     session.eval("outer_t simple_pkt = '{default: '{4'hA, 4'hB}};");
     session.eval("outer_t repl_pkt = '{default: '{2{4'hD}}};");
     session.eval("logic [7:0] arr[2][2] = '{default: ('{default: 8'hAB})};");
