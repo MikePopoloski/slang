@@ -3463,6 +3463,43 @@ TEST_CASE("Replicated struct assignment pattern eval") {
     NO_SESSION_ERRORS;
 }
 
+TEST_CASE("Nested assignment pattern defaults") {
+    ScriptSession session;
+    session.eval(R"(
+typedef struct packed {
+    logic [3:0] x;
+    logic [3:0] z;
+} inner_t;
+)");
+    session.eval(R"(
+typedef struct packed {
+    inner_t hi;
+    inner_t lo;
+} outer_t;
+)");
+    session.eval("outer_t out_pkt = '{default: '{default: 4'hD}};");
+    session.eval("outer_t mixed_pkt = '{hi: '{x: 4'h4, default: 4'hC}, default: '{default: 4'hD}};");
+    session.eval("outer_t simple_pkt = '{default: '{4'hA, 4'hB}};");
+    session.eval("outer_t repl_pkt = '{default: '{2{4'hD}}};");
+    session.eval("logic [7:0] arr[2][2] = '{default: ('{default: 8'hAB})};");
+    session.eval(R"(
+struct {
+    struct {
+        int a;
+        int b;
+    } s1, s2;
+} unpacked_outer = '{default: '{default: 42}};
+)");
+
+    CHECK(session.eval("out_pkt").integer() == 0xDDDD);
+    CHECK(session.eval("mixed_pkt").integer() == 0x4CDD);
+    CHECK(session.eval("simple_pkt").integer() == 0xABAB);
+    CHECK(session.eval("repl_pkt").integer() == 0xDDDD);
+    CHECK(session.eval("arr").toString() == "[[8'd171,8'd171],[8'd171,8'd171]]");
+    CHECK(session.eval("unpacked_outer").toString() == "[[42,42],[42,42]]");
+    NO_SESSION_ERRORS;
+}
+
 TEST_CASE("foreach loop extended name eval") {
     ScriptSession session;
     session.eval("typedef int rt[2][2];");
