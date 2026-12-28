@@ -1260,6 +1260,15 @@ ConstantValue SimpleAssignmentPatternExpression::applyConversions(EvalContext& c
     }
 }
 
+static bool isUntypedAssignmentPattern(const ExpressionSyntax& syntax) {
+    auto expr = &syntax;
+    while (expr->kind == SyntaxKind::ParenthesizedExpression)
+        expr = expr->as<ParenthesizedExpressionSyntax>().expression;
+
+    return expr->kind == SyntaxKind::AssignmentPatternExpression &&
+           !expr->as<AssignmentPatternExpressionSyntax>().type;
+}
+
 static const Expression* matchElementValue(
     const ASTContext& context, const Type& elementType, const FieldSymbol* targetField,
     const Type& assignmentTargetType, const StructuredAssignmentPatternSyntax& syntax,
@@ -1300,7 +1309,7 @@ static const Expression* matchElementValue(
         if (elementType.isMatching(*defaultSetter->type))
             return defaultSetter;
 
-        if (elementType.isSimpleBitVector())
+        if (elementType.isSimpleBitVector() || isUntypedAssignmentPattern(*defaultSyntax))
             return &Expression::bindRValue(elementType, *defaultSyntax, {}, context);
     }
 
@@ -1383,12 +1392,7 @@ static void bindDefaultSetter(const ASTContext& context, const AssignmentPattern
     // Special case for default setters that are themselves assignment patterns.
     // There is no assignment-like context here, and self-determined binding won't
     // work since assignment patterns need a target type.
-    auto expr = item.expr;
-    while (expr->kind == SyntaxKind::ParenthesizedExpression)
-        expr = expr->as<ParenthesizedExpressionSyntax>().expression;
-
-    if (expr->kind == SyntaxKind::AssignmentPatternExpression &&
-        !expr->as<AssignmentPatternExpressionSyntax>().type) {
+    if (isUntypedAssignmentPattern(*item.expr)) {
         defaultSetter = &Expression::bindRValue(context.getCompilation().getErrorType(), *item.expr,
                                                 {}, context);
     }
