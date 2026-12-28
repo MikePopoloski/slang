@@ -570,6 +570,11 @@ in all such case item statements.
 By default X and Z bit coverage is not required; having items that cover all possible
 0 and 1 bit combinations is sufficient to assume full coverage of the case input.
 
+For `case inside`, data flow analysis checks constant integral items and simple
+ranges, including ranges with a `$` bound. X and Z bits in an integral item act
+as wildcards. With `--dfa-four-state`, a four-state input requires an item that
+matches even an all-X value. Ranges alone cannot cover that input.
+
 `--max-case-analysis-steps <steps>`
 
 The maximum number of steps to take while trying to analyze a wildcard case statement.
