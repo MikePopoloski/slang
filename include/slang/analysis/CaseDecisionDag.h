@@ -50,9 +50,19 @@ public:
     CaseDecisionDag(std::span<const SVInt> clauses, uint32_t bitWidth, bool wildcardX,
                     uint32_t maxSteps = UINT32_MAX);
 
+    /// Checks exhaustiveness without collecting diagnostics. Returns nullopt if
+    /// the search exceeds its budget, which includes work per active clause.
+    static std::optional<bool> checkCoverage(std::span<const SVInt> clauses, uint32_t bitWidth,
+                                             bool wildcardX, uint32_t maxSteps);
+
     /// Indicates whether the DAG is exhaustive, meaning that all possible
     /// input values are covered by the case statement clauses.
     bool isExhaustive() const { return !counterexample.has_value(); }
+
+private:
+    CaseDecisionDag() = default;
+    std::optional<bool> analyze(std::span<const SVInt> clauses, uint32_t bitWidth, bool wildcardX,
+                                uint32_t maxSteps, bool coverageOnly);
 };
 
 } // namespace slang::analysis
