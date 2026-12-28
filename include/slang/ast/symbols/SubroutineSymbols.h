@@ -125,6 +125,10 @@ public:
     /// Returns true if the subroutine has output, inout, or non-const ref arguments.
     bool hasOutputArgs() const;
 
+    /// Returns true if the subroutine has a body (as opposed to being a
+    /// prototype stub, DPI import, or built-in method).
+    bool hasBody() const;
+
     const Statement& getBody() const;
     const Type& getReturnType() const { return declaredReturnType.getType(); }
 

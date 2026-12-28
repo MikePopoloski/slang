@@ -41,10 +41,14 @@ static bool directionsMatch(const FormalArgumentSymbol& a, const FormalArgumentS
     return (a.flags & refFlags) == (b.flags & refFlags);
 }
 
+bool SubroutineSymbol::hasBody() const {
+    auto syntax = getSyntax();
+    return syntax && FunctionDeclarationSyntax::isKind(syntax->kind);
+}
+
 const Statement& SubroutineSymbol::getBody() const {
     if (!stmt) {
-        auto syntax = getSyntax();
-        if (!syntax || !FunctionDeclarationSyntax::isKind(syntax->kind)) {
+        if (!hasBody()) {
             // DPI functions, subroutines created from prototypes, etc
             // don't have a real body.
             stmt = &StatementList::makeEmpty(getCompilation());
@@ -65,8 +69,8 @@ const Statement& SubroutineSymbol::getBody() const {
             Statement::StatementContext stmtCtx(context);
             stmtCtx.blocks = blocks;
 
-            stmt = &Statement::bindItems(syntax->as<FunctionDeclarationSyntax>().items, context,
-                                         stmtCtx);
+            stmt = &Statement::bindItems(getSyntax()->as<FunctionDeclarationSyntax>().items,
+                                         context, stmtCtx);
 
             // If statement creation fails we may leave some blocks behind; clear them out
             // so that we don't get spurious asserts about it.
@@ -523,6 +527,8 @@ SubroutineSymbol& SubroutineSymbol::createFromPrototype(Compilation& compilation
     result->declaredReturnType.setLink(prototype.declaredReturnType);
     result->visibility = prototype.visibility;
     result->flags = prototype.flags;
+    if (prototype.isVirtual())
+        result->flags |= MethodFlags::Virtual;
     result->arguments = cloneArguments(compilation, *result, prototype.getArguments());
     result->prototype = &prototype;
 
@@ -1253,7 +1259,8 @@ const SubroutineSymbol* MethodPrototypeSymbol::getSubroutine() const {
     // Otherwise, there must be a body for any declared prototype.
     if (!syntax) {
         outerScope.addDiag(diag::MemberImplNotFound, location) << name;
-        return nullptr;
+        subroutine = &SubroutineSymbol::createFromPrototype(comp, *this, nearScope);
+        return *subroutine;
     }
 
     // The method definition must be located after the class definition.

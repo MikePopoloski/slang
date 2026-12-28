@@ -26,6 +26,10 @@ inline constexpr bitmask<MethodFlags> NoBodyMethodFlags = MethodFlags::Pure |
                                                           MethodFlags::Randomize |
                                                           MethodFlags::BuiltIn;
 
+static bool hasNoBody(const SubroutineSymbol& symbol) {
+    return symbol.flags.has(NoBodyMethodFlags) || !symbol.hasBody();
+}
+
 static bool hasUnusedAttrib(const Compilation& compilation, const Symbol& symbol) {
     for (auto attr : compilation.getAttributes(symbol)) {
         if (attr->name == "unused"sv || attr->name == "maybe_unused"sv)
@@ -200,6 +204,9 @@ struct AnalysisScopeVisitor {
             return;
         }
 
+        if (!symbol.hasBody())
+            return;
+
         manager.analyzeSubroutine(context, symbol, parentProcedure);
 
         checkShadow(symbol);
@@ -252,7 +259,7 @@ struct AnalysisScopeVisitor {
         visitExprs(symbol);
 
         // Check that there are no drivers for the argument to the resolution function.
-        if (auto func = symbol.getResolutionFunction()) {
+        if (auto func = symbol.getResolutionFunction(); func && !hasNoBody(*func)) {
             manager.analyzeSubroutine(context, *func, parentProcedure);
 
             auto args = func->getArguments();

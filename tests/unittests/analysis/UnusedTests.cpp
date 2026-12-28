@@ -1323,3 +1323,52 @@ endclass
     auto diags = analyzeShadow(text, compilation);
     CHECK_DIAGS_EMPTY;
 }
+
+TEST_CASE("Missing extern method stubs are skipped by analysis") {
+    auto& text = R"(
+(* unused *) int shadow_arg;
+
+class C;
+    extern function new(int a);
+    extern function void method(int shadow_arg);
+    extern virtual function void virt_method(int shadow_arg);
+    extern static function int static_fn(int x);
+    extern function void inst_fn(int x);
+    extern static task static_task();
+    extern static function int resolve(int drivers[]);
+endclass
+
+nettype int my_net with C::resolve;
+
+module top(input int x, output int y, output my_net n);
+    C c = new(0);
+    assign n = x;
+
+    always_comb begin
+        y = C::static_fn(x);
+        c.inst_fn(x);
+        C::static_task();
+    end
+endmodule
+)";
+
+    Compilation compilation;
+    auto tree = SyntaxTree::fromText(text);
+    compilation.addSyntaxTree(tree);
+
+    auto compDiags = compilation.getAllDiagnostics();
+    REQUIRE(compDiags.size() == 7);
+    for (auto& d : compDiags)
+        CHECK(d.code == diag::MemberImplNotFound);
+
+    compilation.freeze();
+
+    AnalysisOptions options;
+    options.flags = AnalysisFlags::CheckUnused | AnalysisFlags::CheckShadow;
+
+    AnalysisManager analysisManager(options);
+    analysisManager.analyze(compilation);
+
+    auto diags = analysisManager.getDiagnostics();
+    CHECK_DIAGS_EMPTY;
+}
