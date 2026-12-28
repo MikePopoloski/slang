@@ -1706,8 +1706,11 @@ CoverpointSyntax* Parser::parseCoverpoint(AttrList attributes, DataTypeSyntax* t
     auto& expr = parseExpression();
     auto iff = parseCoverageIffClause();
 
-    if (!type)
-        type = &factory.implicitType(Token(), nullptr, placeholderToken());
+    if (!type) {
+        auto loc = label ? label->name.location() : keyword.location();
+        type = &factory.implicitType(Token(), nullptr,
+                                     Token(alloc, TokenKind::Placeholder, {}, {}, loc));
+    }
 
     if (peek(TokenKind::OpenBrace)) {
         auto openBrace = consume();

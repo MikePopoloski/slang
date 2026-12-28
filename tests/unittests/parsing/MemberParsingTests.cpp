@@ -2233,3 +2233,60 @@ endmodule
     CHECK(collector.exprs[1]->left->as<BinaryBinsSelectExprSyntax>().op.kind ==
           TokenKind::DoubleAnd);
 }
+
+TEST_CASE("Implicit coverpoint type placeholder uses start location") {
+    auto& text = R"(
+module m;
+    int a;
+    bit en;
+    covergroup cg;
+        cp1: coverpoint a;
+        coverpoint a iff (en) { bins b = {0}; }
+        (* attr *) cp2: coverpoint a;
+        int cp3: coverpoint a;
+    endgroup
+endmodule
+)";
+    auto tree = SyntaxTree::fromText(text);
+    CHECK(tree->diagnostics().empty());
+    CHECK(SyntaxPrinter::printFile(*tree) == text);
+
+    struct Collector : public SyntaxVisitor<Collector> {
+        SmallVector<const CoverpointSyntax*> coverpoints;
+        void handle(const CoverpointSyntax& syntax) { coverpoints.push_back(&syntax); }
+    };
+
+    Collector collector;
+    tree->root().visit(collector);
+    REQUIRE(collector.coverpoints.size() == 4);
+
+    // Labeled without explicit type: starts at label, not trailing ';'.
+    auto cp0 = collector.coverpoints[0];
+    REQUIRE(cp0->label);
+    CHECK(cp0->sourceRange().start() == cp0->label->name.location());
+    CHECK(cp0->sourceRange().end() == cp0->emptySemi.range().end());
+    CHECK(cp0->type->sourceRange() ==
+          SourceRange(cp0->label->name.location(), cp0->label->name.location()));
+
+    // Unlabeled with iff and braces: starts at 'coverpoint', not '{'.
+    auto cp1 = collector.coverpoints[1];
+    CHECK(cp1->label == nullptr);
+    CHECK(cp1->sourceRange().start() == cp1->coverpoint.location());
+    CHECK(cp1->sourceRange().end() == cp1->closeBrace.range().end());
+    CHECK(cp1->type->sourceRange() ==
+          SourceRange(cp1->coverpoint.location(), cp1->coverpoint.location()));
+
+    // Attributed and labeled without explicit type: node starts at attribute, type at label.
+    auto cp2 = collector.coverpoints[2];
+    REQUIRE(cp2->label);
+    REQUIRE(cp2->attributes.size() == 1);
+    CHECK(cp2->sourceRange().start() == cp2->attributes[0]->getFirstToken().location());
+    CHECK(cp2->type->sourceRange() ==
+          SourceRange(cp2->label->name.location(), cp2->label->name.location()));
+
+    // Explicit type: starts at type token.
+    auto cp3 = collector.coverpoints[3];
+    REQUIRE(cp3->label);
+    CHECK(cp3->sourceRange().start() == cp3->type->getFirstToken().location());
+    CHECK(cp3->sourceRange().end() == cp3->emptySemi.range().end());
+}
