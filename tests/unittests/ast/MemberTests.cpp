@@ -1303,6 +1303,32 @@ endmodule : m
     CHECK(diags[5].code == diag::LetHierarchical);
 }
 
+TEST_CASE("Typed let arguments are cast before substitution") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam logic [1:0] x = 2'd3, y = 2'd3;
+    let low2(logic [1:0] a) = a;
+    let wide(logic [3:0] a = x + y) = a;
+    let as_short(shortreal a) = a;
+
+    localparam logic [3:0] v = low2(x + y);
+    localparam logic [3:0] w = wide(x + y);
+    $static_assert(v == 4'd2);
+    $static_assert(w == 4'd6);
+    $static_assert(wide() == 4'd6);
+    $static_assert(wide(low2(x + y)) == 4'd2);
+    $static_assert(wide(2'sb11) == 4'b1111);
+    $static_assert(low2(4'b0100 >> 1) == 2'd2);
+    $static_assert(wide(2'd1 << 2) == 4'd4);
+    $static_assert(int'(as_short(16777217.0)) == 16777216);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Let typed formals accept bit-stream castable actuals") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

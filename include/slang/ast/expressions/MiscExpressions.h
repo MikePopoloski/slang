@@ -286,6 +286,11 @@ public:
                 init->visit(visitor);
         }
     }
+
+private:
+    static Expression& bindTypedArg(const ExpressionSyntax& syntax,
+                                    const AssertionPortSymbol& formal, const ASTContext& context,
+                                    SourceRange range);
 };
 
 /// Represents a min:typ:max expression.

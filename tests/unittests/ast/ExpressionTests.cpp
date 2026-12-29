@@ -4263,6 +4263,12 @@ function automatic logic[7:0] foo;
 endfunction
 
 $static_assert(foo() == 8'h7f);
+
+typedef logic [3:0] nibble_t;
+typedef logic [2:0] triple_t;
+localparam logic [1:0] parts [2] = '{2'b10, 2'b01};
+$static_assert(triple_t'(nibble_t'(parts)) == 3'b001);
+$static_assert(int'(shortreal'(16777217)) == 16777216);
 )");
 
     Compilation compilation;

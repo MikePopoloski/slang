@@ -482,26 +482,37 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
             << *operand->type << targetExpr.sourceRange << operand->sourceRange;
     }
 
+    return makeExplicit(context, *type, *operand, syntax.sourceRange(), syntax.apostrophe.range());
+}
+
+Expression& ConversionExpression::makeExplicit(const ASTContext& context, const Type& targetType,
+                                               Expression& expr, SourceRange sourceRange,
+                                               SourceRange opRange) {
+    auto& comp = context.getCompilation();
+    auto* operand = &expr;
+
     // [10.8] says that a static cast is an assignment-like context, as if to a variable of
     // the target type. That holds for a numeric operand even when it isn't assignment
     // compatible with the target, which is the case when casting to an enum.
-    const bool isNumericCast = type->isNumeric() && operand->type->isNumeric();
-    if (isNumericCast || type->isAssignmentCompatible(*operand->type)) {
+    const bool isNumericCast = targetType.isNumeric() && operand->type->isNumeric();
+    if (isNumericCast || targetType.isAssignmentCompatible(*operand->type)) {
         // The type we propagate should use the sign of the operand, just like it
         // would if we were doing an implicit conversion via an assignment expression.
-        auto propagatedType = type;
+        auto propagatedType = &targetType;
         if (isNumericCast) {
-            propagatedType = OpInfo::binaryType(comp, type, operand->type, false,
+            propagatedType = OpInfo::binaryType(comp, &targetType, operand->type, false,
                                                 /* signednessFromRt */ true);
         }
 
-        contextDetermined(context, operand, nullptr, *propagatedType, syntax.apostrophe.range(),
+        contextDetermined(context, operand, nullptr, *propagatedType, opRange,
                           ConversionKind::Explicit);
 
-        if (operand->kind == ExpressionKind::Conversion &&
+        // Only reuse a conversion we just inserted. An existing cast must still
+        // take effect before the result is converted to the target type.
+        if (operand != &expr && operand->kind == ExpressionKind::Conversion &&
             !operand->as<ConversionExpression>().isImplicit()) {
-            operand->sourceRange = syntax.sourceRange();
-            operand->type = type;
+            operand->sourceRange = sourceRange;
+            operand->type = &targetType;
             return *operand;
         }
     }
@@ -509,7 +520,8 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
         selfDetermined(context, operand);
     }
 
-    return *result(*operand);
+    return *comp.emplace<ConversionExpression>(targetType, ConversionKind::Explicit, *operand,
+                                               sourceRange);
 }
 
 Expression& ConversionExpression::fromSyntax(Compilation& compilation,
