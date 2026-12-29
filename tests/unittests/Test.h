@@ -114,6 +114,20 @@ public:
     fs::path path;
 };
 
+// RAII helper for tests that need a temporary directory cleaned up on exit.
+class TempDir {
+public:
+    explicit TempDir(std::string_view prefix = "slang-test-dir");
+    ~TempDir();
+
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+
+    fs::path path;
+};
+
 const ModuleDeclarationSyntax& parseModule(const std::string& text);
 const ClassDeclarationSyntax& parseClass(const std::string& text);
 const MemberSyntax& parseMember(const std::string& text);

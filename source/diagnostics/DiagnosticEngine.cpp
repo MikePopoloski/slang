@@ -16,6 +16,7 @@
 #include "slang/diagnostics/TextDiagnosticClient.h"
 #include "slang/diagnostics/WaiverManager.h"
 #include "slang/text/Glob.h"
+#include "slang/text/Path.h"
 #include "slang/text/SourceManager.h"
 #include "slang/util/SmallMap.h"
 
@@ -177,9 +178,10 @@ std::error_code DiagnosticEngine::addIgnorePaths(std::string_view pattern) {
         return ec;
     }
 
-    auto p = fs::weakly_canonical(pattern, ec);
-    if (!ec)
-        ignoreWarnPatterns.emplace_back(std::move(p));
+    if (auto p = canonicalizePath(fs::path(pattern)))
+        ignoreWarnPatterns.emplace_back(std::move(*p));
+    else
+        ec = p.error();
 
     return ec;
 }
@@ -191,9 +193,10 @@ std::error_code DiagnosticEngine::addIgnoreMacroPaths(std::string_view pattern) 
         return ec;
     }
 
-    auto p = fs::weakly_canonical(pattern, ec);
-    if (!ec)
-        ignoreMacroWarnPatterns.emplace_back(std::move(p));
+    if (auto p = canonicalizePath(fs::path(pattern)))
+        ignoreMacroWarnPatterns.emplace_back(std::move(*p));
+    else
+        ec = p.error();
 
     return ec;
 }
