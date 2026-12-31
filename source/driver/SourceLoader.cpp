@@ -7,8 +7,11 @@
 //------------------------------------------------------------------------------
 #include "slang/driver/SourceLoader.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <fmt/format.h>
 #include <iterator>
+#include <utility>
 
 #include "slang/parsing/Preprocessor.h"
 #include "slang/syntax/AllSyntax.h"
@@ -23,6 +26,30 @@ namespace fs = std::filesystem;
 namespace slang::driver {
 
 using namespace syntax;
+
+namespace {
+
+template<typename SizeFn, typename WorkFn>
+void parallelForBySizeDesc(ThreadPool& pool, size_t count, SizeFn&& getSize, WorkFn&& doWork) {
+    if (count == 0)
+        return;
+    if (count == 1) {
+        doWork(size_t(0));
+        return;
+    }
+
+    std::vector<std::pair<uintmax_t, size_t>> order;
+    order.reserve(count);
+    for (size_t i = 0; i < count; i++)
+        order.emplace_back(static_cast<uintmax_t>(getSize(i)), i);
+
+    std::ranges::stable_sort(order, [](const auto& a, const auto& b) { return a.first > b.first; });
+
+    pool.detach_sequence(size_t(0), count, [&](size_t k) { doWork(order[k].second); });
+    pool.wait();
+}
+
+} // namespace
 
 SourceLoader::SourceLoader(SourceManager& sourceManager) : sourceManager(sourceManager) {
     // When searching for library modules we will always include these extensions
@@ -308,11 +335,22 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
         loadResults.resize(fileEntries.size());
 
         // Load all source files that were specified on the command line
-        // or via library maps.
-        pool->detach_loop(size_t(0), fileEntries.size(), [&](size_t i) {
-            loadResults[i] = loadAndParse(fileEntries[i], optionBag, srcOptions, i);
-        });
-        pool->wait();
+        // or via library maps. Dispatch longest files first via an index
+        // permutation so loadResults and fileSortKey stay in original order.
+        parallelForBySizeDesc(
+            *pool, fileEntries.size(),
+            [&](size_t i) -> uintmax_t {
+                const auto& entry = fileEntries[i];
+                if (entry.preloadedBuffer)
+                    return entry.preloadedBuffer.data.size();
+
+                std::error_code ec;
+                auto size = fs::file_size(entry.path, ec);
+                return ec ? uintmax_t(0) : size;
+            },
+            [&](size_t idx) {
+                loadResults[idx] = loadAndParse(fileEntries[idx], optionBag, srcOptions, idx);
+            });
 
         for (auto&& result : loadResults)
             handleLoadResult(std::move(result));
@@ -329,11 +367,18 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
             const size_t numTrees = syntaxTrees.size();
             syntaxTrees.resize(numTrees + unitList.size());
 
-            pool->detach_loop(size_t(0), unitList.size(), [&](size_t i) {
-                syntaxTrees[i + numTrees] = parseSeparateUnit(*unitList[i]->first,
-                                                              unitList[i]->second);
-            });
-            pool->wait();
+            parallelForBySizeDesc(
+                *pool, unitList.size(),
+                [&](size_t i) {
+                    size_t totalSize = 0;
+                    for (const auto& buf : unitList[i]->second)
+                        totalSize += buf.data.size();
+                    return totalSize;
+                },
+                [&](size_t idx) {
+                    syntaxTrees[idx + numTrees] = parseSeparateUnit(*unitList[idx]->first,
+                                                                    unitList[idx]->second);
+                });
         }
 
         // If we deferred libraries due to wanting to inherit macros, parse them now.
@@ -341,13 +386,14 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
             const size_t numTrees = syntaxTrees.size();
             syntaxTrees.resize(numTrees + deferredLibBuffers.size());
 
-            pool->detach_loop(size_t(0), deferredLibBuffers.size(), [&](size_t i) {
-                auto tree = SyntaxTree::fromBuffer(deferredLibBuffers[i], sourceManager, optionBag,
-                                                   inheritedMacros);
-                tree->isLibraryUnit = true;
-                syntaxTrees[i + numTrees] = std::move(tree);
-            });
-            pool->wait();
+            parallelForBySizeDesc(
+                *pool, deferredLibBuffers.size(),
+                [&](size_t i) { return deferredLibBuffers[i].data.size(); }, [&](size_t idx) {
+                    auto tree = SyntaxTree::fromBuffer(deferredLibBuffers[idx], sourceManager,
+                                                       optionBag, inheritedMacros);
+                    tree->isLibraryUnit = true;
+                    syntaxTrees[idx + numTrees] = std::move(tree);
+                });
         }
     }
     else {
@@ -472,11 +518,19 @@ void SourceLoader::loadTrees(SyntaxTreeList& syntaxTrees,
                 buffers[i] = findBufferFunc(batch[i].name);
         }
 
-        pool->detach_loop(size_t(0), batch.size(), [&](size_t i) {
+        std::vector<size_t> toParse;
+        toParse.reserve(batch.size());
+        for (size_t i = 0; i < batch.size(); i++) {
             if (buffers[i])
-                batch[i].tree = parseBuffer(buffers[i]);
-        });
-        pool->wait();
+                toParse.push_back(i);
+        }
+
+        parallelForBySizeDesc(
+            *pool, toParse.size(), [&](size_t j) { return buffers[toParse[j]].data.size(); },
+            [&](size_t j) {
+                size_t idx = toParse[j];
+                batch[idx].tree = parseBuffer(buffers[idx]);
+            });
 
         for (size_t i = batch.size(); i-- > 0;) {
             if (!batch[i].tree || knownNames.contains(batch[i].name))

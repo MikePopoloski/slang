@@ -945,3 +945,333 @@ TEST_CASE("Library map file path that can't be a path") {
     std::error_code ec;
     fs::remove(mapPath, ec);
 }
+
+#if defined(SLANG_USE_THREADS)
+TEST_CASE("Driver parallel skewed file parsing preserves diagnostic and AST order") {
+    const bool singleUnit = GENERATE(false, true);
+
+    std::error_code ec;
+    auto root = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+    root /= fmt::format("slang-skewed-det-{}", OS::getpid());
+    fs::remove_all(root, ec);
+    auto libDir = root / "libdir";
+    fs::create_directories(libDir, ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&] { fs::remove_all(root, ec); });
+
+    auto writeFile = [](const fs::path& path, std::string_view text) {
+        std::ofstream out(path);
+        REQUIRE(out.good());
+        out << text;
+    };
+
+    auto makeLargeModule = [](std::string_view name, size_t wireCount) {
+        std::string text = fmt::format("module {}(input logic [3:0] a, output logic [1:0] y);\n",
+                                       name);
+        for (size_t k = 0; k < wireCount; k++)
+            text += fmt::format("    wire [3:0] w_{0} = a + 4'd{1};\n", k, k & 0xf);
+        text += fmt::format("    wire [1:0] trunc = w_{};\n", wireCount - 1);
+        text += "    assign y = trunc;\nendmodule\n";
+        return text;
+    };
+
+    std::vector<std::string> fileArgs;
+    for (int i = 0; i < 12; i++) {
+        auto fname = root / fmt::format("f_{:02d}.sv", i);
+        fileArgs.push_back(fname.string());
+        if (i == 0 || i == 11) {
+            writeFile(fname, makeLargeModule(fmt::format("m_{:02d}", i), 1500));
+        }
+        else if (i == 5) {
+            writeFile(fname, "module m_05(input logic [3:0] a, output logic [1:0] y);\n"
+                             "    logic [1:0] la;\n"
+                             "    lib_helper ua(.a(a), .y(la));\n"
+                             "    wire [1:0] trunc = 4'hF;\n"
+                             "    assign y = trunc ^ la;\n"
+                             "endmodule\n");
+        }
+        else {
+            writeFile(fname, fmt::format("module m_{0:02d}(input logic [3:0] a, "
+                                         "output logic [1:0] y);\n"
+                                         "    wire [1:0] trunc = 4'hF;\n"
+                                         "    assign y = trunc & a[1:0];\n"
+                                         "endmodule\n",
+                                         i));
+        }
+    }
+
+    writeFile(libDir / "lib_helper.sv", makeLargeModule("lib_helper", 1200));
+
+    std::string refStderr;
+    size_t refTreeCount = 0;
+
+    for (int threads : {1, 4, 8}) {
+        auto guard = OS::captureOutput();
+
+        Driver driver;
+        driver.addStandardArgs();
+
+        std::vector<std::string> argStrings = {"testfoo", "-Weverything",
+                                               "-y",      libDir.string(),
+                                               "-j",      std::to_string(threads)};
+        if (singleUnit)
+            argStrings.push_back("--single-unit");
+        argStrings.insert(argStrings.end(), fileArgs.begin(), fileArgs.end());
+
+        std::vector<const char*> argv;
+        argv.reserve(argStrings.size());
+        for (const auto& s : argStrings)
+            argv.push_back(s.c_str());
+
+        REQUIRE(driver.parseCommandLine((int)argv.size(), argv.data()));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+        CHECK(driver.reportParseDiags());
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, /* quiet */ true);
+        CHECK(driver.reportDiagnostics(/* quiet */ true));
+
+        if (!singleUnit) {
+            REQUIRE(driver.syntaxTrees.size() == 13);
+            CHECK(driver.sourceManager
+                      .getRawFileName(
+                          driver.syntaxTrees[0]->root().getFirstToken().location().buffer())
+                      .ends_with("f_00.sv"));
+            CHECK(driver.sourceManager
+                      .getRawFileName(
+                          driver.syntaxTrees[11]->root().getFirstToken().location().buffer())
+                      .ends_with("f_11.sv"));
+        }
+        else {
+            REQUIRE(driver.syntaxTrees.size() == 2);
+        }
+
+        if (threads == 1) {
+            refStderr = OS::capturedStderr;
+            refTreeCount = driver.syntaxTrees.size();
+            auto p0 = refStderr.find("f_00.sv");
+            auto p5 = refStderr.find("f_05.sv");
+            auto p11 = refStderr.find("f_11.sv");
+            REQUIRE(p0 != std::string::npos);
+            REQUIRE(p5 != std::string::npos);
+            REQUIRE(p11 != std::string::npos);
+            CHECK(p0 < p5);
+            CHECK(p5 < p11);
+        }
+        else {
+            CHECK(driver.syntaxTrees.size() == refTreeCount);
+            CHECK(OS::capturedStderr == refStderr);
+        }
+    }
+}
+
+TEST_CASE("Driver parallel skewed libdir batch preserves determinism") {
+    std::error_code ec;
+    auto root = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+    root /= fmt::format("slang-skewed-libdir-{}", OS::getpid());
+    fs::remove_all(root, ec);
+    auto libDir = root / "libdir";
+    fs::create_directories(libDir, ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&] { fs::remove_all(root, ec); });
+
+    auto writeFile = [](const fs::path& path, std::string_view text) {
+        std::ofstream out(path);
+        REQUIRE(out.good());
+        out << text;
+    };
+
+    auto makeLargeLib = [](std::string_view name, size_t wireCount) {
+        std::string text = fmt::format("module {}(input logic [3:0] a, output logic [1:0] y);\n",
+                                       name);
+        for (size_t k = 0; k < wireCount; k++)
+            text += fmt::format("    wire [3:0] w_{0} = a + 4'd{1};\n", k, k & 0xf);
+        text += fmt::format("    wire [1:0] trunc = w_{};\n", wireCount - 1);
+        text += "    assign y = trunc;\nendmodule\n";
+        return text;
+    };
+
+    auto topFile = root / "top.sv";
+    writeFile(topFile, "module top(input logic [3:0] a, output logic [1:0] y);\n"
+                       "    logic [1:0] la, lb, lc, ld;\n"
+                       "    lib_a ua(.a(a), .y(la));\n"
+                       "    lib_b ub(.a(a), .y(lb));\n"
+                       "    lib_c uc(.a(a), .y(lc));\n"
+                       "    lib_d ud(.a(a), .y(ld));\n"
+                       "    assign y = la ^ lb ^ lc ^ ld;\n"
+                       "endmodule\n");
+
+    writeFile(libDir / "lib_a.sv", makeLargeLib("lib_a", 1200));
+    writeFile(libDir / "lib_b.sv", "module lib_b(input logic [3:0] a, output logic [1:0] y);\n"
+                                   "    wire [1:0] trunc = 4'd5;\n"
+                                   "    assign y = trunc;\n"
+                                   "endmodule\n");
+    writeFile(libDir / "lib_c.sv", "module lib_c(input logic [3:0] a, output logic [1:0] y);\n"
+                                   "    wire [1:0] trunc = 4'd6;\n"
+                                   "    assign y = trunc;\n"
+                                   "endmodule\n");
+    writeFile(libDir / "lib_d.sv", makeLargeLib("lib_d", 1000));
+
+    std::string refStderr;
+    for (int threads : {4, 8}) {
+        auto guard = OS::captureOutput();
+
+        Driver driver;
+        driver.addStandardArgs();
+
+        std::vector<std::string> argStrings = {
+            "testfoo",       "-Weverything", "-y", libDir.string(), "-j", std::to_string(threads),
+            topFile.string()};
+        std::vector<const char*> argv;
+        argv.reserve(argStrings.size());
+        for (const auto& s : argStrings)
+            argv.push_back(s.c_str());
+
+        REQUIRE(driver.parseCommandLine((int)argv.size(), argv.data()));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+        CHECK(driver.reportParseDiags());
+        REQUIRE(driver.syntaxTrees.size() == 5);
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, /* quiet */ true);
+        CHECK(driver.reportDiagnostics(/* quiet */ true));
+
+        if (threads == 4) {
+            refStderr = OS::capturedStderr;
+            CHECK(contains(refStderr, "lib_a.sv"));
+            CHECK(contains(refStderr, "lib_d.sv"));
+        }
+        else {
+            CHECK(OS::capturedStderr == refStderr);
+        }
+    }
+}
+
+TEST_CASE("Driver parallel separate units and deferred libraries preserve determinism") {
+    std::error_code ec;
+    auto root = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+    root /= fmt::format("slang-sep-lib-det-{}", OS::getpid());
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&] { fs::remove_all(root, ec); });
+
+    auto writeFile = [](const fs::path& path, std::string_view text) {
+        std::ofstream out(path);
+        REQUIRE(out.good());
+        out << text;
+    };
+
+    auto mainFile = root / "main.sv";
+    writeFile(mainFile, "`define BASE_W 4\n"
+                        "module main_top;\n"
+                        "    l_0 i0(); l_1 i1(); l_2 i2(); l_3 i3();\n"
+                        "endmodule\n");
+
+    std::vector<std::string> baseArgs = {"testfoo", "-Weverything", "--single-unit",
+                                         "--libraries-inherit-macros", mainFile.string()};
+    for (int i = 0; i < 4; i++) {
+        auto unitFile = root / fmt::format("unit_{}.sv", i);
+        std::string unitText = fmt::format("module u_{}();\n", i);
+        if (i == 0) {
+            for (int k = 0; k < 800; k++)
+                unitText += fmt::format("    wire [3:0] uw_{} = 4'd1;\n", k);
+        }
+        unitText += "    wire [1:0] u_trunc = 4'd7;\nendmodule\n";
+        writeFile(unitFile, unitText);
+
+        auto unitCmdFile = root / fmt::format("unit_{}.f", i);
+        writeFile(unitCmdFile, fmt::format("\"{}\"\n", unitFile.generic_string()));
+        baseArgs.push_back("-C");
+        baseArgs.push_back(unitCmdFile.string());
+
+        auto libFile = root / fmt::format("lib_{}.sv", i);
+        std::string libText = fmt::format("module l_{}();\n", i);
+        if (i == 3) {
+            for (int k = 0; k < 800; k++)
+                libText += fmt::format("    wire [`BASE_W-1:0] lw_{} = 4'd2;\n", k);
+        }
+        libText += "    wire [1:0] l_trunc = 4'd7;\nendmodule\n";
+        writeFile(libFile, libText);
+        baseArgs.push_back("-v");
+        baseArgs.push_back(libFile.string());
+    }
+
+    std::string refStderr;
+    for (int threads : {1, 4}) {
+        auto guard = OS::captureOutput();
+
+        Driver driver;
+        driver.addStandardArgs();
+
+        auto argStrings = baseArgs;
+        argStrings.push_back("-j");
+        argStrings.push_back(std::to_string(threads));
+
+        std::vector<const char*> argv;
+        argv.reserve(argStrings.size());
+        for (const auto& s : argStrings)
+            argv.push_back(s.c_str());
+
+        REQUIRE(driver.parseCommandLine((int)argv.size(), argv.data()));
+        REQUIRE(driver.processOptions());
+        REQUIRE(driver.parseAllSources());
+        CHECK(driver.reportParseDiags());
+        REQUIRE(driver.syntaxTrees.size() == 9);
+
+        auto compilation = driver.createCompilation();
+        driver.reportCompilation(*compilation, /* quiet */ true);
+        CHECK(driver.reportDiagnostics(/* quiet */ true));
+
+        if (threads == 1) {
+            refStderr = OS::capturedStderr;
+            CHECK(contains(refStderr, "u_trunc"));
+        }
+        else {
+            CHECK(OS::capturedStderr == refStderr);
+        }
+    }
+}
+
+TEST_CASE("SourceLoader handles missing files in parallel dispatch") {
+    std::error_code ec;
+    auto root = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+    root /= fmt::format("slang-missing-par-{}", OS::getpid());
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&] { fs::remove_all(root, ec); });
+
+    SourceManager sm;
+    SourceLoader loader(sm);
+    for (int i = 0; i < 4; i++) {
+        auto p = root / fmt::format("ok_{}.sv", i);
+        std::ofstream out(p);
+        REQUIRE(out.good());
+        out << fmt::format("module ok_{}; endmodule\n", i);
+        loader.addFiles(p.string());
+    }
+    loader.addBuffer(sm.assignText("mem.sv", "module mem_mod; endmodule\n"));
+
+    auto missingPath = root / "does_not_exist.sv";
+    {
+        std::ofstream out(missingPath);
+        REQUIRE(out.good());
+        out << "module temp_removed; endmodule\n";
+    }
+    loader.addFiles(missingPath.string());
+    fs::remove(missingPath, ec);
+    REQUIRE(!ec);
+
+    ThreadPool pool(4);
+    auto trees = loader.loadAndParseSources({}, &pool);
+    CHECK(trees.size() == 5);
+    CHECK(loader.getErrors().size() == 1);
+}
+#endif
