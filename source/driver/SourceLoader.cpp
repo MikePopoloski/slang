@@ -388,7 +388,8 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
 
             parallelForBySizeDesc(
                 *pool, deferredLibBuffers.size(),
-                [&](size_t i) { return deferredLibBuffers[i].data.size(); }, [&](size_t idx) {
+                [&](size_t i) { return deferredLibBuffers[i].data.size(); },
+                [&](size_t idx) {
                     auto tree = SyntaxTree::fromBuffer(deferredLibBuffers[idx], sourceManager,
                                                        optionBag, inheritedMacros);
                     tree->isLibraryUnit = true;
