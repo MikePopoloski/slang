@@ -40,6 +40,11 @@ public:
         die();
     }
 
+    template<typename Index1, typename Index2, typename F>
+    void detach_sequence(Index1, Index2, F&&) {
+        die();
+    }
+
     template<typename F>
     void detach_task(F&&) {
         die();
