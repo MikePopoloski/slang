@@ -14,6 +14,7 @@
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
+#include "slang/ast/types/AllTypes.h"
 #include "slang/ast/types/Type.h"
 #include "slang/diagnostics/LookupDiags.h"
 #include "slang/syntax/SyntaxTree.h"
@@ -3054,6 +3055,575 @@ endmodule
     CHECK(diags[3].code == diag::ImplicitNamedPortNotFound);
     CHECK(diags[4].code == diag::UndeclaredIdentifier);
     CHECK(diags[5].code == diag::ImplicitNamedPortNotFound);
+}
+
+TEST_CASE("Bind type parameter overrides cannot trigger wildcard imports") {
+    SECTION("Unused wildcard-imported type in target") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef int t_t;
+endpackage
+
+module target;
+    import P::*;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(t_t)) p1();
+    bind target probe #(.T(type(t_t))) p2();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 2);
+        CHECK(diags[0].code == diag::UndeclaredIdentifier);
+        CHECK(diags[1].code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Already-imported wildcard type in target and source") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef bit [3:0] t_t;
+endpackage
+
+module target;
+    import P::*;
+    t_t used_var;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module top;
+    import P::*;
+    target u();
+    bind target probe #(.T(t_t)) p1();
+    bind target probe #(.T(type(t_t))) p2();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+        NO_COMPILATION_ERRORS;
+
+        auto& root = compilation.getRoot();
+        CHECK(root.lookupName<Type>("top.u.p1.T").getBitWidth() == 4);
+        CHECK(root.lookupName<Type>("top.u.p2.T").getBitWidth() == 4);
+    }
+
+    SECTION("Already-imported wildcard type in target only") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef bit [3:0] t_t;
+endpackage
+
+module target;
+    import P::*;
+    t_t used_var;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(t_t)) p1();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::BindTypeParamNotFound);
+    }
+
+    SECTION("Unit wildcard import disallowed while unit typedef remains valid") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef int pkg_t;
+endpackage
+
+import P::*;
+typedef bit [3:0] unit_t;
+
+module target;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(pkg_t)) p1();
+    bind target probe #(.T(unit_t)) p2();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::UndeclaredIdentifier);
+        CHECK(compilation.getRoot().lookupName<Type>("top.u.p2.T").getBitWidth() == 4);
+    }
+
+    SECTION("Inline unpacked struct, union, and enum types in bind overrides") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    typedef int t_t;
+    localparam int foo = 1;
+endpackage
+
+localparam int unit_p = 2;
+
+module target;
+    import P::*;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(struct { t_t f; })) p1();
+    bind target probe #(.T(union { t_t f; })) p2();
+    bind target probe #(.T(struct { int f = foo; int g = unit_p; })) p3();
+    bind target probe #(.T(union { int f = foo; })) p4();
+    bind target probe #(.T(enum t_t { A = foo, B = unit_p, C })) p5();
+    bind target probe #(.T(t_t)) p6();
+    bind target probe_val p7(.x(foo));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 10);
+        for (auto& d : diags)
+            CHECK(d.code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Forward-referenced enum value in bind override under AllowUseBeforeDeclare") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    localparam int foo = 4;
+endpackage
+
+localparam int unit_p = 4;
+
+module target;
+    import P::*;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(enum { A = B, B = foo })) p1();
+    bind target probe #(.T(enum { C = $bits(logic [D-1:0]), D = foo })) p2();
+    bind target probe #(.T(enum { E = $bits(logic [F-1:0]), F = unit_p })) p3();
+    bind target probe_val p4(.x(foo));
+endmodule
+)");
+
+        CompilationOptions options;
+        options.flags |= CompilationFlags::AllowUseBeforeDeclare;
+        Compilation compilation(options);
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 4);
+        for (auto& d : diags)
+            CHECK(d.code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Valid inline unpacked struct, union, and enum types in bind overrides") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef bit [7:0] t_t;
+    localparam int base_val = 3;
+endpackage
+
+module target;
+    import P::*;
+    t_t used_var = t_t'(base_val);
+    localparam int local_val = 5;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module top;
+    import P::*;
+    target u();
+    bind target probe #(.T(struct { rand t_t a = t_t'(base_val); struct { int b = local_val; } s; })) p1();
+    bind target probe #(.T(union { t_t a = t_t'(base_val); int b; })) p2();
+    bind target probe #(.T(enum t_t { A = t_t'(base_val), B })) p3();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+        NO_COMPILATION_ERRORS;
+
+        auto& root = compilation.getRoot();
+        CHECK(root.lookupName<Type>("top.u.p1.T").isUnpackedStruct());
+        CHECK(root.lookupName<Type>("top.u.p1.T").getBitstreamWidth() == 40);
+        CHECK(root.lookupName<Type>("top.u.p2.T").isUnpackedUnion());
+        CHECK(root.lookupName<Type>("top.u.p2.T").getBitstreamWidth() == 32);
+        CHECK(root.lookupName<Type>("top.u.p3.T").getBitWidth() == 8);
+        CHECK(root.lookupName<EnumValueSymbol>("top.u.B").getValue().integer() == 4);
+    }
+
+    SECTION("Enum in bind directive attribute resolves in source scope") {
+        auto tree = SyntaxTree::fromText(R"(
+package P;
+    typedef bit [7:0] t_t;
+    localparam int k = 3;
+endpackage
+
+module target;
+    typedef enum { L0 = 1 } local_e_t;
+    int y = L0;
+endmodule
+
+module probe;
+endmodule
+
+module top;
+    import P::*;
+    target u();
+    (* my_attr = int'(enum t_t { A = k }'(0)) *) bind target probe p1();
+    int x = A;
+    bind top probe p_self();
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+        NO_COMPILATION_ERRORS;
+
+        auto& root = compilation.getRoot();
+        CHECK(root.lookupName<EnumValueSymbol>("top.A").getValue().integer() == 3);
+        CHECK(root.lookupName<EnumValueSymbol>("top.u.L0").getValue().integer() == 1);
+    }
+
+    SECTION("Inline enum inside array method with-clause in bind override") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    typedef int t_t;
+    localparam int k = 1;
+endpackage
+
+module target;
+    import P::*;
+    int arr[2];
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(type(arr.find(x) with (x == int'(enum t_t { A = k }'(0)))))) p1();
+    bind target probe_val p2(.x(k));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 3);
+        for (auto& d : diags)
+            CHECK(d.code == diag::UndeclaredIdentifier);
+    }
+}
+
+TEST_CASE("Bind interface port connections cannot trigger wildcard imports or see $unit") {
+    SECTION("Disallowed wildcard imports and $unit references") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    int foo = 1;
+endpackage
+
+int unit_var = 2;
+
+interface my_if;
+    logic sig;
+    modport mp(input sig);
+endinterface
+
+module target;
+    import P::*;
+    function automatic int check_vif(virtual my_if v);
+        return int'(v != null);
+    endfunction
+endmodule
+
+module probe_if(my_if v);
+endmodule
+
+module probe_if_mp(my_if.mp v);
+endmodule
+
+module probe_if_named(my_if foo);
+endmodule
+
+module probe_if_unit(my_if unit_var);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe_if p1(.v(foo));
+    bind target probe_if_mp p2(.v(foo.mp));
+    bind target probe_if_named p3(.foo);
+    bind target probe_if_named p4(.*);
+    bind target probe_val p5(.x(check_vif(foo)));
+    bind target probe_val p6(.x(foo == 1));
+    bind target probe_if p7(.v(unit_var));
+    bind target probe_if_mp p8(.v(unit_var.mp));
+    bind target probe_if_unit p9(.unit_var);
+    bind target probe_if_unit p10(.*);
+    bind target probe_val p11(.x(foo));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 11);
+        CHECK(diags[0].code == diag::UndeclaredIdentifier);
+        CHECK(diags[1].code == diag::UndeclaredIdentifier);
+        CHECK(diags[2].code == diag::ImplicitNamedPortNotFound);
+        CHECK(diags[3].code == diag::ImplicitNamedPortNotFound);
+        CHECK(diags[4].code == diag::UndeclaredIdentifier);
+        CHECK(diags[5].code == diag::UndeclaredIdentifier);
+        CHECK(diags[6].code == diag::UndeclaredIdentifier);
+        CHECK(diags[7].code == diag::UndeclaredIdentifier);
+        CHECK(diags[8].code == diag::ImplicitNamedPortNotFound);
+        CHECK(diags[9].code == diag::ImplicitNamedPortNotFound);
+        CHECK(diags[10].code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Valid interface and virtual interface port connections in bind") {
+        auto tree = SyntaxTree::fromText(R"(
+interface my_if;
+    logic sig;
+    modport mp(input sig);
+endinterface
+
+module target;
+    my_if if1();
+    my_if if_arr[2]();
+    function automatic int check_vif(virtual my_if v);
+        return int'(v != null);
+    endfunction
+endmodule
+
+module probe_if(my_if v);
+endmodule
+
+module probe_if_arr(my_if.mp v[2]);
+endmodule
+
+module probe_if_named(my_if if1);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe_if p1(.v(if1));
+    bind target probe_if_arr p2(.v(if_arr.mp));
+    bind target probe_if_named p3(.if1);
+    bind target probe_if_named p4(.*);
+    bind target probe_val p5(.x(check_vif(if1)));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+        NO_COMPILATION_ERRORS;
+    }
+}
+
+TEST_CASE("Bind array bounds, pattern keys, and class/scope lookups disallow wildcard imports") {
+    SECTION("Disallowed wildcard imports and $unit array bounds") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    typedef int t_t;
+    localparam int foo = 2;
+    class C;
+    endclass
+endpackage
+
+localparam int unit_p = 2;
+
+typedef int unit_t;
+
+typedef struct {
+    int a;
+} s_t;
+
+module target;
+    import P::*;
+endmodule
+
+module probe_mod(input int x);
+endmodule
+
+module probe_type #(parameter type T = bit);
+endmodule
+
+module probe_pat(input s_t s);
+endmodule
+
+checker chk;
+endchecker
+
+module top;
+    target u();
+    bind target probe_mod p1[foo-1:0](.x(0));
+    bind target probe_mod p2[unit_p-1:0](.x(0));
+    bind target chk c1[foo-1:0]();
+    bind target probe_pat p3(.s('{t_t: 1, default: 0}));
+    bind target probe_pat p4(.s('{unit_t: 1}));
+    bind target probe_mod p5(.x(C::new()));
+    bind target probe_type #(.T(t_t)) p6();
+    bind target probe_type #(.T(C)) p7();
+    bind target probe_mod p8(.x(foo));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 9);
+        CHECK(diags[0].code == diag::UndeclaredIdentifier);
+        CHECK(diags[1].code == diag::UndeclaredIdentifier);
+        CHECK(diags[2].code == diag::UndeclaredIdentifier);
+        CHECK(diags[3].code == diag::UnknownMember);
+        CHECK(diags[4].code == diag::MisplacedNew);
+        CHECK(diags[5].code == diag::UndeclaredIdentifier);
+        CHECK(diags[6].code == diag::UndeclaredIdentifier);
+        CHECK(diags[7].code == diag::UndeclaredIdentifier);
+        CHECK(diags[8].code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Scope and coverage system functions in bind port under 1800-2023") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    int foo = 1;
+endpackage
+
+int unit_var = 2;
+string unit_str = "hi";
+
+module target;
+    import P::*;
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe_val p1(.x($timeunit(foo)));
+    bind target probe_val p2(.x($timeunit(unit_var)));
+    bind target probe_val p3(.x($coverage_get(1, 1, unit_str)));
+    bind target probe_val p4(.x($timeunit($unit)));
+    bind target probe_val p5(.x(foo));
+endmodule
+)");
+
+        CompilationOptions options;
+        options.languageVersion = LanguageVersion::v1800_2023;
+        Compilation compilation(options);
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 4);
+        for (auto& d : diags)
+            CHECK(d.code == diag::UndeclaredIdentifier);
+    }
+
+    SECTION("Randomize constraint shadow check in bind disallows wildcard imports") {
+        auto tree = SyntaxTree::fromText(R"(
+`default_nettype none
+
+package P;
+    int y = 1;
+endpackage
+
+class C;
+    rand int y;
+endclass
+
+module target;
+    import P::*;
+    C obj;
+endmodule
+
+module probe #(parameter type T = bit);
+endmodule
+
+module probe_val(input int x);
+endmodule
+
+module top;
+    target u();
+    bind target probe #(.T(type(obj.randomize() with { y == 1; }))) p1();
+    bind target probe_val p2(.x(y));
+endmodule
+)");
+
+        Compilation compilation;
+        compilation.addSyntaxTree(tree);
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::UndeclaredIdentifier);
+    }
 }
 
 TEST_CASE("Enum in inherited class lookup regress -- GH #1177") {

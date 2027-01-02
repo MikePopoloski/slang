@@ -1428,7 +1428,7 @@ void InstanceBodySymbol::finishElaboration(function_ref<void(const Symbol&)> ins
     // If there are bind directives targeting this instance we need to apply them now.
     if (flags.has(InstanceFlags::TargetedByBind)) {
         SmallSet<const BindDirectiveSyntax*, 4> seenBindDirectives;
-        ASTContext context(*this, LookupLocation::max);
+        ASTContext context(*this, LookupLocation::max, ASTFlags::BindInstantiation);
         auto handleBind = [&](const BindDirectiveInfo& info) {
             if (!seenBindDirectives.emplace(info.bindSyntax).second) {
                 addDiag(diag::DuplicateBind, info.bindSyntax->sourceRange());
