@@ -127,6 +127,32 @@ endmodule
     CHECK(diags[0].code == diag::ConstraintFuncArgCycle);
 }
 
+TEST_CASE("Constraint cycles start from the first variable in the source") {
+    // Use a bunch of classes, since any one of them could be right by chance.
+    std::string code = "function automatic int F(int a); return a; endfunction\n";
+    for (int i = 0; i < 16; i++) {
+        code += fmt::format(R"(
+class C{};
+    rand int w, x, y, z;
+    constraint C1 {{ z <= F(y); }}
+    constraint C2 {{ x <= F(z); w <= F(x); y <= F(w); }}
+endclass
+)",
+                            i);
+    }
+    code += "module m; endmodule\n";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 16);
+    for (auto& diag : diags) {
+        CHECK(diag.code == diag::ConstraintFuncArgCycle);
+        CHECK(std::get<std::string>(diag.args[0]) == "y");
+    }
+}
+
 TEST_CASE("Nested function calls still establish ordering") {
     auto& code = R"(
 class G;

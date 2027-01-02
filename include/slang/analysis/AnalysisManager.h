@@ -275,9 +275,9 @@ private:
         // Set if there are any uwire nets.
         bool hasUWires = false;
 
-        // Number of diagnostics from the parallel analysis phase. These come
-        // before any issued afterward.
-        size_t numParallelDiags = 0;
+        // Number of diagnostics that weren't issued in any particular order. These
+        // come before all of the others.
+        size_t numUnorderedDiags = 0;
 
         WorkerState(AnalysisManager& manager) : context(manager), driverAlloc(context.alloc) {}
     };

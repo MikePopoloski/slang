@@ -102,10 +102,10 @@ void AnalysisManager::analyze(const Compilation& compilation) {
         analyzeSymbolAsync(*instance);
     wait();
 
-    for (auto& ws : workerStates)
-        ws.numParallelDiags = ws.context.diagnostics.size();
-
     checkDefaultDisables(compilation);
+
+    for (auto& ws : workerStates)
+        ws.numUnorderedDiags = ws.context.diagnostics.size();
 
     auto& state = getState();
     driverTracker.finalize(state.context, state.driverAlloc, sourceManager);
@@ -466,21 +466,21 @@ Diagnostics AnalysisManager::getDiagnostics() {
     wait();
 
     // When diagnostics share a code and location, the first one decides which
-    // instance and expansion notes are reported. The parallel phase issues them
-    // in thread order, so sort those into hierarchy order. Diagnostics issued
-    // after the parallel phase stay at the end in their original order.
+    // instance and expansion notes are reported. The ones from the parallel phase
+    // and from default disables aren't issued in any particular order, so sort those
+    // into hierarchy order. The rest stay at the end in their original order.
     using Key = std::tuple<DiagCode, SourceLocation>;
-    flat_hash_map<Key, std::vector<std::pair<SmallVector<uint32_t>, const Diagnostic*>>> parallel;
+    flat_hash_map<Key, std::vector<std::pair<SmallVector<uint32_t>, const Diagnostic*>>> unordered;
     for (auto& state : workerStates) {
         auto& diags = state.context.diagnostics;
-        for (size_t i = 0; i < state.numParallelDiags; i++)
-            parallel[{diags[i].code, diags[i].location}].emplace_back(SmallVector<uint32_t>{},
-                                                                      &diags[i]);
+        for (size_t i = 0; i < state.numUnorderedDiags; i++)
+            unordered[{diags[i].code, diags[i].location}].emplace_back(SmallVector<uint32_t>{},
+                                                                       &diags[i]);
     }
 
     ASTDiagMap diagMap;
     bool isNew;
-    for (auto& [_, group] : parallel) {
+    for (auto& [_, group] : unordered) {
         if (group.size() > 1) {
             for (auto& [key, diag] : group)
                 key = getHierarchyKey(diag->symbol);
@@ -496,7 +496,7 @@ Diagnostics AnalysisManager::getDiagnostics() {
 
     for (auto& state : workerStates) {
         auto& diags = state.context.diagnostics;
-        for (size_t i = state.numParallelDiags; i < diags.size(); i++)
+        for (size_t i = state.numUnorderedDiags; i < diags.size(); i++)
             diagMap.add(diags[i], isNew);
     }
 
@@ -653,60 +653,67 @@ void AnalysisManager::checkInstanceDrivers() {
     for (auto& ws : workerStates)
         unknownPortConns.insert(ws.unknownPortConns.begin(), ws.unknownPortConns.end());
 
-    auto& state = getState();
+    // Which worker has which ports depends on thread timing, so put them in hierarchy
+    // order to always report them the same way.
+    std::vector<std::pair<SmallVector<uint32_t>, const PortSymbol*>> ports;
     for (auto& ws : workerStates) {
-        for (auto port : ws.outputPorts) {
-            // If something else that we can't see might be driving this
-            // symbol then we can't say anything about it.
-            auto& symbol = port->internalSymbol->as<ValueSymbol>();
-            if (unknownPortConns.contains(&symbol))
-                continue;
+        for (auto port : ws.outputPorts)
+            ports.emplace_back(getHierarchyKey(port), port);
+    }
+    std::ranges::sort(ports, [](auto& a, auto& b) {
+        return std::ranges::lexicographical_compare(a.first, b.first);
+    });
 
-            auto& type = symbol.getType();
-            const uint64_t width = type.getSelectableWidth();
+    auto& state = getState();
+    for (auto& [_, port] : ports) {
+        // If something else that we can't see might be driving this
+        // symbol then we can't say anything about it.
+        auto& symbol = port->internalSymbol->as<ValueSymbol>();
+        if (unknownPortConns.contains(&symbol))
+            continue;
 
-            SmallVector<BitRange> bounds;
-            for (auto driver : driverTracker.getDrivers(symbol))
-                bounds.push_back(driver->getBounds());
+        auto& type = symbol.getType();
+        const uint64_t width = type.getSelectableWidth();
 
-            if (bounds.empty()) {
-                state.context.addDiag(*port, diag::UndrivenPortInstance, port->location)
-                    << port->name;
-                continue;
+        SmallVector<BitRange> bounds;
+        for (auto driver : driverTracker.getDrivers(symbol))
+            bounds.push_back(driver->getBounds());
+
+        if (bounds.empty()) {
+            state.context.addDiag(*port, diag::UndrivenPortInstance, port->location) << port->name;
+            continue;
+        }
+
+        // Find any gaps in coverage of the port's bits.
+        std::ranges::sort(bounds);
+        SmallVector<BitRange> gaps;
+        uint64_t next = 0;
+        for (auto [lo, hi] : bounds) {
+            if (lo > next)
+                gaps.emplace_back(next, lo - 1);
+            next = std::max(next, hi + 1);
+        }
+
+        if (next < width)
+            gaps.emplace_back(next, width - 1);
+
+        if (!gaps.empty()) {
+            SmallVector<std::string> undriven;
+            const bool complete = describeBits(type, gaps, std::string(port->name), undriven,
+                                               MaxUndrivenPaths);
+
+            std::string str;
+            for (auto& u : undriven) {
+                if (!str.empty())
+                    str += ", ";
+                str += u;
             }
 
-            // Find any gaps in coverage of the port's bits.
-            std::ranges::sort(bounds);
-            SmallVector<BitRange> gaps;
-            uint64_t next = 0;
-            for (auto [lo, hi] : bounds) {
-                if (lo > next)
-                    gaps.emplace_back(next, lo - 1);
-                next = std::max(next, hi + 1);
-            }
+            if (!complete)
+                str += ", ...";
 
-            if (next < width)
-                gaps.emplace_back(next, width - 1);
-
-            if (!gaps.empty()) {
-                SmallVector<std::string> undriven;
-                const bool complete = describeBits(type, gaps, std::string(port->name), undriven,
-                                                   MaxUndrivenPaths);
-
-                std::string str;
-                for (auto& u : undriven) {
-                    if (!str.empty())
-                        str += ", ";
-                    str += u;
-                }
-
-                if (!complete)
-                    str += ", ...";
-
-                auto& diag = state.context.addDiag(*port, diag::PartiallyUndrivenPort,
-                                                   port->location);
-                diag << port->name << str;
-            }
+            auto& diag = state.context.addDiag(*port, diag::PartiallyUndrivenPort, port->location);
+            diag << port->name << str;
         }
     }
 }

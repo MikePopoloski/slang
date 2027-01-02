@@ -431,12 +431,17 @@ void AnalyzedProcedure::buildSensitivityList(AnalysisContext& context, DFAResult
         sensitivityList.kind = SensitivityList::Kind::Explicit;
         sensitivityList.timingControl = &timing;
 
+        // Keep track of the order that signals are listed in, so that the reads are
+        // always in the same order.
         SmallMap<const ValueSymbol*, SymbolBitMap, 2> signals;
+        SmallVector<const ValueSymbol*> signalOrder;
         auto handleEvent = [&](const SignalEventControl& sec) {
             ValuePath::visitPaths(sec.expr, evalContext, [&](const ValuePath& path) {
                 if (path.lsp) {
-                    signals[path.rootSymbol()].unionWith(path.lspBounds, {},
-                                                         dfa.getBitMapAllocator());
+                    auto [it, inserted] = signals.try_emplace(path.rootSymbol());
+                    if (inserted)
+                        signalOrder.push_back(path.rootSymbol());
+                    it->second.unionWith(path.lspBounds, {}, dfa.getBitMapAllocator());
                 }
             });
         };
@@ -449,7 +454,8 @@ void AnalyzedProcedure::buildSensitivityList(AnalysisContext& context, DFAResult
                 handleEvent(ev->as<SignalEventControl>());
         }
 
-        for (auto& [sym, bitMap] : signals) {
+        for (auto sym : signalOrder) {
+            auto& bitMap = signals[sym];
             for (auto it = bitMap.begin(); it != bitMap.end(); ++it)
                 sensitivityList.reads.push_back({sym, it.bounds()});
         }

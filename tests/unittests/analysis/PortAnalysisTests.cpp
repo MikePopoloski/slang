@@ -4,6 +4,8 @@
 #include "AnalysisTests.h"
 #include <map>
 
+#include "slang/util/ThreadPool.h"
+
 TEST_CASE("Inconsistent port collapsing") {
     auto& code = R"(
 module m (input .a({b, {c[1:0], d}}), input uwire [2:1] f);
@@ -380,6 +382,38 @@ static std::string undrivenArg(const Diagnostic& diag) {
     REQUIRE(diag.args.size() == 2);
     return std::get<std::string>(diag.args[1]);
 }
+
+#if defined(SLANG_USE_THREADS)
+TEST_CASE("Undriven ports are reported in hierarchy order with threads") {
+    // Each instance has different undriven bits, so they're all reported separately.
+    std::string code = "module leaf #(int N)(output logic [63:0] p); assign p[N] = 1; endmodule\n";
+    std::string top = "module top;\n";
+    for (int i = 0; i < 32; i++) {
+        code += fmt::format("module m{0}(output logic [63:0] p); leaf #({0}) l(p); endmodule\n", i);
+        top += fmt::format("logic [63:0] p{0}; m{0} u{0}(p{0});\n", i);
+    }
+    code += top + "endmodule\n";
+
+    AnalysisOptions options;
+    options.flags = AnalysisFlags::CheckInstanceDrivers;
+
+    Compilation compilation;
+    AnalysisManager analysisManager(options, std::make_shared<ThreadPool>(4));
+    auto diags = analyze(code, compilation, analysisManager);
+
+    std::vector<std::string> paths, expected;
+    for (auto& diag : diags) {
+        if (diag.code == diag::PartiallyUndrivenPort && diag.symbol->name == "p") {
+            auto path = diag.symbol->getHierarchicalPath();
+            if (path.ends_with(".l.p"))
+                paths.push_back(path);
+        }
+    }
+    for (int i = 0; i < 32; i++)
+        expected.push_back(fmt::format("top.u{}.l.p", i));
+    CHECK(paths == expected);
+}
+#endif
 
 TEST_CASE("Output ports undriven in a specific instance") {
     auto& code = R"(

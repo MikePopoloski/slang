@@ -1871,6 +1871,37 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("randsequence production value variables are in source order") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    initial begin : blk
+        randsequence()
+            A : H B G C F D E B I { };
+            int B : { return 1; };
+            int C : { return 1; };
+            int D : { return 1; };
+            int E : { return 1; };
+            int F : { return 1; };
+            int G : { return 1; };
+            int H : { return 1; };
+            int I : { return 1; };
+        endsequence
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    std::string names;
+    compilation.getRoot().visit(makeVisitor([&](auto&, const VariableSymbol& var) {
+        if (var.flags.has(VariableFlags::CompilerGenerated))
+            names += var.name;
+    }));
+    CHECK(names == "HBGCFDEI");
+}
+
 TEST_CASE("randsequence weight code blocks") {
     auto tree = SyntaxTree::fromText(R"(
 module m;

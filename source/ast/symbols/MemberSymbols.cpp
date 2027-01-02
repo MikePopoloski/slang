@@ -2145,7 +2145,9 @@ const RandSeqProductionSymbol* RandSeqProductionSymbol::findProduction(std::stri
 
 void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, const Scope& scope,
                                                   SmallVectorBase<const Symbol*>& results) {
-    SmallMap<const RandSeqProductionSymbol*, uint32_t, 8> prodMap;
+    // Keep these in the order they're first used, so that the variables we create are
+    // always in the same order.
+    SmallVector<std::pair<const RandSeqProductionSymbol*, uint32_t>> prodCounts;
     auto countProd = [&](const RsProdItemSyntax& item) {
         auto symbol = Lookup::unqualified(scope, item.name.valueText(),
                                           LookupFlags::AllowDeclaredAfter);
@@ -2153,8 +2155,10 @@ void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, co
             auto& prod = symbol->as<RandSeqProductionSymbol>();
             auto& type = prod.getReturnType();
             if (!type.isVoid()) {
-                auto [it, inserted] = prodMap.emplace(&prod, 1);
-                if (!inserted)
+                auto it = std::ranges::find(prodCounts, &prod, [](auto& p) { return p.first; });
+                if (it == prodCounts.end())
+                    prodCounts.emplace_back(&prod, 1);
+                else
                     it->second++;
             }
         }
@@ -2199,7 +2203,7 @@ void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, co
     auto& comp = scope.getCompilation();
     ASTContext context(scope, LookupLocation::max);
 
-    for (auto [symbol, count] : prodMap) {
+    for (auto [symbol, count] : prodCounts) {
         auto var = comp.emplace<VariableSymbol>(symbol->name, syntax.getFirstToken().location(),
                                                 VariableLifetime::Automatic);
         // These are implicitly declared variables [18.17.7], and other tools

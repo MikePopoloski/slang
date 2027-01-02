@@ -8,6 +8,8 @@
 #pragma once
 
 #include <ranges>
+#include <span>
+#include <vector>
 
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Constraints.h"
@@ -28,47 +30,50 @@ namespace {
 
 class PathEdgeMap {
 public:
-    // Outer key: root ValueSymbol* of the "from" path.
-    // Outer value: one EdgeList per distinct path rooted at that symbol.
-    // Each EdgeList holds the path node for that "from" node plus its outgoing edges.
+    // Each EdgeList holds the path for a node plus its outgoing edges.
     using EdgeList = std::pair<ValuePath, SmallVector<ValuePath>>;
-    using MapType = flat_hash_map<const ValueSymbol*, SmallVector<EdgeList>>;
 
     void addEdge(const ValuePath& from, const ValuePath& to) {
+        // Add the edge under the 'from' node, creating it if needed.
+        insert(from).second.emplace_back(to);
+
         // Ensure the 'to' node has an entry (so DFS can start from it even
         // if it has no outgoing edges of its own).
         insert(to);
-
-        // Add the edge under the 'from' node, creating it if needed.
-        insert(from).emplace_back(to);
     }
 
     const EdgeList& findEdgeList(const ValuePath& node) const {
         if (auto it = map.find(node.rootSymbol()); it != map.end()) {
-            for (auto& edgeList : it->second) {
-                if (edgeList.first.overlaps(node))
-                    return edgeList;
+            for (auto index : it->second) {
+                if (edgeLists[index].first.overlaps(node))
+                    return edgeLists[index];
             }
         }
         SLANG_UNREACHABLE;
     }
 
-    auto allEdgeLists() const { return map | std::views::values | std::views::join; }
+    std::span<const EdgeList> allEdgeLists() const { return edgeLists; }
 
 private:
-    MapType map;
+    // One entry per distinct path, in the order they were added. Only the first cycle
+    // we find gets reported, so the order needs to be the same from run to run.
+    std::vector<EdgeList> edgeLists;
 
-    SmallVector<ValuePath>& insert(const ValuePath& node) {
+    // Maps from a root symbol to the indices of the paths that start there.
+    flat_hash_map<const ValueSymbol*, SmallVector<size_t>> map;
+
+    EdgeList& insert(const ValuePath& node) {
         auto sym = node.rootSymbol();
         SLANG_ASSERT(sym);
 
         auto& bucket = map[sym];
-        for (auto& entry : bucket) {
-            if (entry.first.overlaps(node))
-                return entry.second;
+        for (auto index : bucket) {
+            if (edgeLists[index].first.overlaps(node))
+                return edgeLists[index];
         }
 
-        return bucket.emplace_back(node, SmallVector<ValuePath>{}).second;
+        bucket.push_back(edgeLists.size());
+        return edgeLists.emplace_back(node, SmallVector<ValuePath>{});
     }
 };
 

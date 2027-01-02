@@ -99,6 +99,30 @@ endmodule
     checkSensitivityNames(sensit, {"a", "b"});
 }
 
+TEST_CASE("Sensitivity list - explicit events keep their order") {
+    // Use a bunch of modules, since any one of them could be right by chance.
+    std::string code;
+    for (int i = 0; i < 8; i++) {
+        code += fmt::format(R"(
+module m{};
+    logic a, b, c, d, e, f, g, h, y;
+    always @(h or b or g or a or f or c or e or b or d) $display(y);
+endmodule
+)",
+                            i);
+    }
+
+    SensitivityHarness h(code);
+    REQUIRE(h.procs.size() == 8);
+    for (size_t i = 0; i < 8; i++) {
+        std::string names;
+        auto sensit = h.sensitivity(i);
+        for (auto& read : sensit.reads)
+            names += read.symbol->name;
+        CHECK(names == "hbgafced");
+    }
+}
+
 TEST_CASE("Sensitivity list - always @*") {
     SensitivityHarness h(R"(
 module m;

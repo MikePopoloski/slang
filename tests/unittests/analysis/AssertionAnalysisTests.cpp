@@ -2558,6 +2558,36 @@ endmodule
     CHECK(diags[0].code == diag::AssertionNoClock);
 }
 
+TEST_CASE("Default disable iff errors name the first checker instance") {
+    // Use a bunch of checkers, since any one of them could be right by chance.
+    std::string code;
+    std::string top = "module top;\n    logic clk, a, en;\n";
+    for (int i = 0; i < 16; i++) {
+        code += fmt::format(R"(
+checker c{}(logic clk, a, en);
+    default disable iff $changed(en);
+    a1: assert property (@(posedge clk) a);
+endchecker
+)",
+                            i);
+        for (int j = 0; j < 8; j++)
+            top += fmt::format("    c{0} inst{0}_{1}(clk, a, en);\n", i, j);
+    }
+    code += top + "endmodule\n";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 16);
+    for (size_t i = 0; i < 16; i++) {
+        CHECK(diags[i].code == diag::SampledValueFuncClock);
+        REQUIRE(diags[i].notes.size() == 1);
+        CHECK(diags[i].notes[0].code == diag::NoteWhileExpanding);
+        CHECK(diags[i].notes[0].location.offset() == code.find(fmt::format("inst{}_0(", i)));
+    }
+}
+
 TEST_CASE("Sampled value functions in default disable iff must be explicitly clocked") {
     // A sampled value function called in a disable condition shall be explicitly
     // clocked [16.9.3]; this includes the default disable condition.
