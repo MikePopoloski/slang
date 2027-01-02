@@ -570,8 +570,8 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
         // visited an identical body elsewhere, with some caveats explained below.
         SLANG_ASSERT(symbol.getCanonicalBody() == nullptr);
 
-        // Instances that are targeted by defparams, bind directives, or configuration rules,
-        // or that are themselves created by a bind directive, cannot participate in caching.
+        // Exclude instances affected by hierarchy overrides and configuration rules, as
+        // well as descendants of bound instances.
         if (!InstanceCacheKey::isEligibleForCaching(symbol))
             return false;
 

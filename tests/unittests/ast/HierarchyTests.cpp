@@ -3191,6 +3191,39 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Instance caching for bound modules") {
+    auto tree = SyntaxTree::fromText(R"(
+module monitor #(parameter int Width = 1)(input logic [Width-1:0] value);
+    wire active = |value;
+endmodule
+
+module target;
+    logic flag = 0;
+    logic [1:0] pair = 0;
+    monitor plain(flag);
+endmodule
+
+module top;
+    target t();
+endmodule
+
+bind target monitor first(flag);
+bind target monitor second(flag);
+bind target monitor #(2) wider(pair);
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto& first = root.lookupName<InstanceSymbol>("top.t.first");
+    CHECK(first.getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.t.second").getCanonicalBody() == &first.body);
+    CHECK(root.lookupName<InstanceSymbol>("top.t.plain").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.t.wider").getCanonicalBody() == nullptr);
+}
+
 TEST_CASE("Instance caching with nested bind directives") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
