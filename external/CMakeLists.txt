@@ -202,7 +202,7 @@ else()
   FetchContent_Declare(
     tomlplusplus
     GIT_REPOSITORY ${SLANG_DEP_URL_PREFIX}marzer/tomlplusplus.git
-    GIT_TAG v3.5.2
+    GIT_TAG v3.5.3
     GIT_SHALLOW ON
     FIND_PACKAGE_ARGS 3.5)
   FetchContent_MakeAvailable(tomlplusplus)
