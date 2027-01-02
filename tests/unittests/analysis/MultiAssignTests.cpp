@@ -2113,6 +2113,34 @@ endmodule
     }
 }
 
+TEST_CASE("Drivers of interfaces connected to top-level ports") {
+    // The interfaces are created automatically, since nothing connects to the ports.
+    // They need to be fully elaborated before analysis starts.
+    auto& code = R"(
+interface J; logic q = 1; endinterface
+interface I;
+    J j();
+    logic v = 1;
+    logic w;
+    modport mp(output w);
+endinterface
+
+module top(I a, I.mp b[2]);
+    assign a.v = 0;
+    assign a.j.q = 0;
+    assign b[1].w = 0;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::MixedVarAssigns);
+    CHECK(diags[1].code == diag::MixedVarAssigns);
+}
+
 TEST_CASE("Interface port array drivers in cached instances") {
     auto conflicts = [](std::string_view code) {
         Compilation compilation;

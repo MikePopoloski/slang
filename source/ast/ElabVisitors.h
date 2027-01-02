@@ -338,6 +338,17 @@ struct DiagnosticVisitor : public ASTVisitor<DiagnosticVisitor> {
             return;
         }
 
+        // Interfaces created for the unconnected ports of a top-level module aren't
+        // members of any scope, so we have to visit them from here.
+        if (symbol.isTopLevel()) {
+            for (auto conn : symbol.getPortConnections()) {
+                if (conn->port.kind == SymbolKind::InterfacePort) {
+                    if (auto iface = conn->getIfaceConn().first)
+                        iface->visit(*this);
+                }
+            }
+        }
+
         // If we have already visited an identical instance body we don't have to do
         // it again, because all possible diagnostics have already been collected.
         // Otherwise descend into the body and visit everything.
