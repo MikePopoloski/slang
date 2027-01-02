@@ -1133,3 +1133,39 @@ primitive p8(output reg q, input a); initial q = 0; table 0 : ? : 1; 1 : ? : 0; 
     for (auto& diag : diags)
         CHECK(diag.code == diag::PrimitiveInitValForm);
 }
+
+TEST_CASE("uwire nets connected to bidirectional switches") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    uwire u;
+    modport m(inout u);
+endinterface
+
+module m(I.m i);
+    uwire w;
+    uwire [1:0] v;
+    wire x, en;
+
+    tran t1(w, x);
+    tranif1 t2(x, v[1], en);
+    tran t3[1:0](v, {x, x});
+    tran t4(i.u, x);
+
+    // The control input isn't bidirectional.
+    tranif0 t5(x, x, w);
+endmodule
+
+module top;
+    I i();
+    m m1(i);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::BiDiSwitchUWire);
+}

@@ -344,10 +344,6 @@ private:
             if (port->direction == ArgumentDirection::InOut && !netType) {
                 scope.addDiag(diag::InOutPortCannotBeVariable, port->location) << port->name;
             }
-            else if (port->direction == ArgumentDirection::InOut &&
-                     netType->netKind == NetType::UWire) {
-                scope.addDiag(diag::InOutUWirePort, port->location) << port->name;
-            }
             else if (port->direction == ArgumentDirection::Ref && netType) {
                 scope.addDiag(diag::RefPortMustBeVariable, port->location) << port->name;
             }
@@ -744,11 +740,6 @@ private:
         if (info.direction == ArgumentDirection::Ref && isNet)
             scope.addDiag(diag::RefPortMustBeVariable, declLoc) << name;
 
-        if (info.direction == ArgumentDirection::InOut && isNet &&
-            info.internalSymbol->as<NetSymbol>().netType.netKind == NetType::UWire) {
-            scope.addDiag(diag::InOutUWirePort, declLoc) << name;
-        }
-
         if ((info.direction != ArgumentDirection::Out || isNet) && decl.initializer)
             scope.addDiag(diag::DisallowedPortDefault, decl.initializer->sourceRange());
     }
@@ -894,14 +885,7 @@ private:
                         reportDirError(diag::PortConcatRef);
 
                     auto& net = sym->as<NetSymbol>();
-                    if (net.netType.netKind == NetType::UWire) {
-                        // UWire nets aren't resolvable nets and so act like variables
-                        // for the purposes of these checks.
-                        allNets = false;
-                        if (dir == ArgumentDirection::InOut)
-                            reportDirError(diag::PortConcatInOut);
-                    }
-                    else if (net.netType.netKind == NetType::Interconnect) {
+                    if (net.netType.netKind == NetType::Interconnect) {
                         // Can't use interconnects in a port concat.
                         scope.addDiag(diag::InterconnectMultiPort, item->sourceRange());
                     }

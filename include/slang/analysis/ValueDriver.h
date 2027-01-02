@@ -47,7 +47,7 @@ SLANG_ENUM_SIZED(DriverKind, uint8_t, DRIVER)
 #undef DRIVER
 
 /// A set of flags that control how assignments are checked.
-enum class SLANG_EXPORT DriverFlags : uint8_t {
+enum class SLANG_EXPORT DriverFlags : uint16_t {
     /// No special assignment behavior specified.
     None = 0,
 
@@ -77,9 +77,13 @@ enum class SLANG_EXPORT DriverFlags : uint8_t {
     /// The driver is an assignment inside a task (or something called by a task)
     /// that the containing procedure calls. Such assignments don't belong to the
     /// procedure for the single-driver rules of always_comb / always_latch / always_ff.
-    ViaTaskCall = 1 << 7
+    ViaTaskCall = 1 << 7,
+
+    /// The assignment is for an inout port of a module / interface / program
+    /// (from either the port connection or the port itself).
+    InOutPort = 1 << 8
 };
-SLANG_BITMASK(DriverFlags, ViaTaskCall)
+SLANG_BITMASK(DriverFlags, InOutPort)
 
 /// Represents an expression that drives a value by assigning
 /// to some range of its type.

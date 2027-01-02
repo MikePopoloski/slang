@@ -266,7 +266,7 @@ private:
         std::vector<const ast::HierarchicalReference*> hierNetRefs;
 
         // Set if the design needs net collapsing: a port connection joins different net
-        // types, or there are net aliases or interconnects.
+        // types or has a uwire on an inout port, or there are net aliases or interconnects.
         bool needsNetMerging = false;
 
         // Set if net collapsing might involve nets declared outside of any instance.

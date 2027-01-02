@@ -397,7 +397,8 @@ bool checkPortNets(AnalysisContext& context, const PortConnection& conn,
     }
 
     // If the net types differ, the two sides need collapsing, which runs over the
-    // whole design after analysis.
+    // whole design after analysis. We also need it for uwires on inout ports, since
+    // either side could have drivers.
     const NetType* firstType = nullptr;
     auto hasMismatch = [&](std::span<const NetSegment> segs) {
         for (auto& seg : segs) {
@@ -418,7 +419,10 @@ bool checkPortNets(AnalysisContext& context, const PortConnection& conn,
     };
 
     auto& port = conn.port.as<PortSymbol>();
-    const bool needsMerging = hasMismatch(internal) || hasMismatch(external);
+    const bool needsMerging = hasMismatch(internal) || hasMismatch(external) ||
+                              (port.direction == ArgumentDirection::InOut &&
+                               (std::ranges::any_of(internal, isUWire) ||
+                                std::ranges::any_of(external, isUWire)));
 
     // An interconnect port can only be connected to nets [23.3.3.7.1]. Variables
     // are an error; anything else is a warning.

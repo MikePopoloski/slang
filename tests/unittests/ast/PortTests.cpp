@@ -1824,7 +1824,7 @@ endmodule
     CHECK(diags[1].code == diag::RefPortUnconnected);
 }
 
-TEST_CASE("inout uwire port errors") {
+TEST_CASE("inout uwire ports") {
     auto tree = SyntaxTree::fromText(R"(
 module m(a);
     inout uwire a;
@@ -1850,13 +1850,7 @@ endmodule
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-
-    auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 4);
-    CHECK(diags[0].code == diag::InOutUWirePort);
-    CHECK(diags[1].code == diag::InOutUWirePort);
-    CHECK(diags[2].code == diag::PortConcatInOut);
-    CHECK(diags[3].code == diag::InOutUWireConn);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Interconnect ports") {

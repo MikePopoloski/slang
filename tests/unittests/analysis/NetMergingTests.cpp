@@ -2936,6 +2936,81 @@ endmodule
     CHECK(std::ranges::count(diags, diag::InterconnectMixedNetTypes, &Diagnostic::code) == 2);
 }
 
+TEST_CASE("Drivers of uwire nets connected to inout ports") {
+    // An inout port isn't a driver unless something inside drives it.
+    auto& code = R"(
+module quiet(inout uwire p); endmodule
+module drv(inout uwire p); assign p = 1; endmodule
+module out(output uwire p); assign p = 1; endmodule
+module mid(inout uwire p); drv d(p); endmodule
+
+module top;
+    uwire ok1, ok2, ok3, bad1, bad2, bad3;
+    uwire [1:0] ok4, bad4;
+
+    quiet q1(ok1), q2(ok1);
+    assign ok1 = 1;
+
+    mid m1(ok2);
+    quiet q3(ok2);
+
+    out o1(ok3);
+    quiet q4(ok3);
+
+    drv d1(ok4[0]), d2(ok4[1]);
+
+    drv d3(bad1);
+    assign bad1 = 1;
+
+    mid m2(bad2), m3(bad2);
+
+    // Both drivers are on the same net, so this should only be reported once.
+    quiet q5(bad3);
+    assign bad3 = 1;
+    assign bad3 = 0;
+
+    drv d4(bad4[1]);
+    assign bad4 = 1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager am;
+
+    auto diags = analyze(code, compilation, am);
+    std::vector<std::string> names;
+    for (auto& diag : diags) {
+        CHECK((diag.code == diag::MergedUWireDrivers || diag.code == diag::MergedUWireDriversOwn ||
+               diag.code == diag::MultipleUWireDrivers));
+        names.push_back(std::get<std::string>(diag.args[0]));
+    }
+    std::ranges::sort(names);
+    CHECK(names == std::vector<std::string>{"bad3", "p", "top.bad1", "top.bad4[1]"});
+}
+
+TEST_CASE("Inout connections to interface nets in instances that share a body") {
+    // Each interface net has one driver. The inout connections don't count.
+    auto& code = R"(
+interface I; wire w; endinterface
+module sink(input uwire u); endmodule
+module quiet(inout wire p); endmodule
+module m(I i); quiet q(i.w); sink s(i.w); endmodule
+module top;
+    I i1(), i2();
+    m m1(i1);
+    m m2(i2);
+    assign i1.w = 1;
+    assign i2.w = 1;
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager am;
+
+    auto diags = analyze(code, compilation, am);
+    CHECK_DIAGS_EMPTY;
+}
+
 // Gets the code and the first argument (if it's a string) of each diagnostic,
 // ignoring the coercion warnings for multiply driven ports.
 static std::vector<std::pair<DiagCode, std::string>> mergeDiags(std::string_view code) {
@@ -2961,6 +3036,16 @@ interface I; uwire w; modport mp(output w); endinterface
 module leaf(output wire q); assign q = 1; endmodule
 module m(I.mp ip); leaf l(.q(ip.w)); endmodule
 module top; I i0(); m a(i0); endmodule
+)")
+              .empty());
+
+    // In the second of two instances that share a body.
+    CHECK(mergeDiags(R"(
+interface I; uwire w; endinterface
+module leaf(output wire q); assign q = 1; endmodule
+module leafi(inout wire q); endmodule
+module m(I ip); leaf l(.q(ip.w)); endmodule
+module top; I i0(), i1(); m a(i0); m b(i1); leafi x(i1.w); endmodule
 )")
               .empty());
 }
@@ -3068,6 +3153,21 @@ module A; wire w; u u1(w); drv d1(w); drv d2(w); endmodule
 module B; wire w; u u1(w); drv d1(w); drv d2(w); endmodule
 module top; A a1(), a2(); B b1(), b2(); endmodule
 )") == MergeDiags{{diag::MergedUWireDrivers, "A.w"}, {diag::MergedUWireDrivers, "B.w"}});
+
+    // The interface isn't shared, but the module it's in is.
+    CHECK(mergeDiags(R"(
+interface J(inout wire p); assign p = 1; endinterface
+interface I; uwire w; J j(w); assign w = 1; endinterface
+module mid; I i(); endmodule
+module top; mid m1(); mid m2(); endmodule
+)") == MergeDiags{{diag::MergedUWireDriversOwn, "mid.i.w"}});
+
+    // A net that isn't in any instance.
+    CHECK(mergeDiags(R"(
+uwire g;
+module drv(inout wire p); assign p = 1; endmodule
+module top; drv d1(g); assign g = 1; endmodule
+)") == MergeDiags{{diag::MergedUWireDriversOwn, "g"}});
 }
 
 TEST_CASE("Uwire ports that use their default value have nothing to merge with") {

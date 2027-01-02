@@ -2008,6 +2008,20 @@ void PrimitiveInstanceSymbol::fromSyntax(const PrimitiveInstantiationSyntax& syn
     createPrims(defResult, nullptr);
 }
 
+// Uwire nets can't be connected to bidirectional switch terminals [6.6.2].
+static void checkBiDiUWires(const ASTContext& context, const Expression& terminal) {
+    terminal.visitSymbolReferences([&](const Expression& expr, const Symbol& symbol) {
+        if (symbol.kind == SymbolKind::ModportPort) {
+            if (auto conn = symbol.as<ModportPortSymbol>().getConnectionExpr())
+                checkBiDiUWires(context, *conn);
+        }
+        else if (symbol.kind == SymbolKind::Net &&
+                 symbol.as<NetSymbol>().netType.netKind == NetType::UWire) {
+            context.addDiag(diag::BiDiSwitchUWire, expr.sourceRange) << symbol.name;
+        }
+    });
+}
+
 std::span<const Expression* const> PrimitiveInstanceSymbol::getPortConnections() const {
     if (!ports) {
         auto syntax = getSyntax();
@@ -2122,6 +2136,11 @@ std::span<const Expression* const> PrimitiveInstanceSymbol::getPortConnections()
                     results.push_back(
                         &Expression::bindArgument(logic_t, dir, {}, *conns[i], context));
                 }
+            }
+
+            if (isBiDi) {
+                for (size_t i = 0; i < 2 && i < results.size(); i++)
+                    checkBiDiUWires(context, *results[i]);
             }
 
             // The bidirectional terminals of the resistive switches can only

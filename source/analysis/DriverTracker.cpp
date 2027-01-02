@@ -46,6 +46,8 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
     bitmask<DriverFlags> flags;
     if (direction == ArgumentDirection::Out)
         flags = DriverFlags::OutputPort;
+    else if (direction == ArgumentDirection::InOut)
+        flags = DriverFlags::InOutPort;
 
     if (expr->kind == ExpressionKind::Assignment)
         expr = &expr->as<AssignmentExpression>().left();
@@ -57,7 +59,7 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
                         const PortSymbol& symbol) {
     // This method adds a driver *from* the port to the *internal*
     // symbol (or expression) that it connects to.
-    auto flags = DriverFlags::None;
+    auto flags = DriverFlags::InOutPort;
     auto kind = DriverKind::Continuous;
     auto dir = symbol.direction;
     if (dir == ArgumentDirection::Ref)
@@ -467,10 +469,15 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
 
     // Two drivers are equivalent if they match on everything the checks below
     // and handleOverlap look at, ignoring containing symbol and range.
+    // The InOutPort flag is only checked for uwires, so ignore it for anything else.
     const bool driverIgnored = shouldIgnore(driver);
+    auto relevantFlags = [&](const ValueDriver& vd) {
+        return isUWire ? vd.flags : vd.flags & ~bitmask<DriverFlags>(DriverFlags::InOutPort);
+    };
     auto sameClass = [&](const ValueDriver& other) {
         return other.kind == driver.kind && other.source == driver.source &&
-               other.flags == driver.flags && shouldIgnore(other) == driverIgnored;
+               relevantFlags(other) == relevantFlags(driver) &&
+               shouldIgnore(other) == driverIgnored;
     };
 
     // The new driver is redundant if its range is covered by an equivalent
@@ -495,6 +502,12 @@ bool DriverTracker::checkOverlaps(AnalysisContext& context, const ValueSymbol& s
         // - Otherwise, if is this a static var or uwire net:
         //      - Report if a mix of continuous and procedural assignments
         //      - Report if multiple continuous assignments
+        //
+        // Skip inout ports connected to uwires. We can't tell from here whether
+        // anything on the other side drives the net, so NetMerger checks those.
+        if (isUWire && (curr->flags | driver.flags).has(DriverFlags::InOutPort))
+            return;
+
         bool isProblem = false;
         if (curr->isUnidirectionalPort() != driver.isUnidirectionalPort()) {
             isProblem = true;

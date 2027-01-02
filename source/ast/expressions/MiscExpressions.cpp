@@ -349,13 +349,6 @@ bool ValueExpressionBase::checkLValue(const ASTContext& context, const ValueSymb
             context.addDiag(diag::AssignToCHandle, varRange);
             return false;
         }
-
-        if (symbol.kind == SymbolKind::Net &&
-            symbol.as<NetSymbol>().netType.netKind == NetType::UWire &&
-            flags.has(AssignFlags::InOutPort)) {
-            context.addDiag(diag::InOutUWireConn, varRange) << symbol.name;
-            return false;
-        }
     }
     else {
         // Nets can't be assigned in procedural contexts.
