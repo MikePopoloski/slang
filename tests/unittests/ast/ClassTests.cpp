@@ -6871,3 +6871,107 @@ endclass
     CHECK(diags[0].code == diag::ConstEvalClassType);
     CHECK(diags[1].code == diag::ConstEvalClassType);
 }
+
+TEST_CASE("Missing extern method and constructor stubs") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    extern function new(int x);
+    extern function int compute(int a, int b = 2);
+    extern static function int helper(int v);
+    extern local function void secret();
+endclass
+
+class Derived extends Base;
+    function new(int x);
+        super.new(x);
+    endfunction
+
+    function int run();
+        return compute(1) + compute(1, 3) + Base::helper(1);
+    endfunction
+endclass
+
+class DerivedDefault extends Base(default);
+endclass
+
+class DerivedMissingCtor extends Base;
+    extern function new(int x);
+endclass
+
+class DerivedNoCtor extends Base;
+endclass
+
+class DerivedBadExtends extends Base(1, 2);
+    extern function new(int x);
+endclass
+
+module top;
+    localparam int P = Base::helper(1);
+    localparam int Q = 1'b1 ? 0 : Base::helper(1);
+
+    initial begin
+        automatic Derived d = new(1);
+        automatic DerivedDefault dd = new(2);
+        automatic DerivedMissingCtor dm = new(3);
+        automatic int r = d.run();
+        r += d.compute();
+        d.secret();
+    end
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 12);
+    CHECK(diags[0].code == diag::MemberImplNotFound);
+    CHECK(diags[1].code == diag::MemberImplNotFound);
+    CHECK(diags[2].code == diag::MemberImplNotFound);
+    CHECK(diags[3].code == diag::MemberImplNotFound);
+    CHECK(diags[4].code == diag::MemberImplNotFound);
+    CHECK(diags[5].code == diag::BaseConstructorNotCalled);
+    CHECK(diags[6].code == diag::TooManyArguments);
+    CHECK(diags[7].code == diag::MemberImplNotFound);
+    CHECK(diags[8].code == diag::ConstEvalSubroutineNotConstant);
+    CHECK(diags[9].code == diag::ConstEvalSubroutineNotConstant);
+    CHECK(diags[10].code == diag::TooFewArguments);
+    CHECK(diags[11].code == diag::LocalMemberAccess);
+}
+
+TEST_CASE("Missing extern virtual override and interface class") {
+    auto tree = SyntaxTree::fromText(R"(
+class Base;
+    virtual function void f(int x);
+    endfunction
+endclass
+
+class Mid extends Base;
+    extern function void f(int x);
+endclass
+
+class Leaf extends Mid;
+    function void f(string x);
+    endfunction
+endclass
+
+interface class Iface;
+    pure virtual function void g(int x);
+endclass
+
+class Impl implements Iface;
+    extern virtual function void g(int x);
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::MemberImplNotFound);
+    CHECK(diags[1].code == diag::VirtualArgTypeMismatch);
+    CHECK(diags[2].code == diag::MemberImplNotFound);
+}

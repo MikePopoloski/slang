@@ -751,7 +751,8 @@ DiagCode ConstEvalChecks::getCallRestriction(const SubroutineSymbol& subroutine)
         return diag::ConstEvalMethodNotConstant;
 
     if (subroutine.flags.has(MethodFlags::BuiltIn | MethodFlags::InterfaceExtern |
-                             MethodFlags::ModportExport | MethodFlags::ModportImport)) {
+                             MethodFlags::ModportExport | MethodFlags::ModportImport) ||
+        !subroutine.hasBody()) {
         return diag::ConstEvalSubroutineNotConstant;
     }
 

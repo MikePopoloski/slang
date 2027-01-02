@@ -303,8 +303,8 @@ void ClassType::inheritMembers(function_ref<void(const Symbol&)> insertCB) const
     auto checkPrePost = [&](std::string_view funcName) {
         // We normally expect to find the symbol here since pre/post
         // are added to every class automatically, but if the user
-        // overrides with an extern prototype but doesn't provide a
-        // body we won't get anything back from find().
+        // overrides with an invalid prototype we may not get anything
+        // back from find().
         auto sym = find(funcName);
         if (!sym)
             return;
@@ -687,16 +687,20 @@ const Expression* ClassType::getBaseConstructorCall() const {
 
     // If we have a constructor, find whether it invokes super.new in its body.
     bool constructorHasDefault = false;
+    bool constructorHasBody = true;
     auto ourConstructor = getConstructor();
     if (ourConstructor) {
-        // If the body is invalid, early out now so we don't report
-        // spurious errors on top of it.
         constructorHasDefault = ourConstructor->flags.has(MethodFlags::DefaultedSuperArg);
-        auto& body = ourConstructor->getBody();
-        if (body.bad())
-            return nullptr;
+        constructorHasBody = ourConstructor->hasBody();
+        if (constructorHasBody) {
+            // If the body is invalid, early out now so we don't report
+            // spurious errors on top of it.
+            auto& body = ourConstructor->getBody();
+            if (body.bad())
+                return nullptr;
 
-        callExpr = findSuperNewCall(body);
+            callExpr = findSuperNewCall(body);
+        }
     }
 
     ASTContext context(*this, LookupLocation(this, uint32_t(headerIndex)));
@@ -742,7 +746,7 @@ const Expression* ClassType::getBaseConstructorCall() const {
     // it has no arguments or all of the arguments have default values.
     // If our own constructor declares a 'default' arg then this requirement
     // is removed since we will insert the appropriate call arguments automatically.
-    if (baseConstructor && !callExpr && !constructorHasDefault) {
+    if (baseConstructor && !callExpr && !constructorHasDefault && constructorHasBody) {
         for (auto arg : baseConstructor->as<SubroutineSymbol>().getArguments()) {
             if (!arg->getDefaultValue()) {
                 // If there is a misplaced super.new call somewhere in the

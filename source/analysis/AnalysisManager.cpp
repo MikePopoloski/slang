@@ -258,7 +258,7 @@ void AnalysisManager::getFunctionValUses(const CallExpression& expr, const Symbo
     }
 
     auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
-    if (subroutine.flags.has(NoBodyMethodFlags)) {
+    if (hasNoBody(subroutine)) {
         return;
     }
 
@@ -331,7 +331,7 @@ void AnalysisManager::getTaskDrivers(const CallExpression& expr, const Symbol& c
         return;
 
     auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
-    if (subroutine.flags.has(NoBodyMethodFlags)) {
+    if (hasNoBody(subroutine)) {
         return;
     }
 
@@ -384,7 +384,7 @@ void AnalysisManager::getTaskTimingControls(const CallExpression& expr,
     }
 
     auto& subroutine = *std::get<const SubroutineSymbol*>(expr.subroutine);
-    if (subroutine.flags.has(NoBodyMethodFlags)) {
+    if (hasNoBody(subroutine)) {
         return;
     }
 
