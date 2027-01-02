@@ -765,6 +765,14 @@ public:
     /// or if it matches an already existing instance returns that one instead.
     const InstanceSymbol& getOrAddVirtualIface(const InstanceSymbol& instance);
 
+    /// Notes that an interface instance was created to connect to a port of the given
+    /// owner, because nothing else is connected to it.
+    void noteDefaultIface(const InstanceSymbol& iface, const InstanceSymbol& owner);
+
+    /// If the given instance was created to connect to some other instance's interface
+    /// port, returns that other instance. Otherwise returns nullptr.
+    const InstanceSymbol* getDefaultIfaceOwner(const InstanceSymbol& iface) const;
+
     /// Notes that a config rule chose the definition or parameters of an instance
     /// being created in the given scope, so that the instances above it can tell
     /// that a config rule changed something inside them.
@@ -1157,6 +1165,10 @@ private:
     // A map of instances that have been created by virtual interface type declarations.
     flat_hash_map<InstanceCacheKey, const InstanceSymbol*> virtualIfaceCache;
     std::vector<const InstanceSymbol*> virtualIfaceInstances;
+
+    // A map from interface instances created for unconnected interface ports to the
+    // instances that have those ports.
+    flat_hash_map<const InstanceSymbol*, const InstanceSymbol*> defaultIfaceOwners;
 
     // Interface instances within configurations that were assigned to virtual interfaces,
     // along with the scope and source range of each assignment.

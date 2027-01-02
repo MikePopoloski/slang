@@ -1181,12 +1181,28 @@ void InstanceSymbol::connectDefaultIfacePorts() const {
     // interfaces.
     auto ifaceParamAssignments = collectIfaceParamAssignments(body);
 
+    // If this is itself an interface created for a port, check whether we're about to
+    // create another instance of an interface that we're already inside of. That would
+    // never end, since each one would need another to connect to its own ports.
+    auto isRecursive = [&](const DefinitionSymbol& def) {
+        for (auto inst = this; inst; inst = comp.getDefaultIfaceOwner(*inst)) {
+            if (&inst->getDefinition() == &def)
+                return true;
+        }
+        return false;
+    };
+
     SmallVector<const PortConnection*> conns;
     for (auto port : body.getPortList()) {
         if (port->kind == SymbolKind::InterfacePort) {
             auto& ifacePort = port->as<InterfacePortSymbol>();
             if (ifacePort.interfaceDef) {
                 auto& def = *ifacePort.interfaceDef;
+                if (isRecursive(def)) {
+                    body.addDiag(diag::InfinitelyRecursiveHierarchy, port->location) << def.name;
+                    continue;
+                }
+
                 ParameterBuilder paramBuilder(*def.getParentScope(), def.name, def.parameters);
                 paramBuilder.setInstanceContext(context);
                 if (comp.hasFlag(CompilationFlags::AllowInvalidTop))
@@ -1206,6 +1222,8 @@ void InstanceSymbol::connectDefaultIfacePorts() const {
                     const InstanceSymbol* firstInst = nullptr;
                     inst = recurseDefaultIfaceInst(comp, ifacePort, firstInst, paramBuilder,
                                                    dims->begin(), dims->end());
+                    if (inst->kind == SymbolKind::Instance)
+                        comp.noteDefaultIface(inst->as<InstanceSymbol>(), *this);
 
                     // Set the parent before looking up the modport, since that
                     // elaborates the interface body which may need to look upward.

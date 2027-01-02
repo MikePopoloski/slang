@@ -179,6 +179,52 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Top-level ports with recursive interfaces") {
+    auto check = [](std::string_view text, std::string_view name) {
+        Compilation compilation;
+        compilation.addSyntaxTree(SyntaxTree::fromText(text));
+
+        auto& diags = compilation.getAllDiagnostics();
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::InfinitelyRecursiveHierarchy);
+        CHECK(std::get<std::string>(diags[0].args[0]) == name);
+    };
+
+    check(R"(
+interface I(I x); logic v; endinterface
+module sub(I p); endmodule
+module top(I ip); sub s(ip); assign ip.v = 1; endmodule
+)",
+          "I");
+
+    // Through another interface
+    check(R"(
+interface J(I y); endinterface
+interface I(J x, input logic c); logic v; endinterface
+module top(I ip); assign ip.v = 1; endmodule
+)",
+          "I");
+
+    // The port is used while the interface itself is still being elaborated
+    check(R"(
+interface I(I x); logic v; if ($bits(x.v) == 1) begin : g logic w; end endinterface
+module top(I ip); assign ip.v = 1; endmodule
+)",
+          "I");
+
+    // Not recursive, even though some of the interfaces are used more than once
+    auto tree = SyntaxTree::fromText(R"(
+interface K; logic v; endinterface
+interface J(K k1, K k2); endinterface
+interface I(J j1, J j2, K k); endinterface
+module top(I i1, I i2, K k); assign i1.j2.k1.v = 1; assign i2.k.v = 1; endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Interface array connections are sliced for each instance") {
     auto tree = SyntaxTree::fromText(R"(
 interface I; endinterface

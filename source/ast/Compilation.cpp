@@ -1570,6 +1570,16 @@ const InstanceSymbol& Compilation::getOrAddVirtualIface(const InstanceSymbol& sy
     return *it->second;
 }
 
+void Compilation::noteDefaultIface(const InstanceSymbol& iface, const InstanceSymbol& owner) {
+    SLANG_ASSERT(!isFrozen());
+    defaultIfaceOwners.emplace(&iface, &owner);
+}
+
+const InstanceSymbol* Compilation::getDefaultIfaceOwner(const InstanceSymbol& iface) const {
+    auto it = defaultIfaceOwners.find(&iface);
+    return it == defaultIfaceOwners.end() ? nullptr : it->second;
+}
+
 void Compilation::noteNestedConfigRule(const Scope& scope, const ConfigRule& rule) {
     // Walk up until we find an instance that already knows about a rule beneath it,
     // since everything above that one will know too.
