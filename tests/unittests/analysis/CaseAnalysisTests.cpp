@@ -3,6 +3,7 @@
 
 #include "AnalysisTests.h"
 #include "Test.h"
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "slang/analysis/CaseDecisionDag.h"
@@ -63,6 +64,24 @@ TEST_CASE("Case Dag Overlapping Clauses") {
     testDag({"1??", "?1?"}, 3, {}, "0", {{0, 1}});         // Overlap on 11?
     testDag({"1??", "11?", "?1?"}, 3, {1}, "0", {{0, 2}}); // 1 is redundant, 0 overlaps 2 (on 11?)
     testDag({"10?", "01?"}, 3, {}, "000", {});
+}
+
+TEST_CASE("Case Dag coverage search charges for active wildcard clauses") {
+    std::vector<SVInt> clauses(64, SVInt::fromString("16'b????_????_????_??1?"));
+    clauses.emplace_back(SVInt::fromString("16'b????_????_????_??0?"));
+
+    // The limit allows for setup and visiting each node, but not for filtering
+    // all 65 clauses at each of the first 15 levels.
+    CHECK_FALSE(CaseDecisionDag::checkCoverage(clauses, 16, true, 175).has_value());
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 16, true, 2048) == true);
+    clauses.pop_back();
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 16, true, 2048) == false);
+}
+
+TEST_CASE("Case Dag coverage respects the wildcard mode in trailing bits") {
+    std::vector<SVInt> clauses{SVInt::fromString("4'b0?x?"), SVInt::fromString("4'b1???")};
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, true, 100) == true);
+    CHECK(CaseDecisionDag::checkCoverage(clauses, 4, false, 100) == false);
 }
 
 TEST_CASE("Case Dag Empty Cases") {
@@ -347,6 +366,314 @@ endmodule
     CHECK(diags[0].code == diag::CaseIncomplete);
     CHECK(diags[1].code == diag::InferredLatch);
     CHECK(diags[2].code == diag::InferredLatch);
+}
+
+TEST_CASE("Case inside covers constant items, wildcards and ranges -- GH #1400") {
+    auto& code = R"(
+module m(input bit b, input logic [2:0] a, input logic signed [2:0] s, input logic [79:0] wide);
+    int i, j, k, l, n;
+    always_comb begin
+        case (b) inside
+            0, 1: i = 1;
+        endcase
+        case (a) inside
+            3'b?x0: j = 1;
+            3'bz?1: j = 2;
+        endcase
+        case (a) inside
+            [1:3], 0: k = 1;
+            3'b1??: k = 2;
+            default:;
+        endcase
+        case (s) inside
+            -4, [-3:2], 3: l = 1;
+        endcase
+        case (wide) inside
+            [$:80'h7fff_ffff_ffff_ffff_ffff]: n = 1;
+            [80'h8000_0000_0000_0000_0000:$]: n = 2;
+        endcase
+    end
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK_DIAGS_EMPTY;
+}
+
+TEST_CASE("Case inside does not hide latches for gaps or unknown bounds") {
+    auto& code = R"(
+module m(input logic [2:0] a, input logic [2:0] b, input logic signed [2:0] s);
+    int i, j, k, l, n, p, q;
+    always_comb begin
+        case (a) inside
+            [0:2], [2:6]: i = 1;
+            default:;
+        endcase
+        case (a) inside
+            3'b0??, 3'b1x0: j = 1;
+        endcase
+        case (a) inside
+            [0:6], 15: k = 1;
+        endcase
+        case (a) inside
+            [0:b], 7: l = 1;
+        endcase
+        case (a) inside
+            [0:3'bxxx]: n = 1;
+        endcase
+        case (s) inside
+            4'sb0???: p = 1;
+        endcase
+        case (a) inside
+            [0:6], b: q = 1;
+        endcase
+    end
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 7);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::InferredLatch);
+}
+
+TEST_CASE("Case inside requires item wildcards for four-state inputs") {
+    auto& code = R"(
+module m(input logic [1:0] a, input bit [1:0] b);
+    int i, j, k, l, n;
+    always_comb begin
+        case (a) inside
+            2'b0?, 2'b1?: i = 1;
+        endcase
+        case (a) inside
+            [0:3]: j = 1;
+        endcase
+        case (a) inside
+            2'bxz: k = 1;
+        endcase
+        case (b) inside
+            2'b0?, 2'b1?: l = 1;
+        endcase
+        case (b) inside
+            [0:3]: n = 1;
+        endcase
+    end
+endmodule
+)";
+
+    AnalysisOptions options;
+    options.flags = AnalysisFlags::FullCaseFourState;
+    Compilation compilation;
+    AnalysisManager analysisManager(options);
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(std::get<std::string>(diags[0].args[0]) == "i");
+    CHECK(diags[1].code == diag::InferredLatch);
+    CHECK(std::get<std::string>(diags[1].args[0]) == "j");
+}
+
+TEST_CASE("Case inside clips intervals using the comparison signedness") {
+    auto& code = R"(
+module m(input logic signed [2:0] s);
+    int i, j, k, l;
+    always_comb begin
+        case (s) inside
+            [4'd0:4'd7]: i = 1;
+        endcase
+        case (s) inside
+            [0:7]: j = 1;
+        endcase
+        case (s) inside
+            [2:8], [-8:-2], [-2:1]: k = 1;
+        endcase
+        case (s) inside
+            [-8:-1], 4'sb0???: l = 1;
+        endcase
+    end
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(std::get<std::string>(diags[0].args[0]) == "j");
+}
+
+TEST_CASE("Case inside can prove coverage from a subset of the items") {
+    auto& code = R"(
+module m(input logic [2:0] a, b);
+    localparam logic [2:0] values [2] = '{0, 1};
+    int i, j, k, l;
+    always_comb begin
+        case (a) inside
+            [7:0], [0:6]: i = 1;
+        endcase
+        case (a) inside
+            [3 +/- 1], [3 +%- 10]: j = 1;
+        endcase
+        case (a) inside
+            values, [2:6]: k = 1;
+        endcase
+        case (a) inside
+            b, [0:b], [0:3'bxxx], values, [3 +/- 1]: l = 1;
+            [0:3], 3'b1??: l = 2;
+            default:;
+        endcase
+    end
+endmodule
+)";
+
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    Compilation compilation(options);
+    compilation.addSyntaxTree(SyntaxTree::fromText(code, options));
+    auto compDiags = compilation.getAllDiagnostics();
+    REQUIRE(std::ranges::none_of(compDiags, [](auto& diag) { return diag.isError(); }));
+    compilation.freeze();
+
+    AnalysisManager analysisManager;
+    analysisManager.analyze(compilation);
+
+    auto diags = analysisManager.getDiagnostics();
+    REQUIRE(diags.size() == 3);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::InferredLatch);
+    CHECK(std::get<std::string>(diags[0].args[0]) == "i");
+    CHECK(std::get<std::string>(diags[1].args[0]) == "j");
+    CHECK(std::get<std::string>(diags[2].args[0]) == "k");
+}
+
+static void checkCaseInsideCoverage(const std::string& items, bool complete) {
+    auto code = "module m(input logic [31:0] a, output int q); always_comb case (a) inside " +
+                items + "endcase endmodule";
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    if (complete) {
+        CHECK_DIAGS_EMPTY;
+    }
+    else {
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == diag::InferredLatch);
+        CHECK(std::get<std::string>(diags[0].args[0]) == "q");
+    }
+}
+
+TEST_CASE("Case inside covers a decoder with specialized opcodes at the default step limit") {
+    const bool complete = GENERATE(true, false);
+    std::string items;
+    for (int i = 0; i < 16; i++)
+        items += fmt::format("32'b{:07b}_?????_?????_???_?????_0000011: q = {}; ", i, i);
+    for (int i = 0; i < 128; i++) {
+        if (!complete && i == 3)
+            continue;
+        items += fmt::format("32'b???????_?????_?????_???_?????_{:07b}: q = {}; ", i, i + 16);
+    }
+    checkCaseInsideCoverage(items, complete);
+}
+
+TEST_CASE("Case inside covers a priority encoder at the default step limit") {
+    const bool complete = GENERATE(true, false);
+    std::string items;
+    for (size_t i = 0; i < 32; i++) {
+        if (!complete && i == 15)
+            continue;
+        items += fmt::format("32'b{}1{}: q = {}; ", std::string(31 - i, '?'), std::string(i, '?'),
+                             i);
+    }
+    items += "'0: q = -1; ";
+    checkCaseInsideCoverage(items, complete);
+}
+
+TEST_CASE("Case inside merges ranges before expanding wildcard patterns") {
+    std::string code =
+        "module m(input logic [15:0] a, output logic q); always_comb case (a) inside ";
+    for (int i = 399; i >= 0; i--)
+        code += fmt::format("[{}:{}], ", i, 32768 + i);
+    code += "16'b1???_????_????_????: q = 1; endcase endmodule";
+
+    AnalysisOptions options;
+    options.maxCaseAnalysisSteps = 1024;
+    Compilation compilation;
+    AnalysisManager analysisManager(options);
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK_DIAGS_EMPTY;
+}
+
+TEST_CASE("Case inside checks wide unbounded ranges without building a DAG") {
+    auto& code = R"(
+module m #(parameter P = $)(input logic [2047:0] a);
+    int i, j, k;
+    always_comb begin
+        case (a) inside
+            [0:$]: i = 1;
+        endcase
+        case (a) inside
+            [4:P], [P:3]: j = 1;
+        endcase
+        case (a) inside
+            [5:P], [P:3]: k = 1;
+        endcase
+    end
+endmodule
+)";
+
+    AnalysisOptions options;
+    options.maxCaseAnalysisSteps = 64;
+    Compilation compilation;
+    AnalysisManager analysisManager(options);
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InferredLatch);
+    CHECK(std::get<std::string>(diags[0].args[0]) == "k");
+}
+
+TEST_CASE("Case inside reports budget exhaustion during range expansion and DAG search") {
+    auto& code = R"(
+module m(input logic [3:0] a, input logic [15:0] b);
+    int i, j;
+    always_comb begin
+        case (a) inside
+            4'b0???, 4'b1???: i = 1;
+        endcase
+        case (b) inside
+            [0:32767], 16'b1???_????_????_????: j = 1;
+        endcase
+    end
+endmodule
+)";
+
+    {
+        Compilation compilation;
+        AnalysisManager analysisManager;
+        auto diags = analyze(code, compilation, analysisManager);
+        CHECK_DIAGS_EMPTY;
+    }
+
+    AnalysisOptions options;
+    options.maxCaseAnalysisSteps = 8;
+    Compilation compilation;
+    AnalysisManager analysisManager(options);
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::CaseComplex);
+    CHECK(diags[1].code == diag::InferredLatch);
+    CHECK(diags[2].code == diag::CaseComplex);
+    CHECK(diags[3].code == diag::InferredLatch);
 }
 
 TEST_CASE("DFA for constant case statements") {

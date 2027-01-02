@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/AbstractFlowAnalysis.h"
 
+#include <algorithm>
 #include <fmt/format.h>
 
 #include "slang/analysis/CaseDecisionDag.h"
@@ -177,6 +178,154 @@ FlowAnalysisBase::WillExecute FlowAnalysisBase::tryGetLoopIterValues(
     return willExec;
 }
 
+// Charge by word to bound the work and storage for very wide case items.
+static bool takeCaseSteps(uint32_t& stepsLeft, uint32_t count) {
+    if (count > stepsLeft)
+        return false;
+    stepsLeft -= count;
+    return true;
+}
+
+// Express an inclusive range as wildcard patterns for the case decision DAG.
+// At each step peel off the unpaired endpoints. The remaining values form
+// adjacent even / odd pairs, so we can ignore one more low bit of each.
+static bool addRangePatterns(SmallVectorBase<SVInt>& patterns, SVInt low, SVInt high,
+                             uint32_t& stepsLeft) {
+    for (bitwidth_t bits = 0; low <= high; bits++) {
+        // Each step shifts both bounds and can create two full-width patterns.
+        if (!takeCaseSteps(stepsLeft, low.getNumWords()))
+            return false;
+
+        auto add = [&](const SVInt& value) {
+            auto pattern = value.shl(bits);
+            if (bits)
+                pattern.set(int32_t(bits) - 1, 0, SVInt::createFillX(bits, false));
+            patterns.push_back(std::move(pattern));
+        };
+
+        if (low == high) {
+            add(low);
+            break;
+        }
+        if (low.isOdd())
+            add(low++);
+        if (high.isEven())
+            add(high--);
+
+        low = low.ashr(1);
+        high = high.ashr(1);
+    }
+    return true;
+}
+
+// Return nullopt only if the analysis budget is exhausted.
+static std::optional<bool> isInsideCovered(const Expression& expr,
+                                           const CaseStatement::ItemAnalysis& items,
+                                           std::span<const ValueRangeExpression* const> ranges,
+                                           EvalContext& evalContext,
+                                           const AnalysisOptions& options) {
+    auto& selectorType = *expr.unwrapImplicitConversions().type;
+    const auto width = selectorType.getBitWidth();
+    const bool isSigned = expr.type->isSigned();
+    if (!selectorType.isIntegral() || width > expr.type->getBitWidth())
+        return false;
+
+    // Any subset of the items can prove coverage. Ignore non-constant items,
+    // unpacked arrays and ranges whose bounds we can't determine.
+    struct Interval {
+        SVInt low, high;
+    };
+    SmallVector<Interval> intervals;
+    SmallVector<SVInt> patterns;
+    auto stepsLeft = options.maxCaseAnalysisSteps;
+    for (auto& [value, _] : items.integerItems) {
+        if (!takeCaseSteps(stepsLeft, value.getNumWords()))
+            return std::nullopt;
+
+        auto pattern = value.trunc(width);
+        if (value.getBitWidth() > width) {
+            // Membership comparisons can widen the selector. The extra bits
+            // must match zero or, for signed comparisons, copies of the sign bit.
+            const auto msb = int32_t(width) - 1;
+            auto upper = value.slice(int32_t(value.getBitWidth()) - 1, isSigned ? msb : msb + 1);
+            if (upper.countOnes()) {
+                if (!isSigned || upper.countZeros())
+                    continue;
+                pattern.set(msb, msb, SVInt::One);
+            }
+            else if (isSigned && upper.countZeros()) {
+                pattern.set(msb, msb, SVInt::Zero);
+            }
+        }
+
+        // Only an item with wildcards in every position can match an all-X
+        // selector. Range comparisons with an unknown input never match.
+        if (pattern.countLeadingUnknowns() == width)
+            return true;
+        if (pattern.hasUnknown())
+            patterns.push_back(std::move(pattern));
+        else
+            intervals.emplace_back(pattern, pattern);
+    }
+
+    if (selectorType.isFourState() && options.flags.has(AnalysisFlags::FullCaseFourState))
+        return false;
+
+    // Intersect each range with the selector's domain before narrowing the bounds.
+    auto min = isSigned ? SVInt(width, 1, true).shl(width - 1) : SVInt(width, 0, false);
+    auto max = ~min;
+    auto evalBound = [&](const Expression& bound, const SVInt& limit) -> ConstantValue {
+        if (bound.type->isUnbounded())
+            return limit;
+        return bound.eval(evalContext);
+    };
+    for (auto range : ranges) {
+        if (range->rangeKind != ValueRangeKind::Simple)
+            continue;
+
+        auto low = evalBound(range->left(), min);
+        auto high = evalBound(range->right(), max);
+        if (!low.isInteger() || !high.isInteger() || low.integer().hasUnknown() ||
+            high.integer().hasUnknown()) {
+            continue;
+        }
+        const auto& lower = low.integer();
+        const auto& upper = high.integer();
+        if (!takeCaseSteps(stepsLeft, std::max(lower.getNumWords(), upper.getNumWords())))
+            return std::nullopt;
+        if (lower > max || upper < min || lower > upper)
+            continue;
+        if (lower <= min && upper >= max)
+            return true;
+
+        intervals.emplace_back(std::max(min, lower).trunc(width),
+                               std::min(max, upper).trunc(width));
+    }
+
+    // Merge overlapping and adjacent intervals before expanding any of them.
+    // Without wildcard items the first merged interval alone decides coverage.
+    std::ranges::sort(intervals, [](auto& a, auto& b) { return bool(a.low < b.low); });
+    for (size_t i = 0; i < intervals.size();) {
+        auto& [low, high] = intervals[i++];
+        while (i < intervals.size()) {
+            auto& next = intervals[i];
+            if (next.low > high && next.low != high + 1)
+                break;
+            high = std::max(high, next.high);
+            i++;
+        }
+
+        if (low == min && high == max)
+            return true;
+        if (patterns.empty())
+            return false;
+        if (!addRangePatterns(patterns, std::move(low), std::move(high), stepsLeft))
+            return std::nullopt;
+    }
+
+    return CaseDecisionDag::checkCoverage(patterns, width, /* wildcardX */ true, stepsLeft);
+}
+
 bool FlowAnalysisBase::isFullyCovered(const CaseStatement& stmt, const Statement* knownBranch,
                                       bool isKnown) const {
     // This method determines whether a case statement's items fully cover
@@ -190,14 +339,23 @@ bool FlowAnalysisBase::isFullyCovered(const CaseStatement& stmt, const Statement
     const auto& caseType = *stmt.expr.type;
     const auto bitWidth = stmt.expr.unwrapImplicitConversions().type->getBitWidth();
     const auto cond = stmt.condition;
+    const bool inside = cond == CaseStatementCondition::Inside;
     const bool wildcard = cond == CaseStatementCondition::WildcardXOrZ ||
                           cond == CaseStatementCondition::WildcardJustZ;
 
     // Collect all constant case values, issuing lint diagnostics for
     // the items if we are looking for diagnostics.
     SmallVector<const Expression*> allItems;
-    for (auto& g : stmt.items)
-        allItems.append_range(g.expressions);
+    SmallVector<const ValueRangeExpression*, 2> ranges;
+    for (auto& g : stmt.items) {
+        for (auto item : g.expressions) {
+            // Ranges have no standalone constant value. Analyze their bounds separately.
+            if (inside && item->kind == ExpressionKind::ValueRange)
+                ranges.push_back(&item->as<ValueRangeExpression>());
+            else
+                allItems.push_back(item);
+        }
+    }
 
     auto addDiag = [&](DiagCode code, SourceRange range) -> Diagnostic& {
         return diagnostics->add(rootSymbol, code, range);
@@ -226,10 +384,12 @@ bool FlowAnalysisBase::isFullyCovered(const CaseStatement& stmt, const Statement
     const bool hasNonConstItems = itemAnalysis.hasNonConstItems;
     SmallVector<SVInt> intVals;
     SmallVector<const Expression*> itemExpressions;
-    for (auto& [val, item] : itemAnalysis.integerItems) {
-        if (cond != CaseStatementCondition::WildcardJustZ || val.countXs() == 0) {
-            intVals.push_back(val.trunc(bitWidth));
-            itemExpressions.push_back(item);
+    if (wildcard) {
+        for (auto& [val, item] : itemAnalysis.integerItems) {
+            if (cond != CaseStatementCondition::WildcardJustZ || val.countXs() == 0) {
+                intVals.push_back(val.trunc(bitWidth));
+                itemExpressions.push_back(item);
+            }
         }
     }
 
@@ -290,13 +450,15 @@ bool FlowAnalysisBase::isFullyCovered(const CaseStatement& stmt, const Statement
     }
 
     // If the case type is not integral then we can never fully satisfy the condition.
-    // Non-constant items or constant condition is also not coverable.
-    if (!caseType.isIntegral() || hasNonConstItems || stmt.expr.eval(evalContext))
+    if (!caseType.isIntegral() || (!inside && hasNonConstItems) || stmt.expr.eval(evalContext))
         return false;
 
-    // TODO: handle case inside
-    if (stmt.condition == CaseStatementCondition::Inside)
-        return false;
+    if (inside) {
+        auto covered = isInsideCovered(stmt.expr, itemAnalysis, ranges, evalContext, options);
+        if (!covered && diagnostics)
+            addDiag(diag::CaseComplex, stmt.expr.sourceRange) << "case inside"sv;
+        return covered.value_or(false);
+    }
 
     const bool fullCaseFourState = options.flags.has(AnalysisFlags::FullCaseFourState);
     if (stmt.condition == CaseStatementCondition::Normal || !caseType.isFourState()) {

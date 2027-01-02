@@ -570,10 +570,20 @@ in all such case item statements.
 By default X and Z bit coverage is not required; having items that cover all possible
 0 and 1 bit combinations is sufficient to assume full coverage of the case input.
 
+For `case inside`, data flow analysis checks constant integral items and simple
+ranges, including ranges with a `$` bound. X and Z bits in an integral item act
+as wildcards. Other items, such as unpacked arrays and non-constant expressions,
+do not contribute to the coverage proof. With `--dfa-four-state`, a four-state
+input requires an item that matches even an all-X value. Ranges alone cannot
+cover that input.
+
 `--max-case-analysis-steps <steps>`
 
-The maximum number of steps to take while trying to analyze a wildcard case statement.
-The default is 65535.
+The maximum number of steps to take while analyzing a `casex`, `casez`, or
+`case inside` statement. The default is 65535. For `case inside`, the budget
+includes processing integral values, expanding ranges into wildcard patterns,
+and checking those patterns for coverage. If the analysis runs out of steps,
+slang reports `-Wcase-too-complex`. For `case inside`, it also assumes coverage is incomplete.
 
 Determining whether a list of wildcard case clauses fully cover the entire input space
 is, in general, NP-complete, so there is a limit to prevent exponential explosion in
