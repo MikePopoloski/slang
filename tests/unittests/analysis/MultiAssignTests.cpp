@@ -2237,3 +2237,118 @@ module m(input wire a); endmodule
     CHECK(diags.size() == 3);
     CHECK(std::ranges::all_of(diags, [](auto& d) { return d.code == diag::InputPortCoercion; }));
 }
+
+TEST_CASE("Drivers of global symbols from cached instances") {
+    // Each of these drives something declared outside of any instance from two
+    // instances that share a body, which should be the same as if they didn't.
+    auto check = [](std::string_view globals, std::string_view body, DiagCode expected) {
+        CAPTURE(globals, body);
+        auto code = fmt::format(R"(
+{}
+module m(input logic clk);
+    {}
+endmodule
+
+module top(input logic clk);
+    m a(clk);
+    m b(clk);
+endmodule
+)",
+                                globals, body);
+
+        Compilation compilation;
+        AnalysisManager analysisManager;
+
+        auto diags = analyze(code, compilation, analysisManager);
+        REQUIRE(diags.size() == 1);
+        CHECK(diags[0].code == expected);
+    };
+
+    auto unitVar = "logic v;";
+    check(unitVar, "assign v = 1;", diag::MultipleContAssigns);
+    check(unitVar, "if (1) begin : g assign v = 1; end", diag::MultipleContAssigns);
+    check(unitVar, "always_comb v = clk;", diag::MultipleAlwaysAssigns);
+    check(unitVar, "always_ff @(posedge clk) v <= 1;", diag::MultipleAlwaysAssigns);
+    check("package p; logic v; endpackage", "assign p::v = 1;", diag::MultipleContAssigns);
+    check("package p; logic v; endpackage", "import p::*; assign v = 1;",
+          diag::MultipleContAssigns);
+    check("class C; static logic v; endclass", "assign C::v = 1;", diag::MultipleContAssigns);
+    check("uwire v;", "assign v = 1;", diag::MultipleUWireDrivers);
+    check("nettype logic nt; nt v;", "assign v = 1;", diag::MultipleUDNTDrivers);
+
+    // Through a function or checker.
+    check("logic v; function automatic void f; v = 1; endfunction", "always_comb f();",
+          diag::MultipleAlwaysAssigns);
+    check("package p; function logic f(logic a); f = a; endfunction endpackage",
+          "logic r; always_comb r = p::f(clk);", diag::MultipleAlwaysAssigns);
+    check("logic v; checker c(logic k); always_ff @(posedge k) v <= 1; endchecker", "c x(clk);",
+          diag::MultipleAlwaysAssigns);
+
+    // From a nested instance, including through its ports.
+    check("logic v; module l; assign v = 1; endmodule module k; l x(); endmodule", "k x();",
+          diag::MultipleContAssigns);
+    check("logic v; module l(output logic q); assign q = 1; endmodule", "l x(v);",
+          diag::MultipleContAssigns);
+    check("logic v; module l(ref logic r); always_comb r = 1; endmodule", "l x(v);",
+          diag::MultipleAlwaysAssigns);
+    check("logic v; module l(ref logic r); always_comb r = 1; endmodule "
+          "module k(ref logic r); l x(r); endmodule",
+          "k x(v);", diag::MultipleAlwaysAssigns);
+}
+
+TEST_CASE("Allowed drivers of global symbols from cached instances") {
+    auto& code = R"(
+package p;
+    function automatic logic f(logic a);
+        logic t;
+        t = a;
+        return t;
+    endfunction
+endpackage
+
+wire w;
+logic v1, v2, v3, v4;
+
+checker c(logic k);
+    logic t;
+    always_ff @(posedge k) t <= 1;
+endchecker
+
+module drive(ref logic r);
+    always_comb r = 1;
+endmodule
+
+module m(input logic clk);
+    // Nets can have more than one driver, and so can variables that
+    // are only assigned in general purpose procedures.
+    assign w = clk;
+    initial v1 = 0;
+    always @(posedge clk) v2 <= 1;
+
+    // Automatic variables and checker variables aren't shared.
+    logic r;
+    always_comb r = p::f(clk);
+    c x(clk);
+endmodule
+
+module once;
+    // The second instance shares a body but isn't connected to v3.
+    logic l;
+    drive d1(v3);
+    drive d2(l);
+    assign v4 = 1;
+endmodule
+
+module top(input logic clk);
+    m a(clk);
+    m b(clk);
+    once o();
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    CHECK_DIAGS_EMPTY;
+}

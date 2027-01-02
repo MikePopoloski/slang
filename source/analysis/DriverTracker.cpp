@@ -164,6 +164,20 @@ void DriverTracker::finalize(AnalysisContext& context, DriverAlloc& driverAlloc,
     reportConflicts(context, driverAlloc, sourceManager);
 }
 
+// Whether the symbol is a net or static variable declared outside of any instance,
+// for example in a package or compilation unit. Every instance that names one of
+// these refers to the same symbol.
+static bool isGlobalValue(const ValueSymbol& symbol) {
+    if (symbol.kind != SymbolKind::Net &&
+        (!VariableSymbol::isKind(symbol.kind) ||
+         symbol.as<VariableSymbol>().lifetime != VariableLifetime::Static)) {
+        return false;
+    }
+
+    auto scope = symbol.getParentScope();
+    return scope && !scope->getContainingInstanceOrChecker();
+}
+
 void DriverTracker::propagateIndirectDrivers(AnalysisContext& context, DriverAlloc& driverAlloc) {
     while (true) {
         concurrent_map<const ValueSymbol*, std::vector<const ValueDriver*>> localCopy;
@@ -183,6 +197,7 @@ void DriverTracker::propagateIndirectDriversFor(AnalysisContext& context, Driver
                                                 const ValueSymbol& symbol,
                                                 std::span<const ValueDriver* const> drivers) {
     SmallVector<HierPortDriver> hierPortDrivers;
+    SmallVector<const ValueDriver*> globalDrivers;
     for (auto original : drivers) {
         EvalContext evalCtx(*original->containingSymbol);
         original->path.expandIndirectRefs(context.alloc, evalCtx, [&](const ValuePath& path) {
@@ -210,11 +225,26 @@ void DriverTracker::propagateIndirectDriversFor(AnalysisContext& context, Driver
                 addDriver(context, driverAlloc, elem.second, *newDriver, hierPortDrivers);
             };
             symbolDrivers.try_emplace_and_visit(sym, updateFunc, updateFunc);
+            if (isGlobalValue(*sym))
+                globalDrivers.push_back(newDriver);
         });
     }
 
     for (auto& hpd : hierPortDrivers)
         noteHierPortDriver(context, driverAlloc, hpd);
+
+    // The global is only named in the connection to the ref port. Other instances of
+    // the body that has the port can be connected to something else, so start from the
+    // body that contains the connection.
+    if (!globalDrivers.empty()) {
+        auto scope = symbol.getParentScope();
+        SLANG_ASSERT(scope);
+
+        auto portBody = scope->getContainingInstance();
+        SLANG_ASSERT(portBody && portBody->parentInstance);
+        for (auto driver : globalDrivers)
+            noteGlobalDriver(context, driverAlloc, *driver, *portBody->parentInstance);
+    }
 }
 
 void DriverTracker::addDrivers(AnalysisContext& context, DriverAlloc& driverAlloc,
@@ -629,6 +659,11 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
                     hierPortDrivers.push_back({&driver, &ref});
             }
         }
+
+        // The same goes for drivers of global symbols. The ones found by following a
+        // ref port are handled in propagateIndirectDrivers.
+        if (!driver.flags.has(DriverFlags::ViaIndirectPort) && isGlobalValue(symbol))
+            hierPortDrivers.push_back({&driver, nullptr});
     }
 
     // Keep track of "indirect" drivers separately so we can revisit them at the end of analysis.
@@ -702,8 +737,8 @@ void DriverTracker::addDriver(AnalysisContext& context, DriverAlloc& driverAlloc
     drivers.insert(driver, driverAlloc, isRedundant);
 }
 
-// Whether two interface or ref port drivers in the same canonical body give
-// the same target, range and kind of driver in every other instance.
+// Whether two drivers in the same canonical body give the same target, range
+// and kind of driver in every other instance.
 static bool sameSideEffect(const InstanceDriverState::HierPortDriver& a,
                            const InstanceDriverState::HierPortDriver& b) {
     auto& da = *a.driver;
@@ -752,7 +787,7 @@ static size_t sideEffectHash(const InstanceDriverState::HierPortDriver& hpd) {
 
 namespace {
 
-// A set of interface or ref port drivers, deduplicated by side effect.
+// A set of drivers, deduplicated by side effect.
 class SideEffectSet {
 public:
     using HierPortDriver = InstanceDriverState::HierPortDriver;
@@ -902,29 +937,46 @@ void DriverTracker::applyPendingSideEffects(AnalysisContext& context, DriverAllo
     }
 }
 
+void DriverTracker::addToInstance(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                  const HierPortDriver& hierPortDriver,
+                                  const InstanceBodySymbol& body) {
+    std::vector<const InstanceSymbol*> nonCanonicalInstances;
+    auto updater = [&](auto& item) {
+        auto& state = item.second;
+        state.hierPortDrivers.push_back(hierPortDriver);
+
+        // Copy these out so we can act on them outside of the concurrent visitor.
+        // Before finalizing, applyInstanceSideEffects handles these.
+        if (finalizing)
+            nonCanonicalInstances = state.nonCanonicalInstances;
+    };
+    instanceMap.try_emplace_and_visit(&body, updater, updater);
+
+    PendingSideEffects pending;
+    for (auto inst : nonCanonicalInstances)
+        applyInstanceSideEffect(context, driverAlloc, hierPortDriver, *inst, pending);
+    applyPendingSideEffects(context, driverAlloc, pending, nullptr);
+}
+
+void DriverTracker::noteGlobalDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
+                                     const ValueDriver& driver, const Symbol& startSymbol) {
+    // Every instance of a body that contains the driver adds another one, no matter
+    // how deeply it's nested, so register it with all of the bodies above it too.
+    auto curr = &startSymbol;
+    while (true) {
+        if (curr->kind == SymbolKind::InstanceBody)
+            addToInstance(context, driverAlloc, {&driver, nullptr}, curr->as<InstanceBodySymbol>());
+
+        auto scope = curr->getHierarchicalParent();
+        if (!scope)
+            break;
+        curr = &scope->asSymbol();
+    }
+}
+
 void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                                        const HierPortDriver& hierPortDriver) {
-    // Common logic to register this hier port driver with the containing instance
-    // and to apply it to any non-canonical instances.
-    auto updateAndApply = [&](const InstanceBodySymbol& instBody) {
-        std::vector<const InstanceSymbol*> nonCanonicalInstances;
-        auto updater = [&](auto& item) {
-            auto& state = item.second;
-            state.hierPortDrivers.push_back(hierPortDriver);
-
-            // Copy these out so we can act on them outside of the concurrent visitor.
-            // Before finalizing, applyInstanceSideEffects handles these.
-            if (finalizing)
-                nonCanonicalInstances = state.nonCanonicalInstances;
-        };
-        instanceMap.try_emplace_and_visit(&instBody, updater, updater);
-
-        PendingSideEffects pending;
-        for (auto inst : nonCanonicalInstances)
-            applyInstanceSideEffect(context, driverAlloc, hierPortDriver, *inst, pending);
-        applyPendingSideEffects(context, driverAlloc, pending, nullptr);
-    };
-
+    auto& driver = *hierPortDriver.driver;
     if (hierPortDriver.ref) {
         auto& ref = *hierPortDriver.ref;
         SLANG_ASSERT(ref.isViaIfacePort());
@@ -932,7 +984,7 @@ void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& dr
         SLANG_ASSERT(ref.expr);
 
         auto& port = ref.path[0].symbol->as<InterfacePortSymbol>();
-        updateAndApply(getPortBody(hierPortDriver));
+        addToInstance(context, driverAlloc, hierPortDriver, getPortBody(hierPortDriver));
 
         // If this driver's target is through another interface port we should
         // recursively follow it to the parent connection.
@@ -943,15 +995,18 @@ void DriverTracker::noteHierPortDriver(AnalysisContext& context, DriverAlloc& dr
                 noteHierPortDriver(context, driverAlloc, hpd);
         }
     }
+    else if (isGlobalValue(driver.getSymbol())) {
+        noteGlobalDriver(context, driverAlloc, driver, *driver.containingSymbol);
+    }
     else {
         // Must be a ref port target. Note that we don't have to go recursively up
         // the hierarchy here because we register these as "indirect drivers" which
         // will be applied recursively at the end of analysis.
-        auto scope = hierPortDriver.driver->getSymbol().getParentScope();
+        auto scope = driver.getSymbol().getParentScope();
         SLANG_ASSERT(scope);
 
-        auto& symbol = scope->asSymbol();
-        updateAndApply(symbol.as<InstanceBodySymbol>());
+        addToInstance(context, driverAlloc, hierPortDriver,
+                      scope->asSymbol().as<InstanceBodySymbol>());
     }
 }
 
@@ -1102,6 +1157,22 @@ void DriverTracker::applyInstanceSideEffect(AnalysisContext& context, DriverAllo
             port && port->kind == SymbolKind::InterfacePort) {
             addPortConnection(context, hierPortDriver, port->as<InterfacePortSymbol>(), pending);
         }
+    }
+    else if (auto& target = hierPortDriver.driver->getSymbol(); isGlobalValue(target)) {
+        // The target is the same for every instance, so just add another driver. We
+        // don't need to register it with the bodies above this instance; there are
+        // already two drivers at this point, which is enough to find any conflicts.
+        auto& original = *hierPortDriver.driver;
+        auto driver = ValueDriver::create(context.alloc, original.kind, original.path, instance,
+                                          original.flags | DriverFlags::FromSideEffect,
+                                          original.getOverrideRange());
+        driver->source = original.source;
+
+        auto updateFunc = [&](auto& elem) {
+            SmallVector<HierPortDriver> unused;
+            addDriver(context, driverAlloc, elem.second, *driver, unused);
+        };
+        symbolDrivers.try_emplace_and_visit(&target, updateFunc, updateFunc);
     }
     else {
         // Not an interface port, so must be a ref port. Find ourselves in the new

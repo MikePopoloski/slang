@@ -43,10 +43,12 @@ enum class DriverSource : uint8_t;
 
 /// State tracked per canonical instance.
 struct SLANG_EXPORT InstanceDriverState {
-    /// Information about a driver that is applied hierarchically through an
-    /// interface or ref port and so needs to be reapplied for non-canonical instances.
+    /// Information about a driver of something outside of the instance, which needs to
+    /// be reapplied for non-canonical instances. The target is either reached through an
+    /// interface or ref port or it's declared outside of any instance, such as in a
+    /// package or compilation unit.
     struct HierPortDriver {
-        /// The driver that was applied to the interface or ref port.
+        /// The driver that was applied.
         not_null<const ValueDriver*> driver;
 
         /// If this was an interface port driver, the hierarchical reference
@@ -54,7 +56,7 @@ struct SLANG_EXPORT InstanceDriverState {
         const ast::HierarchicalReference* ref = nullptr;
     };
 
-    /// Drivers that are applied through hierarchical ports.
+    /// Drivers of things outside of the instance.
     std::vector<HierPortDriver> hierPortDrivers;
 
     /// A list of instances that refer to the canonical one.
@@ -140,6 +142,10 @@ private:
                          const SourceManager* sourceManager);
     void noteHierPortDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
                             const HierPortDriver& hierPortDriver);
+    void noteGlobalDriver(AnalysisContext& context, DriverAlloc& driverAlloc,
+                          const ValueDriver& driver, const ast::Symbol& startSymbol);
+    void addToInstance(AnalysisContext& context, DriverAlloc& driverAlloc,
+                       const HierPortDriver& hierPortDriver, const ast::InstanceBodySymbol& body);
     void applyPendingSideEffects(AnalysisContext& context, DriverAlloc& driverAlloc,
                                  PendingSideEffects& pending, const SourceManager* sourceManager);
     void applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
