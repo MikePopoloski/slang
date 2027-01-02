@@ -945,3 +945,47 @@ TEST_CASE("Library map file path that can't be a path") {
     std::error_code ec;
     fs::remove(mapPath, ec);
 }
+
+TEST_CASE("Driver separate units are kept in command line order") {
+    auto guard = OS::captureOutput();
+
+    std::error_code ec;
+    auto root = fs::temp_directory_path(ec);
+    REQUIRE(!ec);
+    root /= fmt::format("slang-units-{}", OS::getpid());
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+    REQUIRE(!ec);
+    ScopeGuard cleanup([&] { fs::remove_all(root, ec); });
+
+    std::string units;
+    std::vector<std::string> expected;
+    for (int i = 0; i < 8; i++) {
+        auto name = fmt::format("unit{}", i);
+        std::ofstream(root / (name + ".sv")) << "module " << name << "; endmodule\n";
+        std::ofstream(root / (name + ".f")) << name << ".sv\n";
+        units += fmt::format(" -C \"{}\"", (root / (name + ".f")).string());
+        expected.push_back(name + ".sv");
+    }
+
+    std::vector<uint32_t> threadCounts{1};
+#if defined(SLANG_USE_THREADS)
+    threadCounts.push_back(4);
+#endif
+
+    for (auto threads : threadCounts) {
+        Driver driver;
+        driver.addStandardArgs();
+        CHECK(driver.parseCommandLine("testfoo" + units));
+        driver.options.numThreads = threads;
+        CHECK(driver.processOptions());
+        CHECK(driver.parseAllSources());
+
+        std::vector<std::string> names;
+        for (auto& tree : driver.syntaxTrees) {
+            auto path = driver.sourceManager.getFullPath(tree->getSourceBufferIds()[0]);
+            names.push_back(path.filename().string());
+        }
+        CHECK(names == expected);
+    }
+}

@@ -224,8 +224,17 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
     std::vector<SourceBuffer> singleUnitBuffers;
     std::vector<SourceBuffer> deferredLibBuffers;
     std::span<const DefineDirectiveSyntax* const> inheritedMacros;
-    flat_hash_map<const UnitEntry*, std::vector<SourceBuffer>> unitToBufferMap;
-    flat_hash_map<const SourceLibrary*, std::vector<SourceBuffer>> singleUnitLibBuffers;
+
+    // These are kept in the order the files were given so that the order
+    // of the resulting syntax trees is deterministic.
+    std::vector<std::pair<const UnitEntry*, std::vector<SourceBuffer>>> unitBuffers;
+    std::vector<std::pair<const SourceLibrary*, std::vector<SourceBuffer>>> singleUnitLibBuffers;
+    auto addToGroup = [](auto& groups, auto key, const SourceBuffer& buffer) {
+        auto it = std::ranges::find(groups, key, [](auto& group) { return group.first; });
+        if (it == groups.end())
+            it = groups.emplace(groups.end(), key, std::vector<SourceBuffer>{});
+        it->second.push_back(buffer);
+    };
 
     const size_t fileEntryCount = fileEntries.size();
     syntaxTrees.reserve(fileEntryCount);
@@ -247,7 +256,7 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
                 if (isDeferredLib)
                     deferredLibBuffers.push_back(buffer);
                 else if (buffer.library)
-                    singleUnitLibBuffers[buffer.library].push_back(buffer);
+                    addToGroup(singleUnitLibBuffers, buffer.library, buffer);
                 else
                     singleUnitBuffers.push_back(buffer);
                 break;
@@ -262,7 +271,7 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
                 // File is part of a separate unit.
                 auto [buffer, unit] = std::get<3>(result);
                 SLANG_ASSERT(unit != nullptr);
-                unitToBufferMap[unit].push_back(buffer);
+                addToGroup(unitBuffers, unit, buffer);
                 break;
             }
         }
@@ -320,18 +329,13 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
         parseSingleUnit();
 
         // Parse separate unit groups into their own syntax trees.
-        if (!unitToBufferMap.empty()) {
-            std::vector<std::pair<const UnitEntry* const, std::vector<SourceBuffer>>*> unitList;
-            unitList.reserve(unitToBufferMap.size());
-            for (auto& pair : unitToBufferMap)
-                unitList.push_back(&pair);
-
+        if (!unitBuffers.empty()) {
             const size_t numTrees = syntaxTrees.size();
-            syntaxTrees.resize(numTrees + unitList.size());
+            syntaxTrees.resize(numTrees + unitBuffers.size());
 
-            pool->detach_loop(size_t(0), unitList.size(), [&](size_t i) {
-                syntaxTrees[i + numTrees] = parseSeparateUnit(*unitList[i]->first,
-                                                              unitList[i]->second);
+            pool->detach_loop(size_t(0), unitBuffers.size(), [&](size_t i) {
+                syntaxTrees[i + numTrees] = parseSeparateUnit(*unitBuffers[i].first,
+                                                              unitBuffers[i].second);
             });
             pool->wait();
         }
@@ -359,8 +363,8 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
         parseSingleUnit();
 
         // Parse separate unit groups into their own syntax trees.
-        if (!unitToBufferMap.empty()) {
-            for (auto& [unit, buffers] : unitToBufferMap)
+        if (!unitBuffers.empty()) {
+            for (auto& [unit, buffers] : unitBuffers)
                 syntaxTrees.emplace_back(parseSeparateUnit(*unit, buffers));
         }
 
@@ -383,7 +387,7 @@ SourceLoader::SyntaxTreeList SourceLoader::loadAndParseSources(const Bag& option
 
     // Collect per-buffer warning options from all separate compilation units.
     bufferWarningOptions.clear();
-    for (auto& [unit, buffers] : unitToBufferMap) {
+    for (auto& [unit, buffers] : unitBuffers) {
         if (!unit->warningOptions.empty()) {
             for (const auto& buf : buffers)
                 bufferWarningOptions.emplace(buf.id, unit->warningOptions);
