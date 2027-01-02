@@ -1471,7 +1471,10 @@ private:
             areDimSizesEqual(dimSpan.subspan(instanceDims.size()), *portDims)) {
 
             // It's ok to do the slicing, so pick the correct slice for the connection
-            // based on the actual path of the instance we're elaborating.
+            // based on the actual path of the instance we're elaborating. Update the
+            // expression to match, so that it refers to just this instance's slice.
+            auto& ase = expr->as<ArbitrarySymbolExpression>();
+            SmallVector<HierarchicalReference::Element> path(ase.hierRef.path);
             for (size_t i = 0; i < instance.arrayPath.size(); i++) {
                 // We want to match left index to left index, so if the dimensions
                 // are in reversed order we need to reverse our index here.
@@ -1481,6 +1484,14 @@ private:
                     index = array.elements.size() - index - 1;
 
                 symbol = array.elements[index];
+                path.emplace_back(*symbol, int32_t(index));
+                expr->type = expr->type->getArrayElementType();
+            }
+
+            ase.symbol = symbol;
+            if (ase.hierRef.target) {
+                ase.hierRef.target = symbol;
+                ase.hierRef.path = path.copy(comp);
             }
 
             return makeResult(symbol);

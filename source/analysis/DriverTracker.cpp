@@ -851,6 +851,46 @@ static const InstanceBodySymbol& getPortBody(const InstanceDriverState::HierPort
     return scope->asSymbol().as<InstanceBodySymbol>();
 }
 
+// Converts the selects at the start of a path from elements of an interface port
+// array to elements of the array it's connected to. They're in the opposite order if
+// the two arrays are declared in different directions.
+static void translatePortSelects(const InterfacePortSymbol& port, const Symbol& connected,
+                                 std::span<HierarchicalReference::Element> path) {
+    auto dims = port.getDeclaredRange();
+    if (!dims)
+        return;
+
+    auto elem = path.begin();
+    auto symbol = &connected;
+    for (auto& dim : *dims) {
+        auto& array = symbol->as<InstanceArraySymbol>();
+        const bool reversed = array.range.isDescending() != dim.isDescending();
+
+        // There can be any number of range selects before the index, and each one
+        // is relative to the range before it.
+        auto last = int32_t(dim.width()) - 1;
+        for (bool done = false; !done; elem++) {
+            if (elem == path.end())
+                return;
+
+            if (auto index = std::get_if<int32_t>(&elem->selector)) {
+                if (reversed)
+                    *index = last - *index;
+                done = true;
+            }
+            else if (auto range = std::get_if<std::pair<int32_t, int32_t>>(&elem->selector)) {
+                if (reversed)
+                    *range = {last - range->second, last - range->first};
+                last = range->second - range->first;
+            }
+            else {
+                return;
+            }
+        }
+        symbol = array.elements[0];
+    }
+}
+
 // If the interface port is connected through another interface port, adds
 // the driver as seen from the body that owns that port.
 static void addPortConnection(AnalysisContext& context,
@@ -859,10 +899,16 @@ static void addPortConnection(AnalysisContext& context,
                               DriverTracker::PendingSideEffects& pending) {
     auto [_, expr] = port.getConnectionAndExpr();
     if (expr && expr->kind == ExpressionKind::ArbitrarySymbol) {
-        auto& connRef = expr->as<ArbitrarySymbolExpression>().hierRef;
+        auto& ase = expr->as<ArbitrarySymbolExpression>();
+        auto& connRef = ase.hierRef;
         if (connRef.isViaIfacePort()) {
+            auto ref = *hpd.ref;
+            SmallVector<HierarchicalReference::Element> path(ref.path);
+            translatePortSelects(port, *ase.symbol, std::span(path).subspan(1));
+            ref.path = path;
+
             auto next = hpd;
-            next.ref = &connRef.join(context.alloc, *hpd.ref);
+            next.ref = &connRef.join(context.alloc, ref);
             pending[&getPortBody(next)].push_back(next);
         }
     }

@@ -179,6 +179,43 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Interface array connections are sliced for each instance") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I; endinterface
+module leaf(I p); endmodule
+module mid(I ip[0:2]); leaf u[1:0](.p(ip[1:2])); endmodule
+module top; I arr[0:2](); mid m(arr); leaf l[2:0](arr); endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto check = [&](std::string_view path, int index) -> auto& {
+        auto& inst = root.lookupName<InstanceSymbol>(path);
+        auto conn = inst.getPortConnections()[0];
+        auto& expr = conn->getExpression()->as<ArbitrarySymbolExpression>();
+        auto& elem = root.lookupName<InstanceArraySymbol>("top.arr").elements[size_t(index)];
+        CHECK(expr.symbol == elem);
+        CHECK(expr.symbol == conn->getIfaceConn().first);
+        CHECK(expr.type->isVirtualInterface());
+        return expr.hierRef;
+    };
+
+    // The instances connect left to left.
+    CHECK(check("top.l[2]", 0).path.empty());
+    CHECK(check("top.l[0]", 2).path.empty());
+
+    // The path has the port, the range select, and then the element in that range.
+    auto& ref = check("top.m.u[1]", 1);
+    CHECK(ref.target == root.lookupName<InstanceArraySymbol>("top.arr").elements[1]);
+    REQUIRE(ref.path.size() == 3);
+    CHECK(std::get<std::pair<int32_t, int32_t>>(ref.path[1].selector) == std::pair(1, 2));
+    CHECK(std::get<int32_t>(ref.path[2].selector) == 0);
+    CHECK(std::get<int32_t>(check("top.m.u[0]", 2).path[2].selector) == 1);
+}
+
 TEST_CASE("Modport port lookup location") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;

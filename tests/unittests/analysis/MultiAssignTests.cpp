@@ -2113,6 +2113,74 @@ endmodule
     }
 }
 
+TEST_CASE("Interface port array drivers in cached instances") {
+    auto conflicts = [](std::string_view code) {
+        Compilation compilation;
+        AnalysisManager analysisManager;
+        std::vector<std::string> paths;
+        for (auto& diag : analyze(std::string(code), compilation, analysisManager)) {
+            CHECK(diag.code == diag::MultipleContAssigns);
+            REQUIRE(diag.symbol);
+            paths.push_back(diag.symbol->getHierarchicalPath());
+        }
+        std::ranges::sort(paths);
+        return paths;
+    };
+
+    // Each instance in the array drives one element of the parent's port.
+    CHECK(conflicts(R"(
+interface I; logic v; endinterface
+module leaf(I p); assign p.v = 1; endmodule
+module mid(I ip[2]); leaf u[2](.p(ip)); endmodule
+module top;
+    I a[2](), b[2]();
+    mid m1(a), m2(b);
+    assign a[0].v = 0;
+    assign b[1].v = 0;
+endmodule
+)") == std::vector<std::string>{"top.a[0]", "top.b[1]"});
+
+    // The arrays are in opposite directions, so p[0] is ip[1].
+    const auto defs = R"(
+interface I; logic v; endinterface
+module leaf(I p[1:0]); assign p[0].v = 1; endmodule
+module mid(I ip[0:1]); leaf u(.p(ip)); endmodule
+)"s;
+    CHECK(conflicts(defs + R"(
+module top;
+    I a[0:1](), b[0:1]();
+    mid m1(a), m2(b);
+    assign a[1].v = 0;
+    assign b[1].v = 0;
+endmodule
+)") == std::vector<std::string>{"top.a[1]", "top.b[1]"});
+    CHECK(conflicts(defs + R"(
+module top;
+    I a[0:1](), b[0:1]();
+    mid m1(a), m2(b);
+    assign a[0].v = 0;
+    assign b[0].v = 0;
+endmodule
+)")
+              .empty());
+
+    // Two dimensions, with a range select along the way. p[0] is ip[i][1], and
+    // u[i] gets ip[1 - i].
+    CHECK(conflicts(R"(
+interface I; logic v; endinterface
+module leaf(I p[0:1]); assign p[0].v = 1; endmodule
+module inner(I q[2:0]); leaf l(.p(q[1:0])); endmodule
+module mid(I ip[1:0][0:2]); inner u[0:1](.q(ip)); endmodule
+module top;
+    I a[1:0][0:2](), b[1:0][0:2]();
+    mid m1(a), m2(b);
+    assign b[0][0].v = 0;
+    assign b[1][1].v = 0;
+    assign b[0][2].v = 0;
+endmodule
+)") == std::vector<std::string>{"top.b[1][1]"});
+}
+
 TEST_CASE("Interface port drivers through hierarchical connections into cached instances") {
     // The interfaces are connected by hierarchical name, so the instances get
     // their own bodies and each gets its own drivers.
