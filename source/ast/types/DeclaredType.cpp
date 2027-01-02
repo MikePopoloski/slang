@@ -138,12 +138,8 @@ void DeclaredType::resolveType(const ASTContext& typeContext,
             // This should always be an implicit type unless there's an
             // error (diagnosed by the parser).
             auto& its = syntax->as<ImplicitTypeSyntax>();
-            if (!its.dimensions.empty()) {
-                auto& checked = comp.getType(*type, its.dimensions,
-                                             typeContext.resetFlags(ASTFlags::AllowInterconnect));
-                if (checked.isError())
-                    type = &checked;
-            }
+            if (!its.dimensions.empty())
+                type = &UntypedType::fromPackedDims(typeContext, its.dimensions);
         }
 
         if (dimensions) {

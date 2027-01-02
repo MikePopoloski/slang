@@ -1306,7 +1306,9 @@ error AssertionFormalUnassigned "output formal argument '{}' is not definitely a
 error AssertionFormalMultiAssign "cannot bind local variable '{}' to more than one output or inout local variable formal argument"
 error BlockingDelayInTask "task '{}' called from '{}' procedure cannot contain blocking timing controls"
 error InterconnectPortVar "cannot connect '{}' to an interconnect port"
-error ImplicitConnNetInconsistent "net type '{}' of implicit named connection is inconsistent with net type '{}' of port"
+error InterconnectMixedNetTypes "interconnect joins a '{}' net with a '{}' net; a user-defined nettype can only be joined with nets of the same nettype"
+error UnresolvedInterconnect "interconnect net '{}' is never connected to a net with a net type, so its simulated net type cannot be determined"
+error UnresolvedInterconnectBits "parts of interconnect net '{}' are never connected to a net with a net type, so their simulated net type cannot be determined"
 error MismatchedUserDefPortConn "user-defined nettype '{}' on one side of this connection means that the type of the port {} must match the type of the connection {}"
 error MismatchedUserDefPortDir "user-defined nettype '{}' on one side of this connection means that the port must have 'input' or 'output' direction"
 error UserDefPortTwoSided "user-defined nettype '{}' of the port does not match '{}' of the connection"
@@ -1374,6 +1376,12 @@ warning port-coercion InputPortCoercion "input net port '{}' coerced to 'inout'"
 warning port-coercion OutputPortCoercion "output port connected to net '{}' coerced to 'inout' because the net has other drivers"
 warning net-inconsistent NetInconsistent "net type '{}' of connection is inconsistent with net type '{}' of port"
 warning net-inconsistent NetRangeInconsistent "net type '{}' of connection bits [{}:{}] is inconsistent with net type '{}' of corresponding port range"
+warning net-inconsistent NetAliasInconsistent "net alias joins nets with inconsistent net types '{}' and '{}'"
+warning implicit-conn-net-inconsistent ImplicitConnNetInconsistent "net type '{}' of implicit named connection is inconsistent with net type '{}' of port"
+warning interconnect-port-expr InterconnectPortExpr "interconnect port '{}' is connected to something that is not a net"
+warning uwire-merged-drivers MergedUWireDrivers "'{}' is collapsed into 'uwire' net '{}', which has multiple drivers"
+warning uwire-merged-drivers MergedUWireDriversOwn "'uwire' net '{}' has multiple drivers through the nets collapsed into it"
+warning uwire-not-merged UWireNotMerged "'uwire' net '{}' is not merged with the other side of this port connection, which is not a net with a built-in net type or a constant select of one"
 warning multi-write MultiWriteExpr "'{}' is modified more than once in the same expression; the order of evaluation is undefined"
 warning read-write ReadWriteExpr "'{}' is both read and modified in the same expression; the order of evaluation is undefined"
 warning mixed-var-assigns MixedVarAssigns "cannot mix continuous and procedural assignments to variable '{}'"
@@ -1409,7 +1417,8 @@ group default = { invalid-clocking-delay real-underflow real-overflow vector-ove
                   static-skipped elem-not-found invalid-assoc-index dynarray-index dynarray-range queue-range empty-queue
                   queue-bound unknown-escape-code missing-top warning-task unsized-concat finish-num
                   nonblocking-final constraint-missing missing-format dpi-spec udp-port-empty
-                  lifetime-prototype net-inconsistent port-coercion empty-body reversed-range
+                  lifetime-prototype net-inconsistent implicit-conn-net-inconsistent interconnect-port-expr
+                  uwire-not-merged uwire-merged-drivers port-coercion empty-body reversed-range
                   invalid-source-encoding index-oob range-oob range-width-oob expected-protect-arg
                   unknown-protect-keyword expected-protect-keyword nested-protect-begin extra-protect-end
                   protect-arglist unknown-protect-encoding unknown-protect-option invalid-pragma-number
@@ -1497,6 +1506,7 @@ compat Default error = { duplicate-definition bad-procedural-force unknown-sys-n
                          ref-arg-automatic range-select-reversed nonstandard-constraint-block format-empty-arg
                          format-too-many-args clockvar-target-assign cross-ident-in-binsof
                          ref-arg-in-fork-join cannot-index-scalar string-in-constraint
+                         implicit-conn-net-inconsistent uwire-not-merged uwire-merged-drivers
                          virtual-arg-name-mismatch virtual-visibility-mismatch undefined-param-override
                          redefinition redefinition-different-type nonstandard-instance-array-query
                          missing-global-clocking qualified-pure-virtual-call

@@ -40,6 +40,9 @@ endmodule
     Compilation compilation;
     AnalysisManager analysisManager;
 
+    // Each body is checked before its ports are connected, so x's trireg conflicts
+    // with y's wor ports even though it's connected to a wor outside. By the time
+    // we get to n1, c[0] has become a supply0, which doesn't conflict with anything.
     auto diags = analyze(code, compilation, analysisManager);
     REQUIRE(diags.size() == 8);
     CHECK(diags[0].code == diag::ImplicitConnNetInconsistent);
@@ -47,9 +50,92 @@ endmodule
     CHECK(diags[2].code == diag::NetInconsistent);
     CHECK(diags[3].code == diag::NetRangeInconsistent);
     CHECK(diags[4].code == diag::NetRangeInconsistent);
-    CHECK(diags[5].code == diag::NetInconsistent);
+    CHECK(diags[5].code == diag::NetRangeInconsistent);
     CHECK(diags[6].code == diag::NetInconsistent);
     CHECK(diags[7].code == diag::NetInconsistent);
+
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:14:10: warning: net type 'trireg' of implicit named connection is inconsistent with net type 'wor' of port [-Wimplicit-conn-net-inconsistent]
+    y y(.in);
+         ^~
+source:19:20: note: declared here
+module y(input wor in);
+                   ^
+source:15:10: warning: net type 'trireg' of connection is inconsistent with net type 'wor' of port [-Wnet-inconsistent]
+    y y1(in);
+         ^~
+source:19:20: note: declared here
+module y(input wor in);
+                   ^
+source:16:14: warning: net type 'trireg' of connection is inconsistent with net type 'wor' of port [-Wnet-inconsistent]
+    y y2(.in(in));
+             ^~
+source:19:20: note: declared here
+module y(input wor in);
+                   ^
+source:27:10: warning: net type 'trireg' of connection bits [1:1] is inconsistent with net type 'wand' of corresponding port range [-Wnet-inconsistent]
+    m m1({a, b, c}, c);
+         ^~~~~~~~~
+source:2:18: note: declared here
+module m (input .a({b, {c[1:0], d}}), input uwire [2:1] f);
+                 ^
+source:27:10: warning: net type 'wor' of connection bits [2:2] is inconsistent with net type 'wand' of corresponding port range [-Wnet-inconsistent]
+    m m1({a, b, c}, c);
+         ^~~~~~~~~
+source:2:18: note: declared here
+module m (input .a({b, {c[1:0], d}}), input uwire [2:1] f);
+                 ^
+source:27:21: warning: net type 'trireg' of connection bits [1:1] is inconsistent with net type 'uwire' of corresponding port range [-Wnet-inconsistent]
+    m m1({a, b, c}, c);
+                    ^
+source:2:57: note: declared here
+module m (input .a({b, {c[1:0], d}}), input uwire [2:1] f);
+                                                        ^
+source:28:11: warning: net type 'wand' of connection is inconsistent with net type 'tri1' of port [-Wnet-inconsistent]
+    n n1({{a, a}, c[0]});
+          ^~~~~~
+source:10:22: note: declared here
+    input tri1 [3:0] b;
+                     ^
+source:29:10: warning: net type 'wor' of connection is inconsistent with net type 'trireg' of port [-Wnet-inconsistent]
+    x x1(b);
+         ^
+source:13:23: note: declared here
+module x(input trireg in);
+                      ^
+)");
+}
+
+TEST_CASE("Implicit named connections between dissimilar net types") {
+    auto& code = R"(
+module y(input wor in);
+endmodule
+
+module top;
+    wand in;
+    y y1(.in);
+
+    wire w;
+    y y2(.in(w));
+    y y3(.in(w));
+endmodule
+
+module top2;
+    wire in;
+    y y1(.in(in));
+    y y2(.in);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    // Only a conflict between declared types is an error [23.3.2.3]; in top2 the
+    // implicit connection conflicts only with what the net collapsed into.
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ImplicitConnNetInconsistent);
 }
 
 TEST_CASE("User-defined nettype port connection errors") {
@@ -108,6 +194,37 @@ endmodule
     CHECK(diags[5].code == diag::UserDefPortMixedConcat);
 }
 
+TEST_CASE("User-defined nettype restrictions apply to dynamic selects") {
+    // A non-constant select of a net isn't collapsed with the port,
+    // but the net's type still restricts the connection.
+    auto& code = R"(
+typedef real T;
+nettype T nt;
+
+module leaf(input int a);
+endmodule
+
+module leaf2(input T a);
+endmodule
+
+module top;
+    nt n[4];
+    int i;
+    leaf l1(n[i]);
+    leaf l2(n[1]);
+    leaf2 l3(n[i]);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::MismatchedUserDefPortConn);
+    CHECK(diags[1].code == diag::MismatchedUserDefPortConn);
+}
+
 TEST_CASE("Interconnect port connected to variable") {
     auto& code = R"(
 module p(input interconnect a);
@@ -156,8 +273,11 @@ endmodule
     Compilation compilation;
     AnalysisManager analysisManager;
 
+    // child4's hierarchical connection comes first and makes the interconnect
+    // a wand, so child1's wor port conflicts with it.
     auto diags = analyze(code, compilation, analysisManager);
-    CHECK_DIAGS_EMPTY;
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NetInconsistent);
 }
 
 TEST_CASE("Multi-port with an invalid component still resolves all ports") {
@@ -560,4 +680,21 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::UndrivenPortInstance);
     CHECK(std::get<std::string>(diags[0].args[0]) == "b");
+}
+
+TEST_CASE("Variables connected to interconnect array ports") {
+    auto& code = R"(
+module c(input interconnect p [1:0]); endmodule
+module top;
+    logic v [1:0];
+    c u(v);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(code, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InterconnectPortVar);
 }

@@ -21,8 +21,11 @@
 #include "slang/ast/symbols/ClassSymbols.h"
 #include "slang/ast/symbols/CoverSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
+#include "slang/ast/symbols/PortSymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
+#include "slang/ast/types/NetType.h"
 #include "slang/diagnostics/ConstEvalDiags.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
@@ -39,9 +42,14 @@ Expression& Expression::buildPackedSelectTree(const TypeProvider& typeProvider, 
                                               ConstantRange flatRange, const ASTContext& context) {
     SLANG_ASSERT(flatRange.isDescending());
 
+    // Interconnect nets are untyped, but their packed dimensions are selected
+    // from like those of a packed array.
+    auto getWidth = [](const Type& t) { return bitwidth_t(t.getSelectableWidth()); };
+
     // If the range covers the entire type, just return the expression itself
     auto& type = *expr.type;
-    if (flatRange.width() >= type.getBitWidth())
+    const bool untyped = type.isUntypedType();
+    if (flatRange.width() >= getWidth(type))
         return expr;
 
     auto& alloc = typeProvider.alloc;
@@ -51,17 +59,21 @@ Expression& Expression::buildPackedSelectTree(const TypeProvider& typeProvider, 
         if (parts.size() == 1)
             return *parts.front();
 
-        auto& resultType = typeProvider.getType(flatRange.width(), type.getIntegralFlags());
-        return *alloc.emplace<ConcatenationExpression>(resultType, parts.copy(alloc),
+        const Type* resultType;
+        if (untyped)
+            resultType = &UntypedType::fromWidth(alloc, flatRange.width());
+        else
+            resultType = &typeProvider.getType(flatRange.width(), type.getIntegralFlags());
+        return *alloc.emplace<ConcatenationExpression>(*resultType, parts.copy(alloc),
                                                        expr.sourceRange);
     };
 
     if (expr.kind == ExpressionKind::Concatenation) {
         // Handle concat: flatten bit ranges over its operands
-        int32_t msb = int32_t(type.getBitWidth()) - 1;
+        int32_t msb = int32_t(getWidth(type)) - 1;
         SmallVector<Expression*> parts;
         for (auto op : expr.as<ConcatenationExpression>().operands()) {
-            const int32_t opWidth = int32_t(op->type->getBitWidth());
+            const int32_t opWidth = int32_t(getWidth(*op->type));
             const int32_t opMsb = msb;
             const int32_t opLsb = msb - opWidth + 1;
 
@@ -82,9 +94,9 @@ Expression& Expression::buildPackedSelectTree(const TypeProvider& typeProvider, 
         return createConcat(parts);
     }
 
-    if (auto elemType = type.getArrayElementType()) {
-        const auto elemWidth = int32_t(elemType->getBitWidth());
+    if (type.isArray() || untyped) {
         const auto arrRange = type.getFixedRange();
+        const auto elemWidth = int32_t(getWidth(type) / arrRange.width());
         const int32_t leftElem = flatRange.left / elemWidth;
         const int32_t rightElem = flatRange.right / elemWidth;
         const int32_t localMsb = flatRange.left % elemWidth;
@@ -145,11 +157,77 @@ Expression& Expression::buildPackedSelectTree(const TypeProvider& typeProvider, 
     return RangeSelectExpression::fromConstant(typeProvider, expr, flatRange, context);
 }
 
+uint64_t Expression::getFlatInstanceIndex(std::span<const uint32_t> arrayPath,
+                                          std::span<const ConstantRange> instanceDims) {
+    SLANG_ASSERT(arrayPath.size() == instanceDims.size());
+
+    uint64_t result = 0;
+    for (size_t i = 0; i < arrayPath.size(); i++) {
+        const uint64_t width = instanceDims[i].width();
+        uint64_t index = arrayPath[i];
+        if (!instanceDims[i].isDescending())
+            index = width - index - 1;
+        result = result * width + index;
+    }
+    return result;
+}
+
+// Checks for a whole net of a user-defined nettype. These can't be split up, and always
+// connect to a single bit of an interconnect.
+static bool isUserDefinedNet(const Symbol* symbol, const Type& type) {
+    if (!symbol || symbol->kind != SymbolKind::Net)
+        return false;
+
+    auto& netType = symbol->as<NetSymbol>().netType;
+    return !netType.isBuiltIn() && type.isMatching(netType.getDataType());
+}
+
+static bool isUserDefinedNetPort(const ASTContext& context, const Type& portType) {
+    auto port = context.getPort();
+    if (!port || port->kind != SymbolKind::Port)
+        return false;
+
+    auto& ps = port->as<PortSymbol>();
+    auto ie = ps.getInternalExpr();
+    return isUserDefinedNet(ie ? ie->getSymbolReference() : ps.internalSymbol, portType);
+}
+
+bool Expression::needsInterconnectSlice(const ASTContext& context, const Type& portType,
+                                        const Expression& conn) {
+    auto stripUnpacked = [](const Type& t) {
+        size_t dims = 0;
+        auto elem = &t.getCanonicalType();
+        while (elem->kind == SymbolKind::FixedSizeUnpackedArrayType) {
+            elem = &elem->as<FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
+            dims++;
+        }
+        return std::pair{elem, dims};
+    };
+
+    auto [connElem, connDims] = stripUnpacked(*conn.type);
+    auto [portElem, portDims] = stripUnpacked(portType);
+    if (!connElem->isUntypedType() && !portElem->isUntypedType())
+        return false;
+
+    if (isUserDefinedNet(conn.getSymbolReference(), *conn.type))
+        return false;
+
+    uint64_t portWidth = portElem->getSelectableWidth();
+    if (isUserDefinedNetPort(context, portType)) {
+        portDims = 0;
+        portWidth = 1;
+    }
+
+    if (connDims != portDims)
+        return connDims > portDims;
+    return connDims == 0 && connElem->getSelectableWidth() != portWidth;
+}
+
 Expression* Expression::tryConnectPortArray(const ASTContext& context, const Type& portType,
                                             Expression& expr, const InstanceSymbolBase& instance) {
     // This lambda is shared code for reporting an error and returning an invalid expression.
     auto& comp = context.getCompilation();
-    auto bad = [&]() {
+    auto bad = [&]() -> Expression* {
         auto& diag = context.addDiag(diag::PortConnArrayMismatch, expr.sourceRange);
         diag << *expr.type << portType;
 
@@ -178,7 +256,8 @@ Expression* Expression::tryConnectPortArray(const ASTContext& context, const Typ
     // the leading instance dimensions now.
     Expression* result = &expr;
     const Type* ct = &expr.type->getCanonicalType();
-    if (ct->kind == SymbolKind::FixedSizeUnpackedArrayType) {
+    const bool isUnpacked = ct->kind == SymbolKind::FixedSizeUnpackedArrayType;
+    if (isUnpacked) {
         SmallVector<ConstantRange> unpackedDimVec;
         const FixedSizeUnpackedArrayType* curr = &ct->as<FixedSizeUnpackedArrayType>();
         while (true) {
@@ -238,21 +317,24 @@ Expression* Expression::tryConnectPortArray(const ASTContext& context, const Typ
         // the port and we're good to go.
         if (instanceDims.empty())
             return portType.isEquivalent(*ct) ? result : bad();
-
-        // Otherwise, if there are instance dimensions left there needs to be a packed
-        // integral type in the connection (a packed array, struct, union, enum, or a
-        // plain integer) that can be sliced up to match up with them.
-        if (!ct->isIntegral())
-            return bad();
-    }
-    else if (!ct->isIntegral()) {
-        return nullptr;
     }
 
-    // If we reach this point we're looking at a packed integral connection; if there were
-    // any unpacked dimensions we already stripped them off and accounted for them.
-    // The port type must be integral since we're assigning a packed value.
-    if (!portType.isIntegral())
+    // If there are instance dimensions left, the connection needs a packed integral
+    // type (packed array, struct, union, enum, or plain integer) or an interconnect
+    // net that can be sliced to match them.
+    auto isPacked = [](const Type& t) { return t.isIntegral() || t.isUntypedType(); };
+    if (!isPacked(*ct))
+        return isUnpacked ? bad() : nullptr;
+
+    // If we reach this point we're looking at a packed connection; if there were any
+    // unpacked dimensions we already stripped them off and accounted for them. The
+    // port type must be packed too since we're assigning a packed value.
+    bitwidth_t portWidth;
+    if (ct->isUntypedType() && isUserDefinedNetPort(context, portType))
+        portWidth = 1;
+    else if (isPacked(portType))
+        portWidth = bitwidth_t(portType.getSelectableWidth());
+    else
         return bad();
 
     // The width of the port times the number of instances must match the number of bits
@@ -261,9 +343,8 @@ Expression* Expression::tryConnectPortArray(const ASTContext& context, const Typ
     for (auto& dim : instanceDims)
         numInstances *= dim.width();
 
-    bitwidth_t portWidth = portType.getBitWidth();
     auto instPortWidth = checkedMulU32(numInstances, portWidth);
-    if (!instPortWidth || *instPortWidth != ct->getBitWidth())
+    if (!instPortWidth || *instPortWidth != ct->getSelectableWidth())
         return bad();
 
     // We have enough bits to assign each port on each instance, so now we just need
@@ -271,21 +352,8 @@ Expression* Expression::tryConnectPortArray(const ASTContext& context, const Typ
     // to match the rightmost part select, iterating through the rightmost dimension first.
     // We know none of these operations will overflow because we already checked that
     // the full size matches the incoming connection above.
-    int32_t offset = 0;
-    for (size_t i = 0; i < arrayPath.size(); i++) {
-        if (i > 0)
-            offset *= int32_t(instanceDims[i].width());
-
-        uint32_t index = arrayPath[i];
-        if (!instanceDims[i].isDescending())
-            index = instanceDims[i].width() - index - 1;
-
-        offset += int32_t(index);
-    }
-
-    // Compute the range in flat single dimensional bit space.
-    int32_t width = int32_t(portWidth);
-    offset *= width;
+    const int32_t width = int32_t(portWidth);
+    const int32_t offset = int32_t(getFlatInstanceIndex(arrayPath, instanceDims)) * width;
     ConstantRange range{offset + width - 1, offset};
     return &buildPackedSelectTree(comp, *result, range, context);
 }

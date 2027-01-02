@@ -839,6 +839,71 @@ const Type& PackedArrayType::fromDim(BumpAllocator& alloc, const ASTContext& con
     return *result;
 }
 
+bitwidth_t UntypedType::getPackedWidth() const {
+    // This can't overflow because we check it when creating the type.
+    bitwidth_t width = 1;
+    for (auto& dim : packedDims)
+        width *= dim.width();
+    return width;
+}
+
+ConstantRange UntypedType::getOuterRange() const {
+    return packedDims.empty() ? ConstantRange{0, 0} : packedDims[0];
+}
+
+const UntypedType& UntypedType::fromWidth(BumpAllocator& alloc, bitwidth_t width) {
+    const ConstantRange dim{int32_t(width) - 1, 0};
+    return *alloc.emplace<UntypedType>(alloc.copyFrom(std::span(&dim, 1)));
+}
+
+const UntypedType& UntypedType::getSelectedType(BumpAllocator& alloc,
+                                                std::optional<ConstantRange> selection) const {
+    // Selecting from a scalar is diagnosed elsewhere. The result is still a scalar.
+    if (packedDims.empty())
+        return *this;
+
+    if (!selection)
+        return *alloc.emplace<UntypedType>(packedDims.subspan(1));
+
+    auto dims = alloc.copyFrom(packedDims);
+    dims[0] = *selection;
+    return *alloc.emplace<UntypedType>(dims);
+}
+
+const Type& UntypedType::fromPackedDims(const ASTContext& context,
+                                        const SyntaxList<VariableDimensionSyntax>& dimensions) {
+    auto& comp = context.getCompilation();
+    SmallVector<ConstantRange> dims;
+    uint64_t width = 1;
+    for (auto dimSyntax : dimensions) {
+        auto dim = context.evalPackedDimension(*dimSyntax);
+        if (!dim.isRange())
+            return comp.getErrorType();
+
+        width *= dim.range.width();
+        if (width > SVInt::MAX_BITS) {
+            context.addDiag(diag::PackedTypeTooLarge, dimensions.sourceRange())
+                << width << (uint32_t)SVInt::MAX_BITS;
+            return comp.getErrorType();
+        }
+        dims.push_back(dim.range);
+    }
+
+    if (dims.empty())
+        return comp.getType(SyntaxKind::Untyped);
+
+    return *comp.emplace<UntypedType>(dims.copy(comp));
+}
+
+void UntypedType::serializeTo(ASTSerializer& serializer) const {
+    if (!packedDims.empty()) {
+        serializer.startArray("packedDims");
+        for (auto& dim : packedDims)
+            serializer.serialize(fmt::format("[{}:{}]", dim.left, dim.right));
+        serializer.endArray();
+    }
+}
+
 void PackedArrayType::serializeTo(ASTSerializer& serializer) const {
     serializer.write("elementType", elementType);
     serializer.write("range", fmt::format("[{}:{}]", range.left, range.right));

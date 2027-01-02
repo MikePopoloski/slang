@@ -251,6 +251,11 @@ void registerAnalysis(nb::module_& m, nb::module_& ast) {
         .def_prop_ro("isClockVar", &ValueDriver::isClockVar)
         .def_prop_ro("isInSingleDriverProcedure", &ValueDriver::isInSingleDriverProcedure);
 
+    nb::class_<SimulatedNetRange>(m, "SimulatedNetRange", nb::dynamic_attr())
+        .def_ro("bounds", &SimulatedNetRange::bounds)
+        .def_ro("netType", &SimulatedNetRange::netType)
+        .def_ro("dominatingNet", &SimulatedNetRange::dominatingNet);
+
     nb::class_<PyAnalysisManager>(m, "AnalysisManager", nb::type_slots(py_analysis_manager_slots))
         .def(
             "__init__",
@@ -309,6 +314,28 @@ void registerAnalysis(nb::module_& m, nb::module_& ast) {
                 return self.manager->getDrivers(symbol);
             },
             "symbol"_a, byrefint)
+        .def(
+            "getSimulatedNetTypes",
+            [](const PyAnalysisManager& self, const ast::NetSymbol& net,
+               const std::vector<const ast::InstanceSymbol*>& instancePath) {
+                if (std::ranges::find(instancePath, nullptr) != instancePath.end())
+                    throw nb::value_error("instancePath can't contain None");
+
+                SmallVector<SimulatedNetRange> ranges;
+                self.manager->getSimulatedNetTypes(net, instancePath, ranges);
+
+                // Each range is a copy, but it points to symbols that the manager
+                // keeps alive, so it needs to hold on to the manager.
+                nb::typed<nb::list, SimulatedNetRange> result;
+                auto parent = nb::find(&self);
+                for (auto& range : ranges) {
+                    auto obj = nb::cast(range, nb::rv_policy::copy);
+                    nb::setattr(obj, "_manager", parent);
+                    result.append(obj);
+                }
+                return result;
+            },
+            "net"_a, "instancePath"_a = std::vector<const ast::InstanceSymbol*>{})
         .def(
             "getDiagnostics",
             [](PyAnalysisManager& self) { return self.manager->getDiagnostics(); }, byrefint)

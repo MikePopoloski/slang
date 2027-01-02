@@ -12,6 +12,7 @@ add_executable(
   analysis/SensitivityTests.cpp
   analysis/TautologyTests.cpp
   analysis/MultiAssignTests.cpp
+  analysis/NetMergingTests.cpp
   analysis/PortAnalysisTests.cpp
   analysis/UnusedTests.cpp
   ast/AssertionTests.cpp

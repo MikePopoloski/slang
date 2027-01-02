@@ -176,6 +176,24 @@ Expression& Expression::convertAssignment(const ASTContext& context, const Type&
         contextDetermined(context, result, nullptr, t, assignmentRange, ConversionKind::Implicit);
     };
 
+    // An interconnect is equivalent to every type, so if one is connected to an array
+    // of instances we need to check here whether to slice the connection.
+    if (auto instance = context.getInstance(); instance && !instance->arrayPath.empty()) {
+        auto conn = lhsExpr ? *lhsExpr : &expr;
+        auto& portType = lhsExpr ? *rt : type;
+        if (needsInterconnectSlice(context, portType, *conn)) {
+            if (auto sliced = tryConnectPortArray(context, portType, *conn, *instance)) {
+                selfDetermined(context, sliced);
+                if (!lhsExpr)
+                    return *sliced;
+
+                selfDetermined(context, result);
+                *lhsExpr = sliced;
+                return *result;
+            }
+        }
+    }
+
     if (type.isEquivalent(*rt)) {
         finalizeType(*rt);
 

@@ -9,10 +9,11 @@ from pyslang.ast import (
     NonConstantFunction,
     SimpleSystemSubroutine,
     SubroutineKind,
+    SystemSubroutine,
 )
 from pyslang.syntax import SyntaxTree
 
-from pyslang import DiagnosticEngine
+from pyslang import ConstantValue, DiagnosticEngine
 
 testfile = """
 module m;
@@ -103,3 +104,37 @@ def test_custom_subroutine_is_not_leaked():
     build()
     gc.collect()
     assert ref[0]() is None, "registered custom subroutine was leaked"
+
+
+def test_context_port():
+    """A system function can tell which port connection it's being used in."""
+    c = Compilation()
+    c.addSyntaxTree(
+        SyntaxTree.fromText("""
+module leaf(input int a, b);
+endmodule
+
+module top;
+    leaf l(.a($baz()), .b(1));
+    int i = $baz();
+endmodule
+""")
+    )
+
+    ports = []
+
+    class BazFunc(SystemSubroutine):
+        def __init__(self):
+            SystemSubroutine.__init__(self, "$baz", SubroutineKind.Function)
+
+        def checkArguments(self, context, args, range, iterOrThis):
+            port = context.getPort
+            ports.append(port.name if port else None)
+            return context.getCompilation.intType
+
+        def eval(self, context, args, range, callInfo):
+            return ConstantValue()
+
+    c.addSystemSubroutine(BazFunc())
+    c.getAllDiagnostics()
+    assert sorted(ports, key=str) == [None, "a"]

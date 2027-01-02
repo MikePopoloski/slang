@@ -240,6 +240,12 @@ public:
     static Expression& buildPackedSelectTree(const TypeProvider& typeProvider, Expression& expr,
                                              ConstantRange flatRange, const ASTContext& context);
 
+    /// Gets the position of an instance within a (possibly multidimensional) instance array,
+    /// counting from the instance with the rightmost index in each dimension. That's the
+    /// one that connects to the lowest bits of a vector [23.3.3.5].
+    static uint64_t getFlatInstanceIndex(std::span<const uint32_t> arrayPath,
+                                         std::span<const ConstantRange> instanceDims);
+
     /// Indicates whether the expression is invalid.
     bool bad() const;
 
@@ -416,6 +422,14 @@ protected:
         Compilation& compilation, const syntax::AssignmentPatternExpressionSyntax& syntax,
         const ASTContext& context, const Type* assignmentTarget);
 
+    // Whether a connection between an interconnect and a port of an instance array
+    // has to be split up among the instances, instead of going to each one whole.
+    static bool needsInterconnectSlice(const ASTContext& context, const Type& portType,
+                                       const Expression& conn);
+
+    // Slices a connection to an array of instances for the given instance. Returns
+    // nullptr if the connection doesn't need slicing. If it doesn't fit, reports an
+    // error and returns a bad expression.
     static Expression* tryConnectPortArray(const ASTContext& context, const Type& type,
                                            Expression& expr, const InstanceSymbolBase& instance);
 

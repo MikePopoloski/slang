@@ -291,6 +291,7 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
         .def("getType", nb::overload_cast<SyntaxKind>(&Compilation::getType, nb::const_), byrefint,
              "kind"_a)
         .def("getNetType", &Compilation::getNetType, byrefint, "kind"_a)
+        .def("hasUpwardReferences", &Compilation::hasUpwardReferences, "body"_a)
         .def("freeze", &Compilation::freeze)
         .def("unfreeze", &Compilation::unfreeze)
         .def_prop_ro("defaultTimeScale", &Compilation::getDefaultTimeScale)

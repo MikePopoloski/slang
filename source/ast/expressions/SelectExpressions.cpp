@@ -34,15 +34,38 @@ namespace slang::ast {
 
 using namespace syntax;
 
+// The number of bits in each element of the outermost packed dimension
+// of an interconnect, or nullopt if the type isn't one.
+static std::optional<int32_t> getUntypedElementWidth(const Type& type) {
+    auto& ct = type.getCanonicalType();
+    if (!ct.isUntypedType())
+        return std::nullopt;
+
+    auto& ut = ct.as<UntypedType>();
+    return int32_t(ut.getPackedWidth() / ut.getOuterRange().width());
+}
+
+static BumpAllocator& allocOf(Compilation& comp) {
+    return comp;
+}
+
+static BumpAllocator& allocOf(const TypeProvider& typeProvider) {
+    return typeProvider.alloc;
+}
+
 template<typename TTypeProvider>
 static const Type& getIndexedType(TTypeProvider& typeProvider, const ASTContext& context,
                                   const Type& valueType, SourceRange exprRange,
                                   SourceRange valueRange, bool isRangeSelect) {
     const Type& ct = valueType.getCanonicalType();
     if (ct.isUntypedType()) {
-        // Selects of an interconnect net (which can have packed dimensions)
-        // are also untyped; their type comes from what they connect to.
-        return valueType;
+        // Selects of an interconnect net are also untyped; their type comes
+        // from what they connect to. If the net has packed dimensions, the
+        // select removes the outermost one (range selects replace it later).
+        auto& ut = ct.as<UntypedType>();
+        if (ut.packedDims.empty())
+            context.addDiag(diag::CannotIndexScalar, exprRange) << valueRange;
+        return ut.getSelectedType(allocOf(typeProvider), std::nullopt);
     }
     else if (ct.isArray()) {
         auto& elemType = *ct.getArrayElementType();
@@ -184,6 +207,13 @@ Expression& ElementSelectExpression::fromSyntax(Compilation& compilation, Expres
     ASTContext selectorCtx = context;
     selectorCtx.flags &= ~ASTFlags::LValue;
 
+    // If the selector has an error, keep the bound value so its references
+    // can still be found.
+    auto badSelect = [&](const Expression& sel) -> Expression& {
+        return badExpr(compilation, compilation.emplace<ElementSelectExpression>(resultType, value,
+                                                                                 sel, fullRange));
+    };
+
     // If this is an associative array with a specific index target, we need to bind
     // as an rvalue to get the right conversion applied.
     const Expression* selector = nullptr;
@@ -199,7 +229,7 @@ Expression& ElementSelectExpression::fromSyntax(Compilation& compilation, Expres
                 if (conv.isImplicit() && conv.operand().type->isFloating()) {
                     selectorCtx.addDiag(diag::ExprMustBeIntegral, conv.operand().sourceRange)
                         << *conv.operand().type;
-                    return badExpr(compilation, nullptr);
+                    return badSelect(*selector);
                 }
             }
         }
@@ -213,7 +243,7 @@ Expression& ElementSelectExpression::fromSyntax(Compilation& compilation, Expres
         selector = &selfDetermined(compilation, syntax, selectorCtx, flags);
         if (!selector->type->isUnbounded() && !value.bad() &&
             !selectorCtx.requireIntegral(*selector)) {
-            return badExpr(compilation, nullptr);
+            return badSelect(*selector);
         }
     }
 
@@ -240,7 +270,7 @@ Expression& ElementSelectExpression::fromSyntax(Compilation& compilation, Expres
             }
         }
     }
-    else if (context.flags.has(ASTFlags::NonProcedural) && !valueType.isUntypedType()) {
+    else if (context.flags.has(ASTFlags::NonProcedural)) {
         context.addDiag(diag::DynamicNotProcedural, fullRange);
     }
 
@@ -622,7 +652,7 @@ std::optional<ConstantRange> ElementSelectExpression::evalIndex(EvalContext& con
 
         // For packed arrays, we're selecting bit ranges, not necessarily single bits,
         // so multiply out by the width of each element.
-        int32_t width = (int32_t)type->getBitWidth();
+        int32_t width = getUntypedElementWidth(valType).value_or((int32_t)type->getBitWidth());
         int32_t i = range.translateIndex(*index) * width;
         return ConstantRange{i + width - 1, i};
     }
@@ -730,11 +760,6 @@ Expression& RangeSelectExpression::fromSyntax(Compilation& comp, Expression& val
                                              value.sourceRange, true);
     if (elementType.isError())
         return badExpr(comp, result);
-
-    if (elementType.isUntypedType()) {
-        result->type = &elementType;
-        return *result;
-    }
 
     // Selects of vectored nets are disallowed.
     checkForVectoredSelect(value, fullRange, context);
@@ -864,7 +889,10 @@ Expression& RangeSelectExpression::fromSyntax(Compilation& comp, Expression& val
 
         // At this point, all expressions are good, ranges have been validated and
         // we know the final width of the selection, so pick the result type and we're done.
-        if (valueType.isUnpackedArray()) {
+        if (auto& ct = valueType.getCanonicalType(); ct.isUntypedType()) {
+            result->type = &ct.as<UntypedType>().getSelectedType(comp, selectionRange);
+        }
+        else if (valueType.isUnpackedArray()) {
             result->type = &FixedSizeUnpackedArrayType::fromDim(comp, context, elementType,
                                                                 selectionRange, errorRange);
         }
@@ -948,7 +976,10 @@ Expression& RangeSelectExpression::fromConstant(const TypeProvider& typeProvider
         range = range.reverse();
     }
 
-    if (valueType.isUnpackedArray()) {
+    if (auto& ct = valueType.getCanonicalType(); ct.isUntypedType()) {
+        result->type = &ct.as<UntypedType>().getSelectedType(alloc, range);
+    }
+    else if (valueType.isUnpackedArray()) {
         result->type = &FixedSizeUnpackedArrayType::fromDim(alloc, context, elementType, range,
                                                             result->sourceRange);
     }
@@ -1124,7 +1155,7 @@ std::optional<ConstantRange> RangeSelectExpression::evalRange(EvalContext& conte
             result.right = std::min(std::max(result.right, valueRange.lower()), valueRange.upper());
         }
 
-        if (!valueType.isPackedArray()) {
+        if (!valueType.isPackedArray() && !valueType.isUntypedType()) {
             if (valueType.isUnpackedArray()) {
                 // Unpacked arrays are stored reversed in memory, so reverse the range here.
                 valueRange = valueRange.reverse();
@@ -1135,7 +1166,9 @@ std::optional<ConstantRange> RangeSelectExpression::evalRange(EvalContext& conte
         }
 
         // For packed arrays we're potentially selecting multi-bit elements.
-        int32_t width = (int32_t)valueType.getArrayElementType()->getBitWidth();
+        auto untypedWidth = getUntypedElementWidth(valueType);
+        int32_t width = untypedWidth ? *untypedWidth
+                                     : (int32_t)valueType.getArrayElementType()->getBitWidth();
         result.left = valueRange.translateIndex(result.left) * width + width - 1;
         result.right = valueRange.translateIndex(result.right) * width;
 

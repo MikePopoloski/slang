@@ -2374,7 +2374,7 @@ std::span<const Expression* const> NetAliasSymbol::getNetReferences() const {
     EvalContext evalCtx(context, EvalFlags::RequireConstant);
     NetAliasVisitor visitor(context, evalCtx);
     SmallVector<SmallVector<NetAlias>> netAliases;
-    bitwidth_t bitWidth = 0;
+    uint64_t bitWidth = 0;
     bool issuedError = false;
 
     for (auto exprSyntax : syntax->as<NetAliasSyntax>().nets) {
@@ -2382,12 +2382,19 @@ std::span<const Expression* const> NetAliasSymbol::getNetReferences() const {
         if (!netRef.requireLValue(context))
             continue;
 
+        // Interconnects are untyped, so they don't have a normal bit width.
+        auto elemType = netRef.type.get();
+        while (elemType->isUnpackedArray())
+            elemType = elemType->getArrayElementType();
+
+        const uint64_t refWidth = elemType->isUntypedType() ? netRef.type->getSelectableWidth()
+                                                            : netRef.type->getBitWidth();
         if (!bitWidth) {
-            bitWidth = netRef.type->getBitWidth();
+            bitWidth = refWidth;
         }
-        else if (bitWidth != netRef.type->getBitWidth() && !issuedError) {
+        else if (bitWidth != refWidth && !issuedError) {
             auto& diag = context.addDiag(diag::NetAliasWidthMismatch, netRef.sourceRange);
-            diag << netRef.type->getBitWidth() << bitWidth;
+            diag << refWidth << bitWidth;
             issuedError = true;
         }
 

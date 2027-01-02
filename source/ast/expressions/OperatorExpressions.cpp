@@ -2171,6 +2171,11 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
         // everything in the concatenation is an interconnect [6.6.8].
         if (type.isUntypedType() && context.flags.has(ASTFlags::AllowInterconnect)) {
             numInterconnects++;
+            totalWidth += type.getCanonicalType().as<UntypedType>().getPackedWidth();
+            if (!context.requireValidBitWidth(totalWidth, syntax.sourceRange())) {
+                errored = true;
+                break;
+            }
             continue;
         }
 
@@ -2204,8 +2209,8 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
                 selfDetermined(context, arg);
 
             // The result is untyped too; its type comes from what it connects to.
-            return *comp.emplace<ConcatenationExpression>(*buffer[0]->type, buffer.copy(comp),
-                                                          syntax.sourceRange());
+            return *comp.emplace<ConcatenationExpression>(UntypedType::fromWidth(comp, totalWidth),
+                                                          buffer.copy(comp), syntax.sourceRange());
         }
 
         for (auto arg : buffer) {
@@ -2217,7 +2222,9 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
         errored = true;
     }
 
+    bool determined = false;
     if (!errored) {
+        determined = true;
         for (size_t i = 0; i < buffer.size(); i++) {
             if (!anyStrings) {
                 selfDetermined(context, buffer[i]);
@@ -2249,9 +2256,13 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
     }
 
     if (errored) {
-        return badExpr(comp, comp.emplace<ConcatenationExpression>(comp.getErrorType(),
-                                                                   std::span<Expression*>(),
-                                                                   syntax.sourceRange()));
+        // Keep the operands bound so far so their references can still be found.
+        if (!determined) {
+            for (auto arg : buffer)
+                selfDetermined(context, arg);
+        }
+        return badExpr(comp, comp.emplace<ConcatenationExpression>(
+                                 comp.getErrorType(), buffer.copy(comp), syntax.sourceRange()));
     }
 
     const Type* type;

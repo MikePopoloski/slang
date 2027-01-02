@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #pragma once
 
+#include "NetSegments.h"
+
 #include "slang/analysis/AnalysisManager.h"
 #include "slang/analysis/ValueDriver.h"
 #include "slang/ast/ASTVisitor.h"
@@ -104,8 +106,12 @@ struct AnalysisScopeVisitor {
         checkShadow(symbol);
         visitExprs(symbol);
 
-        for (auto conn : symbol.getPortConnections())
+        for (auto conn : symbol.getPortConnections()) {
             manager.driverTracker.add(state.context, state.driverAlloc, *conn, symbol);
+            state.needsNetMerging |= checkPortNets(state.context, *conn, symbol);
+            if (auto expr = conn->getExpression())
+                noteNetRefs(*expr);
+        }
     }
 
     void visit(const CheckerInstanceSymbol& symbol) {
@@ -119,8 +125,10 @@ struct AnalysisScopeVisitor {
 
         for (auto& conn : symbol.getPortConnections()) {
             if (conn.formal.kind == SymbolKind::FormalArgument && conn.actual.index() == 0) {
-                if (auto expr = std::get<0>(conn.actual))
+                if (auto expr = std::get<0>(conn.actual)) {
                     manager.driverTracker.add(state.context, state.driverAlloc, *expr, symbol);
+                    noteNetRefs(*expr);
+                }
             }
         }
     }
@@ -133,6 +141,7 @@ struct AnalysisScopeVisitor {
             if (expr->kind == ExpressionKind::Assignment) {
                 auto& assign = expr->as<AssignmentExpression>();
                 manager.driverTracker.add(state.context, state.driverAlloc, assign.left(), symbol);
+                noteNetRefs(assign.left());
             }
         }
     }
@@ -176,6 +185,14 @@ struct AnalysisScopeVisitor {
         manager.driverTracker.add(state.context, state.driverAlloc, result.procedures.back());
         for (auto& listener : manager.procListeners)
             listener(result.procedures.back());
+
+        if constexpr (std::is_same_v<T, ContinuousAssignSymbol>) {
+            // Net merging can't share the body of an instance that's driven by a
+            // hierarchical name, since the driver only applies to that instance.
+            auto& expr = symbol.getAssignment();
+            if (expr.kind == ExpressionKind::Assignment)
+                noteNetRefs(expr.template as<AssignmentExpression>().left());
+        }
     }
 
     void visit(const SubroutineSymbol& symbol) {
@@ -272,6 +289,13 @@ struct AnalysisScopeVisitor {
         checkShadow(symbol);
         visitExprs(symbol);
 
+        // Interconnect nets take their net type from what they connect to.
+        // That's resolved for the whole design after analysis.
+        if (symbol.netType.netKind == NetType::Interconnect)
+            state.needsNetMerging = true;
+        else if (symbol.netType.netKind == NetType::UWire)
+            state.hasUWires = true;
+
         if (symbol.isImplicit) {
             checkValueUnused(symbol, diag::UnusedImplicitNet, diag::UnusedImplicitNet,
                              diag::UnusedImplicitNet, {});
@@ -279,6 +303,16 @@ struct AnalysisScopeVisitor {
         else {
             checkValueUnused(symbol, diag::UnusedNet, diag::UndrivenNet, diag::UnusedButSetNet, {});
         }
+    }
+
+    void visit(const NetAliasSymbol& symbol) {
+        visitExprs(symbol);
+
+        // Aliased nets become one net, which is checked as a whole for
+        // multiple uwire drivers after analysis.
+        state.needsNetMerging = true;
+        for (auto ref : symbol.getNetReferences())
+            noteNetRefs(*ref);
     }
 
     void visit(const VariableSymbol& symbol) {
@@ -321,6 +355,8 @@ struct AnalysisScopeVisitor {
         else if (symbol.kind == SymbolKind::ClockVar) {
             manager.driverTracker.add(state.context, state.driverAlloc,
                                       symbol.as<ClockVarSymbol>());
+            if (auto expr = symbol.getInitializer())
+                noteNetRefs(*expr);
         }
         else if (symbol.kind == SymbolKind::ClassProperty) {
             checkShadowProperty(symbol.as<ClassPropertySymbol>());
@@ -485,8 +521,7 @@ struct AnalysisScopeVisitor {
                          ForwardingTypedefSymbol, InstanceBodySymbol, ModportPortSymbol,
                          ModportClockingSymbol, ElabSystemTaskSymbol, DefParamSymbol,
                          PrimitivePortSymbol, CoverageBinSymbol, TimingPathSymbol, PulseStyleSymbol,
-                         SystemTimingCheckSymbol, NetAliasSymbol, ConfigBlockSymbol,
-                         CheckerInstanceBodySymbol> ||
+                         SystemTimingCheckSymbol, ConfigBlockSymbol, CheckerInstanceBodySymbol> ||
                  std::is_base_of_v<Type, T>)
     void visit(const T& symbol) {
         // Everything else doesn't need to be analyzed (except visiting expressions, if necessary).
@@ -503,6 +538,29 @@ private:
     template<typename T>
     void visitExprs(const T& symbol) {
         manager.analyzeNonProceduralExprs(symbol);
+    }
+
+    // Notes any nets or interfaces in the expression that are named with a
+    // hierarchical reference or through an interface port, and whether it uses
+    // any nets declared outside of an instance.
+    void noteNetRefs(const Expression& expr) {
+        expr.visitSymbolReferences([&](const Expression& refExpr, const Symbol& symbol) {
+            const HierarchicalReference* ref = nullptr;
+            if (refExpr.kind == ExpressionKind::ArbitrarySymbol)
+                ref = &refExpr.as<ArbitrarySymbolExpression>().hierRef;
+            else if (refExpr.kind == ExpressionKind::HierarchicalValue &&
+                     (getRefNet(symbol) || isExplicitModportPort(symbol))) {
+                ref = &refExpr.as<HierarchicalValueExpression>().ref;
+            }
+
+            if (ref && !ref->path.empty())
+                state.hierNetRefs.push_back(ref);
+
+            if (symbol.kind == SymbolKind::Net &&
+                !symbol.getParentScope()->getContainingInstance()) {
+                state.usesGlobalNets = true;
+            }
+        });
     }
 
     void checkValueUnused(const ValueSymbol& symbol, DiagCode unusedCode,

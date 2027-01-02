@@ -1548,6 +1548,11 @@ void Compilation::noteUpwardReference(const Scope& initialScope, const Hierarchi
     }
 }
 
+bool Compilation::hasUpwardReferences(const InstanceBodySymbol& body) const {
+    auto it = instanceSideEffectMap.find(&body);
+    return it != instanceSideEffectMap.end() && !it->second->upwardNames.empty();
+}
+
 void Compilation::noteHierarchicalAssignment(const HierarchicalReference& ref) {
     SLANG_ASSERT(!isFrozen());
     hierarchicalAssignments.push_back(&ref);

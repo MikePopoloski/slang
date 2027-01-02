@@ -104,6 +104,14 @@ public:
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::NetType; }
 
+    /// Gets the net type from connecting a port's internal net of type @a internal
+    /// to an external net of type @a external, using the rules in IEEE 1800-2023
+    /// Table 23-1. @a shouldWarn is set if the combination should be diagnosed as a net
+    /// type mismatch.
+    ///
+    /// This only covers one connection. The type a net actually simulates as depends
+    /// on every connection and alias in the design; see
+    /// analysis::AnalysisManager::getSimulatedNetTypes.
     static const NetType& getSimulatedNetType(const NetType& internal, const NetType& external,
                                               bool& shouldWarn);
 

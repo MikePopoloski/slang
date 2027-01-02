@@ -120,6 +120,8 @@ uint64_t Type::getSelectableWidth() const {
             return ct.as<UnpackedStructType>().selectableWidth;
         case SymbolKind::UnpackedUnionType:
             return ct.as<UnpackedUnionType>().selectableWidth;
+        case SymbolKind::UntypedType:
+            return ct.as<UntypedType>().getPackedWidth();
         default:
             uint32_t width = ct.getBitWidth();
             return width > 0 ? width : 1;
@@ -191,7 +193,8 @@ bool Type::isSimpleBitVector() const {
 
 bool Type::hasFixedRange() const {
     const Type& ct = getCanonicalType();
-    return ct.isIntegral() || ct.kind == SymbolKind::FixedSizeUnpackedArrayType;
+    return ct.isIntegral() || ct.kind == SymbolKind::FixedSizeUnpackedArrayType ||
+           ct.kind == SymbolKind::UntypedType;
 }
 
 bool Type::isBooleanConvertible() const {
@@ -893,6 +896,11 @@ bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
         return lt.getArrayElementType()->isMatchingAcrossElaborations(*rt.getArrayElementType());
     }
 
+    // Each interconnect net has its own untyped type.
+    if (lt.isUntypedType()) {
+        return std::ranges::equal(lt.as<UntypedType>().packedDims, rt.as<UntypedType>().packedDims);
+    }
+
     // Copies of one declaration come from the same syntax, in different
     // elaborations of the same class or definition.
     if (!lt.getSyntax() || lt.getSyntax() != rt.getSyntax())
@@ -1017,6 +1025,9 @@ ConstantRange Type::getFixedRange() const {
 
     if (t.kind == SymbolKind::FixedSizeUnpackedArrayType)
         return t.as<FixedSizeUnpackedArrayType>().range;
+
+    if (t.kind == SymbolKind::UntypedType)
+        return t.as<UntypedType>().getOuterRange();
 
     return {};
 }

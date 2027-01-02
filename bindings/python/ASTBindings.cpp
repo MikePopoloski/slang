@@ -176,6 +176,7 @@ void registerAST(nb::module_& m) {
         .def_prop_ro("getLocation", &ASTContext::getLocation)
         .def_prop_ro("inUnevaluatedBranch", &ASTContext::inUnevaluatedBranch)
         .def_prop_ro("getInstance", &ASTContext::getInstance)
+        .def_prop_ro("getPort", &ASTContext::getPort)
         .def_prop_ro("getProceduralBlock", &ASTContext::getProceduralBlock)
         .def_prop_ro("inAlwaysCombLatch", &ASTContext::inAlwaysCombLatch)
         .def("addDiag",

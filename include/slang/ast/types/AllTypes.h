@@ -512,12 +512,39 @@ public:
 };
 
 /// Represents an 'untyped' type, which is used for e.g. arguments of sequences.
+/// It's also the type of interconnect nets, which are a single bit unless they're
+/// declared with packed dimensions.
 class SLANG_EXPORT UntypedType final : public Type {
 public:
-    UntypedType() : Type(SymbolKind::UntypedType, "untyped", SourceLocation()) {}
+    /// The packed dimensions of an interconnect net, or of a select from one,
+    /// outermost first.
+    std::span<const ConstantRange> packedDims;
+
+    explicit UntypedType(std::span<const ConstantRange> packedDims = {}) :
+        Type(SymbolKind::UntypedType, "untyped", SourceLocation()), packedDims(packedDims) {}
+
+    /// The number of bits spanned by the packed dimensions, or 1 if there are none.
+    bitwidth_t getPackedWidth() const;
+
+    /// The outermost packed dimension, or [0:0] if there are none.
+    ConstantRange getOuterRange() const;
+
+    /// Creates an untyped type with a single packed dimension of the given width.
+    static const UntypedType& fromWidth(BumpAllocator& alloc, bitwidth_t width);
+
+    /// Gets the type that results from selecting from the outermost packed dimension.
+    /// @param selection If set, the range picked by a range select; otherwise
+    ///                  this is an element select.
+    const UntypedType& getSelectedType(BumpAllocator& alloc,
+                                       std::optional<ConstantRange> selection) const;
+
+    /// Creates an untyped type with packed dimensions taken from the given syntax.
+    static const Type& fromPackedDims(
+        const ASTContext& context,
+        const syntax::SyntaxList<syntax::VariableDimensionSyntax>& dimensions);
 
     ConstantValue getDefaultValueImpl() const { return nullptr; }
-    void serializeTo(ASTSerializer&) const {}
+    void serializeTo(ASTSerializer& serializer) const;
 
     static bool isKind(SymbolKind kind) { return kind == SymbolKind::UntypedType; }
 };

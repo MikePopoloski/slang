@@ -197,6 +197,11 @@ const NetType& NetType::getSimulatedNetType(const NetType& internal, const NetTy
             return internal;
         case Wire:
         case Tri:
+            // If only one net is an interconnect, the merged net takes the type
+            // of the other one [23.3.3.7.1].
+            if (external.netKind == Interconnect)
+                return internal;
+            return external;
         case Interconnect:
             return external;
         case WAnd:

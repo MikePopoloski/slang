@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Michael Popoloski
 # SPDX-License-Identifier: MIT
 
+import pytest
 from pyslang.analysis import (
     AnalysisManager,
     DriverFlags,
@@ -13,6 +14,7 @@ from pyslang.ast import (
     Compilation,
     EvalContext,
     ExpressionStatement,
+    NetType,
     ProceduralBlockSymbol,
     ValuePath,
 )
@@ -662,3 +664,64 @@ endmodule
 
     del owner, compilation, tree
     gc.collect()
+
+
+def test_simulated_net_types():
+    """Test getting net types after net collapsing, for instances that share a body"""
+    import gc
+
+    tree = SyntaxTree.fromText("""
+module leaf(inout wire [3:0] p);
+endmodule
+
+module top;
+    wand [1:0] a;
+    wire [1:0] b;
+    wire [3:0] c;
+    leaf l1({a, b});
+    leaf l2(c);
+endmodule
+""")
+    compilation = Compilation()
+    compilation.addSyntaxTree(tree)
+    assert not compilation.getAllDiagnostics()
+
+    root = compilation.getRoot()
+    top = root.lookupName("top")
+    a = root.lookupName("top.a")
+    l1 = root.lookupName("top.l1")
+    l2 = root.lookupName("top.l2")
+    p1 = l1.body.lookupName("p")
+    p2 = l2.body.lookupName("p")
+
+    manager = AnalysisManager()
+    compilation.freeze()
+    manager.analyze(compilation)
+    assert l2.canonicalBody == l1.body
+
+    def describe(ranges):
+        return [(r.bounds, r.netType.netKind, r.dominatingNet) for r in ranges]
+
+    collapsed = [
+        ((0, 1), NetType.NetKind.Wire, None),
+        ((2, 3), NetType.NetKind.WAnd, a),
+    ]
+    declared = [((0, 3), NetType.NetKind.Wire, None)]
+    assert describe(manager.getSimulatedNetTypes(p1)) == collapsed
+    assert describe(manager.getSimulatedNetTypes(p2)) == declared
+
+    # The path picks the instance, no matter which one the symbol comes from.
+    assert describe(manager.getSimulatedNetTypes(p1, [top, l2])) == declared
+    assert (
+        describe(manager.getSimulatedNetTypes(p2, instancePath=[top, l1])) == collapsed
+    )
+
+    with pytest.raises(ValueError):
+        manager.getSimulatedNetTypes(p1, [top, None])
+
+    # The results keep the manager and compilation alive.
+    result = manager.getSimulatedNetTypes(p1)[1]
+    del manager, compilation, tree, root, top, a, l1, l2, p1, p2, collapsed, declared
+    gc.collect()
+    assert result.netType.name == "wand"
+    assert result.dominatingNet.name == "a"

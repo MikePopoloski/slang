@@ -58,15 +58,6 @@ public:
 
     const Expression* getInternalExpr() const;
 
-    struct NetTypeRange {
-        const NetType* netType = nullptr;
-        bitwidth_t width = 0;
-    };
-    void getNetTypes(SmallVectorBase<NetTypeRange>& ranges) const;
-
-    static void getNetRanges(const Expression& expr,
-                             SmallVectorBase<PortSymbol::NetTypeRange>& ranges);
-
     bool isNetPort() const;
 
     void serializeTo(ASTSerializer& serializer) const;
@@ -224,9 +215,11 @@ private:
         const syntax::ExpressionSyntax* exprSyntax = nullptr;
         SourceRange implicitNameRange;
     };
-    bool useDefault = false;
 
 public:
+    /// True if nothing is connected and the port uses its default value instead.
+    bool useDefault = false;
+
     bool isImplicit = false;
     bool isWildcard = false;
 };

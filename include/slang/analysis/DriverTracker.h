@@ -158,8 +158,6 @@ private:
                     DriverKind driverKind, bitmask<DriverFlags> driverFlags,
                     const ast::Symbol& containingSymbol);
 
-    void checkNetCollapsing(AnalysisContext& context, const ast::PortConnection& conn);
-
     concurrent_map<const ast::ValueSymbol*, SymbolDrivers> symbolDrivers;
     concurrent_map<const ast::InstanceBodySymbol*, InstanceDriverState> instanceMap;
     concurrent_map<const ast::ValueSymbol*, std::vector<const ValueDriver*>> indirectDrivers;

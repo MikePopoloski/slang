@@ -1134,14 +1134,36 @@ public:
         auto& mp = conn.port.as<MultiPortSymbol>();
         auto expr = conn.getExpression();
         if (!expr || mp.getType().isError() || expr->bad()) {
-            for (auto port : mp.ports)
-                results.push_back(emptyConnection(*port));
+            for (auto port : mp.ports) {
+                results.push_back(expr && expr->bad() ? comp.emplace<PortConnection>(*port, *expr)
+                                                      : emptyConnection(*port));
+            }
             return;
         }
 
-        const auto exprWidth = expr->type->getBitWidth();
+        auto exprWidth = expr->type->getBitWidth();
 
+        // In an array of instances, a connection as wide as the port times the
+        // number of instances is sliced up among them, as for other ports
+        // [23.3.3.5], starting with the rightmost instance at the low bits.
         bitwidth_t index = 0;
+        if (!instance.arrayPath.empty()) {
+            SmallVector<ConstantRange> dims;
+            instance.getArrayDimensions(dims);
+
+            uint64_t numInstances = 1;
+            for (auto& dim : dims)
+                numInstances *= dim.width();
+
+            const uint64_t mpWidth = mp.getType().getBitWidth();
+            if (mpWidth > 0 && numInstances > 1 && exprWidth == numInstances * mpWidth &&
+                dims.size() == instance.arrayPath.size()) {
+                index = bitwidth_t(Expression::getFlatInstanceIndex(instance.arrayPath, dims) *
+                                   mpWidth);
+                exprWidth = bitwidth_t(index + mpWidth);
+            }
+        }
+
         for (auto port : std::views::reverse(mp.ports)) {
             if (index >= exprWidth) {
                 results.push_back(emptyConnection(*port));
@@ -1663,43 +1685,6 @@ const Expression* PortSymbol::getInitializer() const {
 const Expression* PortSymbol::getInternalExpr() const {
     getType();
     return internalExpr;
-}
-
-void PortSymbol::getNetRanges(const Expression& expr,
-                              SmallVectorBase<PortSymbol::NetTypeRange>& ranges) {
-    if (auto sym = expr.getSymbolReference(); sym && sym->kind == SymbolKind::Net) {
-        auto& nt = sym->as<NetSymbol>().netType;
-        bitwidth_t width = expr.type->getBitWidth();
-
-        if (!ranges.empty() && ranges.back().netType == &nt)
-            ranges.back().width += width;
-        else
-            ranges.push_back({&nt, width});
-    }
-    else if (expr.kind == ExpressionKind::Concatenation) {
-        for (auto op : expr.as<ConcatenationExpression>().operands())
-            getNetRanges(*op, ranges);
-    }
-    else if (expr.kind == ExpressionKind::Conversion) {
-        auto& conv = expr.as<ConversionExpression>();
-        if (conv.isImplicit())
-            getNetRanges(conv.operand(), ranges);
-    }
-    else if (expr.kind == ExpressionKind::Assignment) {
-        auto& assign = expr.as<AssignmentExpression>();
-        if (assign.isLValueArg())
-            getNetRanges(assign.left(), ranges);
-    }
-}
-
-void PortSymbol::getNetTypes(SmallVectorBase<NetTypeRange>& ranges) const {
-    if (auto ie = getInternalExpr()) {
-        getNetRanges(*ie, ranges);
-    }
-    else if (internalSymbol && internalSymbol->kind == SymbolKind::Net) {
-        auto& nt = internalSymbol->as<NetSymbol>().netType;
-        ranges.push_back({&nt, getType().getBitWidth()});
-    }
 }
 
 static bool isNetPortImpl(const Expression& expr) {

@@ -371,7 +371,11 @@ void TypePrinter::visit(const TypeRefType& type, std::string_view) {
 }
 
 void TypePrinter::visit(const UntypedType& type, std::string_view) {
+    // Interconnect nets can have packed dimensions. They're still untyped,
+    // and the dimensions print like those of other types.
     buffer->append(type.name);
+    for (auto& dim : type.packedDims)
+        buffer->format("[{}:{}]", dim.left, dim.right);
 }
 
 void TypePrinter::visit(const SequenceType& type, std::string_view) {

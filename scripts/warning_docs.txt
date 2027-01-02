@@ -331,6 +331,9 @@ A connection (or part of a connection) between an external net and an internal n
 port has inconsistent net types. The SystemVerilog LRM defines which combinations
 of net types are inconsistent and should produce a warning; see section [23.3.3.7]
 "Port connections with dissimilar net types (net and port collapsing)" for more detail.
+The types that get compared are the ones the nets have after the connections before this one
+are collapsed, so a net declared as a `wire` can be reported as a `wand`. This also applies to
+nets joined by an alias.
 ```
 module m (input .a({b, {c[1:0], d}}));
     wand b;
@@ -343,6 +346,66 @@ module top;
     wor b;
     trireg [1:0] c;
     m m1({a, b, c});
+endmodule
+```
+
+-Wimplicit-conn-net-inconsistent
+An implicit named port connection (`.name` or `.*`) connects nets whose declared net types
+are inconsistent. The LRM makes this an error where the same explicit connection would only
+produce a `-Wnet-inconsistent` warning; see section [23.3.2.3].
+```
+module m(input wor w);
+endmodule
+
+module top;
+    wand w;
+    m m1(.w);
+endmodule
+```
+
+-Winterconnect-port-expr
+An interconnect port is connected to something other than a net. Interconnect ports can only
+be connected to nets, since their net type comes from the net they merge with; see section
+[23.3.3.7.1]. The port resolves to a plain `wire`. Connecting a variable is always an error.
+```
+module m(input interconnect p);
+endmodule
+
+module top;
+    m m1(1'b1);
+endmodule
+```
+
+-Wuwire-merged-drivers
+Net and port collapsing joined a `uwire` net with other nets, and the resulting simulated net
+has more than one driver. A `uwire` allows only a single driver, and that applies to the
+whole simulated net, not just the net declared as a `uwire`; see sections [6.6.2] and
+[23.3.3.7].
+```
+module m(input uwire u);
+endmodule
+
+module top;
+    wire w;
+    assign w = 1;
+    assign w = 0;
+    m m1(w);
+endmodule
+```
+
+-Wuwire-not-merged
+A port connection has a `uwire` net on one side, and on the other something that isn't a net
+with a built-in net type or a constant select of one: a variable, constant, expression,
+non-constant select of a net, or net of a user-defined nettype. The two sides aren't merged
+into a single net, so the `uwire` single-driver check doesn't extend across the port. The LRM
+requires a diagnostic in this case; see section [23.3.3.6].
+```
+module m(input uwire u);
+endmodule
+
+module top;
+    logic l;
+    m m1(l);
 endmodule
 ```
 

@@ -106,7 +106,8 @@ public:
 
     /// Indicates whether this type has a statically fixed size range associated with it.
     /// This is true for packed arrays and fixed size unpacked arrays, as well as all
-    /// integral types (their range is their bitwidth).
+    /// integral types (their range is their bitwidth). It's also true for untyped types,
+    /// which use their outermost packed dimension.
     bool hasFixedRange() const;
 
     /// Indicates whether this type is convertible to a boolean predicate for use in

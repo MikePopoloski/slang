@@ -402,6 +402,10 @@ public:
     /// for an instantiation.
     const InstanceSymbolBase* getInstance() const;
 
+    /// Gets the port being connected if this context is being used to bind a port
+    /// connection, and nullptr otherwise.
+    const Symbol* getPort() const;
+
     /// If this context is within a procedural block, returns a pointer
     /// to that symbol.
     const ProceduralBlockSymbol* getProceduralBlock() const;

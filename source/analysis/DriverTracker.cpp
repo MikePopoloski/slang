@@ -7,6 +7,7 @@
 //------------------------------------------------------------------------------
 #include "slang/analysis/DriverTracker.h"
 
+#include "IfacePaths.h"
 #include <numeric>
 
 #include "slang/analysis/AnalysisManager.h"
@@ -35,14 +36,8 @@ void DriverTracker::add(AnalysisContext& context, DriverAlloc& driverAlloc,
     if (!expr || expr->bad() || port.kind == SymbolKind::InterfacePort)
         return;
 
-    ArgumentDirection direction;
-    if (port.kind == SymbolKind::Port) {
-        direction = port.as<PortSymbol>().direction;
-        checkNetCollapsing(context, connection);
-    }
-    else {
-        direction = port.as<MultiPortSymbol>().direction;
-    }
+    auto direction = port.kind == SymbolKind::Port ? port.as<PortSymbol>().direction
+                                                   : port.as<MultiPortSymbol>().direction;
 
     // Input and ref ports are not drivers.
     if (direction == ArgumentDirection::In || direction == ArgumentDirection::Ref)
@@ -851,46 +846,6 @@ static const InstanceBodySymbol& getPortBody(const InstanceDriverState::HierPort
     return scope->asSymbol().as<InstanceBodySymbol>();
 }
 
-// Converts the selects at the start of a path from elements of an interface port
-// array to elements of the array it's connected to. They're in the opposite order if
-// the two arrays are declared in different directions.
-static void translatePortSelects(const InterfacePortSymbol& port, const Symbol& connected,
-                                 std::span<HierarchicalReference::Element> path) {
-    auto dims = port.getDeclaredRange();
-    if (!dims)
-        return;
-
-    auto elem = path.begin();
-    auto symbol = &connected;
-    for (auto& dim : *dims) {
-        auto& array = symbol->as<InstanceArraySymbol>();
-        const bool reversed = array.range.isDescending() != dim.isDescending();
-
-        // There can be any number of range selects before the index, and each one
-        // is relative to the range before it.
-        auto last = int32_t(dim.width()) - 1;
-        for (bool done = false; !done; elem++) {
-            if (elem == path.end())
-                return;
-
-            if (auto index = std::get_if<int32_t>(&elem->selector)) {
-                if (reversed)
-                    *index = last - *index;
-                done = true;
-            }
-            else if (auto range = std::get_if<std::pair<int32_t, int32_t>>(&elem->selector)) {
-                if (reversed)
-                    *range = {last - range->second, last - range->first};
-                last = range->second - range->first;
-            }
-            else {
-                return;
-            }
-        }
-        symbol = array.elements[0];
-    }
-}
-
 // If the interface port is connected through another interface port, adds
 // the driver as seen from the body that owns that port.
 static void addPortConnection(AnalysisContext& context,
@@ -1065,110 +1020,13 @@ static const Symbol* retargetIfacePort(const HierarchicalReference& ref,
         return nullptr;
 
     // Should always find the port here unless some other error occurred.
-    auto& path = ref.path;
-    auto port = base.body.findPort(path[0].symbol->name);
+    auto port = base.body.findPort(ref.path[0].symbol->name);
     if (!port)
         return nullptr;
 
-    const Symbol* symbol = port;
-    const ModportSymbol* modport = nullptr;
-    std::optional<std::span<const Symbol* const>> instanceArrayElems;
-
-    // Walk the path to find the target symbol.
-    for (size_t i = 1; i < path.size(); i++) {
-        while (symbol && symbol->kind == SymbolKind::InterfacePort)
-            std::tie(symbol, modport) = symbol->as<InterfacePortSymbol>().getConnection();
-
-        if (!symbol)
-            return nullptr;
-
-        // instanceArrayElems is valid when the prior entry in the path
-        // did a range select of an interface instance array. We don't
-        // have a way to represent that range as a symbol, so we track this
-        // as a separate optional span of selected instances.
-        if (!instanceArrayElems) {
-            if (symbol->kind == SymbolKind::Instance) {
-                auto& body = symbol->as<InstanceSymbol>().body;
-                symbol = &body;
-
-                // We should never see a module instance on this path
-                // unless there is an error, because modules can't be
-                // instantiated in interfaces,
-                if (body.getDefinition().definitionKind == DefinitionKind::Module)
-                    return nullptr;
-
-                // See lookupDownward in Lookup.cpp for the logic here.
-                if (modport) {
-                    symbol = body.find(modport->name);
-                    modport = nullptr;
-                    SLANG_ASSERT(symbol);
-                }
-            }
-            else if (symbol->kind == SymbolKind::InstanceArray) {
-                instanceArrayElems = symbol->as<InstanceArraySymbol>().elements;
-            }
-            else if (!symbol->isScope()) {
-                return nullptr;
-            }
-        }
-
-        auto& elem = path[i];
-        if (auto index = std::get_if<int32_t>(&elem.selector)) {
-            // We're doing an element select here.
-            if (instanceArrayElems) {
-                // Prior entry was a range select, so select further within it.
-                if (*index < 0 || size_t(*index) >= instanceArrayElems->size())
-                    return nullptr;
-
-                symbol = (*instanceArrayElems)[size_t(*index)];
-            }
-            else if (symbol->kind == SymbolKind::GenerateBlockArray) {
-                auto& arr = symbol->as<GenerateBlockArraySymbol>();
-                if (!arr.valid || *index < 0 || size_t(*index) >= arr.entries.size())
-                    return nullptr;
-
-                symbol = arr.entries[size_t(*index)];
-            }
-            else {
-                return nullptr;
-            }
-        }
-        else if (auto range = std::get_if<std::pair<int32_t, int32_t>>(&elem.selector)) {
-            // We're doing a range select here.
-            if (!instanceArrayElems)
-                return nullptr;
-
-            auto size = instanceArrayElems->size();
-            if (range->first < 0 || size_t(range->second) >= size)
-                return nullptr;
-
-            if (size_t(range->first) >= size || size_t(range->second) >= size)
-                return nullptr;
-
-            // We `continue` here so that we don't reset the instanceArrayElems.
-            instanceArrayElems = instanceArrayElems->subspan(
-                size_t(range->first), size_t(range->second - range->first) + 1);
-            continue;
-        }
-        else {
-            auto name = std::get<std::string_view>(elem.selector);
-            auto next = symbol->as<Scope>().find(name);
-            if (!next && symbol->kind == SymbolKind::Modport) {
-                // See lookupDownward in Lookup.cpp for the logic here.
-                next = symbol->getParentScope()->find(name);
-                if (!next || SemanticFacts::isAllowedInModport(next->kind) ||
-                    next->kind == SymbolKind::Modport) {
-                    return nullptr;
-                }
-            }
-            symbol = next;
-        }
-
-        // Otherwise we're done with the range select if we had one.
-        instanceArrayElems.reset();
-    }
-
-    return symbol;
+    return walkIfacePath(
+        *port, ref.path.subspan(1), [](const InstanceSymbol& inst) { return &inst.body; },
+        [](const InterfacePortSymbol& p) { return p.getConnection(); });
 }
 
 void DriverTracker::applyInstanceSideEffect(AnalysisContext& context, DriverAlloc& driverAlloc,
@@ -1230,200 +1088,6 @@ void DriverTracker::applyInstanceSideEffect(AnalysisContext& context, DriverAllo
             auto updater = [&](auto& item) { item.second.push_back(driver); };
             indirectDrivers.try_emplace_and_visit(&valueSym, updater, updater);
         }
-    }
-}
-
-static const Symbol* findAnyVars(const Expression& expr) {
-    if (auto sym = expr.getSymbolReference(); sym && sym->kind != SymbolKind::Net)
-        return sym;
-
-    if (expr.kind == ExpressionKind::Concatenation) {
-        for (auto op : expr.as<ConcatenationExpression>().operands()) {
-            if (auto sym = findAnyVars(*op))
-                return sym;
-        }
-    }
-
-    return nullptr;
-}
-
-void DriverTracker::checkNetCollapsing(AnalysisContext& context, const PortConnection& conn) {
-    auto expr = conn.getExpression();
-    SLANG_ASSERT(expr && !expr->bad() && conn.port.kind == SymbolKind::Port);
-
-    // If there are nets on either side of the connection we may need
-    // to do dissimilar net type collapsing. All such checks happen
-    // on bit ranges, as different bits may have different net types.
-    SmallVector<PortSymbol::NetTypeRange, 4> internal;
-    auto& port = conn.port.as<PortSymbol>();
-    port.getNetTypes(internal);
-
-    SmallVector<PortSymbol::NetTypeRange, 4> external;
-    PortSymbol::getNetRanges(*expr, external);
-
-    // There might not be any nets, in which case we should just leave.
-    if (internal.empty() && external.empty())
-        return;
-
-    // Do additional checking on the expression for interconnect port connections.
-    if (internal.size() == 1 && internal[0].netType->netKind == NetType::Interconnect) {
-        if (auto sym = findAnyVars(*expr)) {
-            context.addDiag(port, diag::InterconnectPortVar, expr->sourceRange) << sym->name;
-            return;
-        }
-    }
-
-    auto requireMatching = [&](const NetType& udnt) {
-        // Types are more restricted; they must match instead of just being
-        // assignment compatible. Also direction must be input or output.
-        // We need to do this dance to get at the type of the connection prior
-        // to it being converted to match the type of the port.
-        auto exprType = expr->unwrapImplicitConversions().type.get();
-
-        auto& type = port.getType();
-        if (!type.isMatching(*exprType)) {
-            // If this is from an interconnect connection, don't require matching types.
-            auto isInterconnect = [](const Type& t) {
-                auto curr = &t;
-                while (curr->isArray())
-                    curr = curr->getArrayElementType();
-
-                return curr->isUntypedType();
-            };
-
-            if (isInterconnect(type) || isInterconnect(*exprType))
-                return;
-
-            auto& diag = context.addDiag(port, diag::MismatchedUserDefPortConn, expr->sourceRange);
-            diag << udnt.name;
-            diag << type;
-            diag << *exprType;
-        }
-        else if (port.direction != ArgumentDirection::In &&
-                 port.direction != ArgumentDirection::Out) {
-            auto& diag = context.addDiag(port, diag::MismatchedUserDefPortDir, expr->sourceRange);
-            diag << udnt.name;
-        }
-    };
-
-    // If only one side has net types, check for user-defined nettypes,
-    // which impose additional restrictions on the connection.
-    if (internal.empty() || external.empty()) {
-        const NetType* udnt = nullptr;
-        auto checker = [&](auto& list) {
-            for (auto& ntr : list) {
-                if (!ntr.netType->isBuiltIn()) {
-                    udnt = ntr.netType;
-                    break;
-                }
-            }
-        };
-
-        checker(internal);
-        checker(external);
-        if (udnt)
-            requireMatching(*udnt);
-
-        return;
-    }
-
-    // Simple case is one net connected on each side.
-    if (internal.size() == 1 && external.size() == 1) {
-        auto& inNt = *internal[0].netType;
-        auto& exNt = *external[0].netType;
-        if (&inNt.getCanonicalNetType() == &exNt.getCanonicalNetType())
-            return;
-
-        if (!inNt.isBuiltIn() || !exNt.isBuiltIn()) {
-            // If both sides are user-defined nettypes they need to match.
-            if (!inNt.isBuiltIn() && !exNt.isBuiltIn()) {
-                auto& diag = context.addDiag(port, diag::UserDefPortTwoSided, expr->sourceRange);
-                diag << inNt.name << exNt.name;
-            }
-            else if (!inNt.isBuiltIn()) {
-                requireMatching(inNt);
-            }
-            else {
-                requireMatching(exNt);
-            }
-        }
-        else {
-            // Otherwise both sides are built-in nettypes.
-            bool shouldWarn;
-            NetType::getSimulatedNetType(inNt, exNt, shouldWarn);
-            if (shouldWarn) {
-                auto diagCode = conn.isImplicit ? diag::ImplicitConnNetInconsistent
-                                                : diag::NetInconsistent;
-                auto& diag = context.addDiag(port, diagCode, expr->sourceRange);
-                diag << exNt.name;
-                diag << inNt.name;
-                diag.addNote(diag::NoteDeclarationHere, port.location);
-            }
-        }
-
-        return;
-    }
-
-    // Otherwise we need to compare ranges of net types for differences.
-    auto in = internal.begin();
-    auto ex = external.begin();
-    bitwidth_t currBit = 0;
-    bitwidth_t exprWidth = expr->type->getBitWidth();
-    bool shownDeclaredHere = false;
-
-    while (true) {
-        bool shouldWarn;
-        auto& inNt = *in->netType;
-        auto& exNt = *ex->netType;
-
-        if (!inNt.isBuiltIn() || !exNt.isBuiltIn()) {
-            if (&inNt.getCanonicalNetType() != &exNt.getCanonicalNetType()) {
-                context.addDiag(port, diag::UserDefPortMixedConcat, expr->sourceRange)
-                    << inNt.name << exNt.name;
-                return;
-            }
-            shouldWarn = false;
-        }
-        else {
-            NetType::getSimulatedNetType(inNt, exNt, shouldWarn);
-        }
-
-        bitwidth_t width;
-        if (in->width < ex->width) {
-            width = in->width;
-            ex->width -= width;
-            in++;
-        }
-        else {
-            width = ex->width;
-            ex++;
-
-            if (in->width == width)
-                in++;
-            else
-                in->width -= width;
-        }
-
-        if (shouldWarn) {
-            SLANG_ASSERT(exprWidth >= currBit + width);
-            bitwidth_t left = exprWidth - currBit - 1;
-            bitwidth_t right = left - (width - 1);
-
-            auto& diag = context.addDiag(port, diag::NetRangeInconsistent, expr->sourceRange);
-            diag << exNt.name;
-            diag << left << right;
-            diag << inNt.name;
-
-            if (!shownDeclaredHere) {
-                diag.addNote(diag::NoteDeclarationHere, port.location);
-                shownDeclaredHere = true;
-            }
-        }
-
-        if (in == internal.end() || ex == external.end())
-            break;
-
-        currBit += width;
     }
 }
 

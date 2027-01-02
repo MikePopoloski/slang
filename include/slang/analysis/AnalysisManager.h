@@ -30,6 +30,9 @@ namespace slang::ast {
 class BinaryExpression;
 class CheckerInstanceSymbol;
 class Compilation;
+class InstanceSymbol;
+class NetSymbol;
+class NetType;
 class Scope;
 class SubroutineSymbol;
 class Symbol;
@@ -40,6 +43,24 @@ namespace slang::analysis {
 
 class AnalysisManager;
 class DFAResults;
+class NetMerger;
+
+/// One contiguous bit range of a net and the net type it simulates as after
+/// net and port collapsing (IEEE 1800-2023 23.3.3.7).
+struct SLANG_EXPORT SimulatedNetRange {
+    /// The inclusive range of bits within the net, numbered like ValueDriver::getBounds().
+    std::pair<uint64_t, uint64_t> bounds;
+
+    /// The type the bits simulate as. This is an interconnect if the net never connects
+    /// to a net with a net type. That's an error, except for the ports of top-level modules.
+    not_null<const ast::NetType*> netType;
+
+    /// If net collapsing changed the type of these bits, the net that supplied the
+    /// new type (and so the delay and charge strength of the simulated net).
+    /// Otherwise nullptr. For a module with several instances this is the symbol
+    /// in the canonical instance body.
+    const ast::NetSymbol* dominatingNet = nullptr;
+};
 
 template<typename T, typename TVisitor>
 concept HasVisitExprs = requires(const T& t, TVisitor&& visitor) { t.visitExprs(visitor); };
@@ -96,6 +117,7 @@ public:
     /// Constructs a new analysis manager.
     explicit AnalysisManager(AnalysisOptions options = {},
                              std::shared_ptr<ThreadPool> threadPool = nullptr);
+    ~AnalysisManager();
 
     /// Gets the set of options used to construct the analysis manager.
     const AnalysisOptions& getOptions() const { return options; }
@@ -146,6 +168,22 @@ public:
 
     /// Returns all of the known drivers for the given symbol.
     std::vector<const ValueDriver*> getDrivers(const ast::ValueSymbol& symbol) const;
+
+    /// Gets the simulated net type of each range of bits of @a net in one instance,
+    /// after net and port collapsing (IEEE 1800-2023 23.3.3.7). Ranges are appended
+    /// lowest bit first, cover the whole net, and adjacent ranges with the same
+    /// result are coalesced.
+    ///
+    /// @a instancePath lists the instances from a top-level instance down to the one
+    /// that declares the net, walking through canonical bodies. Instances of the same
+    /// module can have different results. An empty path means the instance the
+    /// symbol belongs to.
+    ///
+    /// Returns the net's declared type if its design hasn't been analyzed or if the path
+    /// isn't valid.
+    void getSimulatedNetTypes(const ast::NetSymbol& net,
+                              std::span<const ast::InstanceSymbol* const> instancePath,
+                              SmallVectorBase<SimulatedNetRange>& results) const;
 
     /// Return the driver state tracked per canonical instance.
     std::optional<InstanceDriverState> getInstanceDriverState(
@@ -223,6 +261,20 @@ private:
         // (e.g. unknown modules), which may or may not drive them.
         flat_hash_set<const ast::ValueSymbol*> unknownPortConns;
 
+        // Hierarchical references that net collapsing might have to follow
+        // into other instances.
+        std::vector<const ast::HierarchicalReference*> hierNetRefs;
+
+        // Set if the design needs net collapsing: a port connection joins different net
+        // types, or there are net aliases or interconnects.
+        bool needsNetMerging = false;
+
+        // Set if net collapsing might involve nets declared outside of any instance.
+        bool usesGlobalNets = false;
+
+        // Set if there are any uwire nets.
+        bool hasUWires = false;
+
         // Number of diagnostics from the parallel analysis phase. These come
         // before any issued afterward.
         size_t numParallelDiags = 0;
@@ -282,6 +334,7 @@ private:
     concurrent_set<const ast::SubroutineSymbol*> visitedNonProcCalls;
 
     DriverTracker driverTracker;
+    flat_hash_map<const ast::Compilation*, std::unique_ptr<NetMerger>> netMergers;
 
     CustomDFAProvider customDFAProvider;
     std::vector<std::function<void(const AnalyzedProcedure&)>> procListeners;

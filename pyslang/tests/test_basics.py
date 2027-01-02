@@ -19,6 +19,7 @@ from pyslang.ast import (
     Scope,
     ScriptSession,
     SymbolKind,
+    UntypedType,
 )
 from pyslang.parsing import LexerOptions, ParserOptions
 from pyslang.syntax import SyntaxKind, SyntaxTree
@@ -341,3 +342,62 @@ endmodule
 
     assign = next(s for s in body if s.kind == SymbolKind.ContinuousAssign)
     assert assign.driveStrength == (DriveStrength.Supply, DriveStrength.HighZ)
+
+
+def test_interconnect_types():
+    """Interconnect nets have an untyped type that keeps their packed dimensions."""
+    comp = Compilation()
+    comp.addSyntaxTree(
+        SyntaxTree.fromText("""
+module top;
+    interconnect [3:0][1:0] a;
+    interconnect b;
+endmodule
+""")
+    )
+    root = comp.getRoot()
+
+    a = root.lookupName("top.a").type
+    assert isinstance(a, UntypedType)
+    assert [(d.left, d.right) for d in a.packedDims] == [(3, 0), (1, 0)]
+    assert a.packedWidth == 8
+    assert (a.outerRange.left, a.outerRange.right) == (3, 0)
+
+    b = root.lookupName("top.b").type
+    assert isinstance(b, UntypedType)
+    assert len(b.packedDims) == 0
+    assert b.packedWidth == 1
+    assert (b.outerRange.left, b.outerRange.right) == (0, 0)
+
+
+def test_has_upward_references():
+    comp = Compilation()
+    comp.addSyntaxTree(
+        SyntaxTree.fromText("""
+module leaf;
+    int i;
+    always_comb i = top.x;
+endmodule
+
+module mid;
+    leaf l();
+endmodule
+
+module other;
+    int i;
+endmodule
+
+module top;
+    int x;
+    mid m();
+    other o();
+endmodule
+""")
+    )
+    comp.getAllDiagnostics()
+
+    root = comp.getRoot()
+    assert comp.hasUpwardReferences(root.lookupName("top.m.l").body)
+    assert comp.hasUpwardReferences(root.lookupName("top.m").body)
+    assert not comp.hasUpwardReferences(root.lookupName("top.o").body)
+    assert not comp.hasUpwardReferences(root.lookupName("top").body)

@@ -253,10 +253,14 @@ void registerTypes(nb::module_& m) {
     SIMPLE_TYPE(EventType);
     SIMPLE_TYPE(UnboundedType);
     SIMPLE_TYPE(TypeRefType);
-    SIMPLE_TYPE(UntypedType);
     SIMPLE_TYPE(SequenceType);
     SIMPLE_TYPE(PropertyType);
     SIMPLE_TYPE(ErrorType);
+
+    nb::class_<UntypedType, Type>(m, "UntypedType")
+        .def_ro("packedDims", &UntypedType::packedDims)
+        .def_prop_ro("packedWidth", &UntypedType::getPackedWidth)
+        .def_prop_ro("outerRange", &UntypedType::getOuterRange);
 
     nb::class_<VirtualInterfaceType, Type>(m, "VirtualInterfaceType")
         .def_prop_ro(

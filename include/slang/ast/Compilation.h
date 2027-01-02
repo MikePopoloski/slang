@@ -746,6 +746,11 @@ public:
     /// among other things, to ensure we perform instance caching correctly.
     void noteUpwardReference(const Scope& scope, const HierarchicalReference& ref);
 
+    /// Returns true if anything in the given instance body, or in the instances below it,
+    /// has an upward hierarchical reference that extends out of the body. The design must
+    /// be fully elaborated first.
+    bool hasUpwardReferences(const InstanceBodySymbol& body) const;
+
     /// Notes the existence of an assignment to a hierarchical reference.
     void noteHierarchicalAssignment(const HierarchicalReference& ref);
 

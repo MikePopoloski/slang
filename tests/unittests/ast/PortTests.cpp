@@ -1939,6 +1939,42 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Selects of interconnect nets with packed dimensions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input wire [1:0] a);
+endmodule
+
+module top;
+    interconnect [3:0] x;
+    interconnect [3:0][1:0] y [0:1];
+    m u1(x[5:4]);
+    m u2(x[4]);
+    m u3(y[0][4]);
+    m u4(y[1][3][2]);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+source:8:12: warning: cannot select range of [5:4] from 'untyped[3:0]' [-Wrange-oob]
+    m u1(x[5:4]);
+           ^~~
+source:9:12: warning: cannot refer to element 4 of 'untyped[3:0]' [-Windex-oob]
+    m u2(x[4]);
+           ^
+source:10:15: warning: cannot refer to element 4 of 'untyped[3:0][1:0]' [-Windex-oob]
+    m u3(y[0][4]);
+              ^
+source:11:18: warning: cannot refer to element 2 of 'untyped[1:0]' [-Windex-oob]
+    m u4(y[1][3][2]);
+                 ^
+)");
+}
+
 TEST_CASE("Concatenations of interconnect nets in port connections") {
     auto tree = SyntaxTree::fromText(R"(
 module c(inout wire [1:0] i); endmodule

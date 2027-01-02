@@ -70,11 +70,15 @@ add_library(
   analysis/AnalysisManager.cpp
   analysis/AnalyzedAssertion.cpp
   analysis/AnalyzedProcedure.cpp
+  analysis/BitDescriptions.cpp
   analysis/CaseDecisionDag.cpp
   analysis/ClockInference.cpp
   analysis/DataFlowAnalysis.cpp
   analysis/DFAResults.cpp
   analysis/DriverTracker.cpp
+  analysis/IfacePaths.cpp
+  analysis/NetMerger.cpp
+  analysis/NetSegments.cpp
   analysis/TautologicalCompare.cpp
   analysis/ValueDriver.cpp
   diagnostics/DiagnosticClient.cpp

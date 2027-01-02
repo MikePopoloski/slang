@@ -183,7 +183,16 @@ Expression& ValueExpressionBase::fromSymbol(const ASTContext& context, const Sym
         auto& netType = symbol.as<NetSymbol>().netType;
         if (netType.netKind == NetType::Interconnect && !flags.has(ASTFlags::AllowInterconnect)) {
             context.addDiag(diag::InterconnectReference, sourceRange) << symbol.name;
-            return badExpr(comp, nullptr);
+
+            // Keep the reference so that the interconnect can still be found.
+            auto& net = symbol.as<NetSymbol>();
+            Expression* ref;
+            if (hierRef && hierRef->target)
+                ref = comp.emplace<HierarchicalValueExpression>(*context.scope, net, *hierRef,
+                                                                sourceRange);
+            else
+                ref = comp.emplace<NamedValueExpression>(net, sourceRange);
+            return badExpr(comp, ref);
         }
 
         if (netType.netKind == NetType::UserDefined && flags.has(ASTFlags::DisallowUDNT)) {

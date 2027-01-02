@@ -73,6 +73,20 @@ const InstanceSymbolBase* ASTContext::getInstance() const {
     return nullptr;
 }
 
+const Symbol* ASTContext::getPort() const {
+    if (symbolCtx) {
+        switch (symbolCtx->kind) {
+            case SymbolKind::Port:
+            case SymbolKind::MultiPort:
+            case SymbolKind::InterfacePort:
+                return symbolCtx;
+            default:
+                break;
+        }
+    }
+    return nullptr;
+}
+
 const ProceduralBlockSymbol* ASTContext::getProceduralBlock() const {
     if (symbolCtx && symbolCtx->kind == SymbolKind::ProceduralBlock)
         return &symbolCtx->as<ProceduralBlockSymbol>();
