@@ -16,12 +16,13 @@ from pyslang.ast import (
     EvalFlags,
     Lookup,
     LookupLocation,
+    NetType,
     Scope,
     ScriptSession,
     SymbolKind,
     UntypedType,
 )
-from pyslang.parsing import LexerOptions, ParserOptions
+from pyslang.parsing import LexerOptions, ParserOptions, TokenKind
 from pyslang.syntax import SyntaxKind, SyntaxTree
 
 from pyslang import (
@@ -401,3 +402,14 @@ endmodule
     assert comp.hasUpwardReferences(root.lookupName("top.m").body)
     assert not comp.hasUpwardReferences(root.lookupName("top.o").body)
     assert not comp.hasUpwardReferences(root.lookupName("top").body)
+
+
+def test_get_simulated_net_type():
+    comp = Compilation()
+    wire = comp.getNetType(TokenKind.WireKeyword)
+    wand = comp.getNetType(TokenKind.WAndKeyword)
+    wor = comp.getNetType(TokenKind.WOrKeyword)
+
+    assert NetType.getSimulatedNetType(wand, wire) == (wand, False)
+    assert NetType.getSimulatedNetType(wire, wand) == (wand, False)
+    assert NetType.getSimulatedNetType(internal=wand, external=wor) == (wor, True)

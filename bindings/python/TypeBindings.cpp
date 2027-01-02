@@ -99,8 +99,15 @@ void registerTypes(nb::module_& m) {
         .def_prop_ro("resolutionFunction", &NetType::getResolutionFunction, byrefint)
         .def_prop_ro("isError", &NetType::isError)
         .def_prop_ro("isBuiltIn", &NetType::isBuiltIn)
-        .def_static("getSimulatedNetType", &NetType::getSimulatedNetType, byrefint, "internal"_a,
-                    "external"_a, "shouldWarn"_a);
+        .def_static(
+            "getSimulatedNetType",
+            [](const NetType& internal, const NetType& external) {
+                bool shouldWarn = false;
+                auto& result = NetType::getSimulatedNetType(internal, external, shouldWarn);
+                return std::pair{&result, shouldWarn};
+            },
+            byrefint, "internal"_a, "external"_a,
+            "Returns the resulting net type and whether the combination should be warned about.");
 
     nb::enum_<NetType::NetKind>(netType, "NetKind")
         .value("Unknown", NetType::Unknown)
