@@ -16,15 +16,21 @@
 namespace slang::ast {
 
 bool InstanceCacheKey::isEligibleForCaching(const InstanceSymbol& symbol) {
+    auto flags = symbol.body.flags;
+    // Directly bound instances have their own cache keys. Keep the existing
+    // exclusion for descendants inside a bound hierarchy.
+    if (flags.has(InstanceFlags::FromBind))
+        flags &= ~(InstanceFlags::FromBind | InstanceFlags::ParentFromBind);
+
     return !symbol.resolvedConfig && !symbol.body.hierarchyOverrideNode &&
-           !symbol.body.flags.has(InstanceFlags::PreventsCaching);
+           !flags.has(InstanceFlags::PreventsCaching);
 }
 
 InstanceCacheKey::InstanceCacheKey(const InstanceSymbol& symbol, bool& valid,
                                    SmallSet<const InstanceSymbol*, 2>& visitedInstances) :
     symbol(&symbol) {
     size_t h = 0;
-    hash_combine(h, &symbol.getDefinition());
+    hash_combine(h, &symbol.getDefinition(), symbol.body.flags.has(InstanceFlags::FromBind));
 
     // Localparams are left out. Their values follow from the other parameters,
     // and resolving one here could need this very instance, such as a
@@ -77,6 +83,8 @@ InstanceCacheKey::InstanceCacheKey(const InstanceSymbol& symbol, bool& valid,
 bool InstanceCacheKey::operator==(const InstanceCacheKey& other) const {
     if (savedHash != other.savedHash ||
         &symbol->getDefinition() != &other.symbol->getDefinition() ||
+        symbol->body.flags.has(InstanceFlags::FromBind) !=
+            other.symbol->body.flags.has(InstanceFlags::FromBind) ||
         ifaceKeys.size() != other.ifaceKeys.size()) {
         return false;
     }
