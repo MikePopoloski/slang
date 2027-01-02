@@ -1142,3 +1142,24 @@ endmodule
     for (auto& diag : diags)
         CHECK(diag.code == diag::WidthTruncate);
 }
+
+TEST_CASE("Diagnostics from one macro expansion are in source order") {
+    auto tree = SyntaxTree::fromText(R"(
+`define BIT(n) (a >> n)
+`define ALL `BIT(10) ^ `BIT(11) ^ `BIT(12) ^ `BIT(13) ^ `BIT(14) ^ `BIT(15) ^ `BIT(16) ^ `BIT(17)
+
+module m(input logic [3:0] a, output logic [3:0] b);
+    assign b = `ALL;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 8);
+    for (size_t i = 0; i < diags.size(); i++) {
+        CHECK(diags[i].code == diag::ShiftCountOverflow);
+        CHECK(std::get<ConstantValue>(diags[i].args[0]).integer() == 10 + i);
+    }
+}

@@ -579,15 +579,17 @@ namespace {
 struct DriverSortKey {
     bool indirect;
     uint64_t bufferKey;
-    uint32_t offset;
+    SourceLocation loc;
     std::pair<uint64_t, uint64_t> bounds;
     DriverKind kind;
     uint32_t flags;
     std::string path;
+    SourceLocation originalLoc;
     const ValueDriver* driver;
 
     static DriverSortKey from(const ValueDriver& driver, const SourceManager* sourceManager) {
-        auto loc = driver.getSourceRange().start();
+        const auto originalLoc = driver.getSourceRange().start();
+        auto loc = originalLoc;
         uint64_t bufferKey = 0;
         if (sourceManager) {
             loc = sourceManager->getFullyExpandedLoc(loc);
@@ -596,15 +598,18 @@ struct DriverSortKey {
 
         return {driver.flags.has(DriverFlags::ViaIndirectPort),
                 bufferKey,
-                uint32_t(loc.offset()),
+                loc,
                 driver.getBounds(),
                 driver.kind,
                 uint32_t(driver.flags.bits()),
                 driver.containingSymbol->getHierarchicalPath(),
+                originalLoc,
                 &driver};
     }
 
-    auto tie() const { return std::tie(indirect, bufferKey, offset, bounds, kind, flags, path); }
+    auto tie() const {
+        return std::tie(indirect, bufferKey, loc, bounds, kind, flags, path, originalLoc);
+    }
 };
 
 } // namespace
@@ -613,7 +618,8 @@ void DriverTracker::reportConflicts(AnalysisContext& context, DriverAlloc& drive
                                     const SourceManager* sourceManager) {
     // Report symbols in a deterministic order too (location, then hierarchy)
     // since a diagnostic names the first instance that reports it.
-    std::vector<std::pair<std::tuple<uint64_t, size_t, std::string>, const ValueSymbol*>> symbols;
+    using SymbolKey = std::tuple<uint64_t, SourceLocation, std::string>;
+    std::vector<std::pair<SymbolKey, const ValueSymbol*>> symbols;
     conflictSymbols.visit_all([&](const ValueSymbol* symbol) {
         auto loc = symbol->location;
         uint64_t bufferKey = 0;
@@ -621,7 +627,7 @@ void DriverTracker::reportConflicts(AnalysisContext& context, DriverAlloc& drive
             loc = sourceManager->getFullyExpandedLoc(loc);
             bufferKey = sourceManager->getSortKey(loc.buffer());
         }
-        symbols.push_back({{bufferKey, loc.offset(), symbol->getHierarchicalPath()}, symbol});
+        symbols.push_back({{bufferKey, loc, symbol->getHierarchicalPath()}, symbol});
     });
     conflictSymbols.clear();
     std::ranges::sort(symbols, [](auto& a, auto& b) { return a.first < b.first; });

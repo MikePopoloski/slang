@@ -7,6 +7,8 @@
 //------------------------------------------------------------------------------
 #include "slang/diagnostics/Diagnostics.h"
 
+#include <tuple>
+
 #include "slang/diagnostics/AnalysisDiags.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/text/SourceManager.h"
@@ -157,10 +159,15 @@ void Diagnostics::sort(const SourceManager& sourceManager) {
     // numerous, and expanding both sides on every comparison made the sort do
     // O(n log n) walks up the expansion chain.
     struct SortKey {
+        uint64_t bufferKey;
         SourceLocation loc;
-        decltype(sourceManager.getSortKey(BufferID())) bufferKey;
         DiagCode code;
+
+        // Orders diagnostics that come from different parts of the same macro expansion.
+        SourceLocation originalLoc;
         size_t index;
+
+        auto tie() const { return std::tie(bufferKey, loc, code, originalLoc); }
     };
 
     std::vector<SortKey> keys;
@@ -168,22 +175,10 @@ void Diagnostics::sort(const SourceManager& sourceManager) {
     for (size_t i = 0; i < size(); i++) {
         auto& diag = (*this)[i];
         SourceLocation loc = sourceManager.getFullyExpandedLoc(diag.location);
-        keys.push_back({loc, sourceManager.getSortKey(loc.buffer()), diag.code, i});
+        keys.push_back({sourceManager.getSortKey(loc.buffer()), loc, diag.code, diag.location, i});
     }
 
-    auto compare = [](const SortKey& x, const SortKey& y) {
-        if (x.bufferKey < y.bufferKey)
-            return true;
-        if (x.bufferKey == y.bufferKey) {
-            if (x.loc.offset() < y.loc.offset())
-                return true;
-            if (x.loc == y.loc)
-                return x.code < y.code;
-        }
-        return false;
-    };
-
-    std::ranges::stable_sort(keys, compare);
+    std::ranges::stable_sort(keys, [](auto& x, auto& y) { return x.tie() < y.tie(); });
 
     Diagnostics sorted;
     sorted.reserve(size());

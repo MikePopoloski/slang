@@ -199,7 +199,9 @@ public:
     std::string_view getSourceLine(SourceLocation location) const;
 
     /// Gets a value that can be used to sort a given buffer when comparing
-    /// to other buffers.
+    /// to other buffers. An include file has the same key as the file that
+    /// includes it, so break ties by comparing the buffer IDs. That gives the
+    /// same order no matter which threads the buffers were loaded on.
     uint64_t getSortKey(BufferID buffer) const;
 
     /// Creates a macro expansion location; used by the preprocessor.

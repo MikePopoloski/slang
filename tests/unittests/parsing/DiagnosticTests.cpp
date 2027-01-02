@@ -1324,3 +1324,29 @@ TEST_CASE("DiagnosticEngine::setBaselineSeverity -- per-unit path") {
     CHECK(diags6.empty());
     CHECK(engine6.getSeverity(diag::UnknownSystemName, loc) == DiagnosticSeverity::Error);
 }
+
+TEST_CASE("Diagnostics in include files sort with the file that includes them") {
+    // The buffer IDs here are what we could get from loading a.sv and b.sv in parallel.
+    SourceManager sm;
+    auto a = sm.assignText("a.sv", "`include \"a1.svh\"\n`include \"a2.svh\"\n");
+    auto b = sm.assignText("b.sv", "`define FILE \"b.svh\"\n`include `FILE\n");
+    auto macroLoc = sm.createExpansionLoc(
+        SourceLocation(b.id, 13), SourceRange(SourceLocation(b.id, 30), SourceLocation(b.id, 35)),
+        "FILE");
+    auto bh = sm.assignText("b.svh", "text", macroLoc);
+    auto a1 = sm.assignText("a1.svh", "text", SourceLocation(a.id, 0));
+    auto nested = sm.assignText("nested.svh", "text", SourceLocation(a1.id, 0));
+    auto a2 = sm.assignText("a2.svh", "text", SourceLocation(a.id, 18));
+
+    Diagnostics diags;
+    for (auto& buffer : {a2, bh, nested, b, a1, a})
+        diags.add(diag::ExpectedToken, SourceLocation(buffer.id, 0));
+    diags.sort(sm);
+
+    std::vector<std::string_view> names;
+    for (auto& diag : diags)
+        names.push_back(sm.getRawFileName(diag.location.buffer()));
+
+    CHECK(names ==
+          std::vector{"a.sv"sv, "a1.svh"sv, "nested.svh"sv, "a2.svh"sv, "b.sv"sv, "b.svh"sv});
+}

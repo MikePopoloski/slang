@@ -692,13 +692,20 @@ const SourceManager::FileInfo* SourceManager::getFileInfo(BufferID buffer, TLock
 
 SourceBuffer SourceManager::createBufferEntry(FileData* fd, SourceLocation includedFrom,
                                               const SourceLibrary* library, uint64_t sortKey,
-                                              std::unique_lock<std::shared_mutex>&) {
+                                              std::unique_lock<std::shared_mutex>& lock) {
     SLANG_ASSERT(fd);
 
-    // If no sort key is provided we use the bufferID, but shifted up
-    // so that the bottom 32 bits are reserved for custom sort keys.
-    if (sortKey == UINT64_MAX)
-        sortKey = (uint64_t)bufferEntries.size() << 32;
+    if (sortKey == UINT64_MAX) {
+        // Buffer IDs depend on thread scheduling when files are loaded in parallel,
+        // but the ones for a single file and its includes are always handed out in
+        // the same order. So includes share the key of the file that includes them,
+        // and callers of getSortKey compare the buffer IDs to tell them apart.
+        //
+        // Otherwise use the buffer ID, but shifted up so that the bottom 32 bits
+        // are reserved for custom sort keys.
+        auto parent = getFileInfo(getFullyExpandedLocImpl(includedFrom, lock).buffer(), lock);
+        sortKey = parent ? parent->sortKey : (uint64_t)bufferEntries.size() << 32;
+    }
 
     bufferEntries.emplace_back(FileInfo(fd, library, includedFrom, sortKey));
     return SourceBuffer{std::string_view(fd->mem.data(), fd->mem.size()), library,
